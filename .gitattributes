@@ -1,0 +1,4 @@
+# Check text files out with LF on every platform. Git for Windows would otherwise check them out
+# with CRLF, which `bun fmt --check` flags in every file and Bun's HTML bundler copies into its
+# output.
+* text=auto eol=lf

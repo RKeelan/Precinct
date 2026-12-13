@@ -1,0 +1,22 @@
+# Dependencies and build output
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+
+# Logs
+*.log
+
+# Environment
+.env
+.env.*
+
+# Operating systems
+.DS_Store
+Thumbs.db
+
+# Editors and agents
+.vscode/
+.idea/
+.claude/settings.local.json
+.claude/worktrees/

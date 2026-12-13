@@ -1,0 +1,16 @@
+{
+  "name": "precinct",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "lint": "biome lint .",
+    "lint:pkg": "npmPkgJsonLint ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@types/bun": "1.4.5",
+    "npm-package-json-lint": "11.6.0"
+  }
+}
