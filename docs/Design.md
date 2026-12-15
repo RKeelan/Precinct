@@ -1,0 +1,180 @@
+# Precinct design
+
+Precinct turns a building file and a look into a model of one building, inside and out. This document describes the parts of the system, what each is responsible for, what passes between them, and the rules that hold the design together.
+
+Three specifications carry the detail: the building format, the scene format, and the look interface.
+
+## The pipeline
+
+A building file is JSON. It passes through these stages:
+
+* Parsing and validation check the file against the format's JSON Schema, then check that the building it describes is consistent. The result is a building model, or a list of findings.
+* The builder takes a building model, a look and a level of detail, and produces geometry: mesh buffers, and a record of what each piece of the geometry is. It works in two steps. It first lays the building out, which needs no look, and then has the look make each kind the layout places.
+* The builder's output goes one of three ways. The viewer draws it. The export writes it as glTF, and takes the building model as well, for the data it writes beside the model. The stills command renders a scene's saved cameras to image files.
+
+A scene file is a second input, used only by the viewer and the stills command. It places figures and saved cameras in a building.
+
+Four commands run the pipeline:
+
+- `precinct validate` reports a file's findings.
+- `precinct build` writes the exported model.
+- `precinct serve` serves the viewer.
+- `precinct render` writes a scene's stills.
+
+## The building model
+
+A building file describes one building on its plot. Its concepts are:
+
+- the plot, which holds the building with its yard, outbuildings and precinct wall;
+- levels and spaces;
+- walls, and the openings in them;
+- stairs, which connect levels;
+- roofs;
+- named parts;
+- fixtures and furniture.
+
+### The file says where, the look says how
+
+The building file says where things are, and a look says how they are made. The file holds positions and dimensions and no meshes, materials or colours. Because of this, the same file can be built at any level of detail, and with any look that has the file's kinds.
+
+### Kinds
+
+A kind is a name with dimensions: a plank door of a given width and height, a buttress of a given height and projection, a barrel vault over a given span. The file places a kind, and the look makes it. Doors, windows, roofs, named parts, fixtures and furniture are all placed this way. Furniture is fixed in the file and fully modelled, so a kind of furniture is made by the look as a building part is.
+
+The format grows by kinds and not by general geometry. A file cannot describe an arbitrary solid; a new form enters the format as a new kind with its own dimensions. This keeps the format a description of buildings and stops it from becoming a modelling language, and it keeps the look's job bounded, since a look supplies a known list of kinds.
+
+The building format specification settles how a kind is named, the list of kinds with the dimensions each takes, and what the builder does with a kind that the look does not have.
+
+### Outlines, levels and named parts
+
+The simplest model of a building is boxes on flat floors: rectangular rooms on one pair of axes, stacked in storeys. Many buildings cannot be described that way:
+
+* Baths have domes and barrel vaults.
+* A church has arcades and buttresses, an apse, and a nave open to the roof.
+* A temple stands on a podium behind a colonnade.
+* A wall that follows the ground changes height along its length.
+
+So the format rests on three things:
+
+* General outlines. A space is an outline, which may be a rectangle, a polygon, a circle or an apse.
+* Levels that are not flat storeys. A level is a named height, and a space may span several levels or have a floor at a height of its own, as a nave, a gallery, a crypt and a podium do.
+* Named parts. Piers, columns, arcades, buttresses, vaults and domes are kinds that the file places by name.
+
+### Walls and openings
+
+One wall has two faces and one thickness, and an opening is one hole through one wall, filled by a kind of door or window. The two sides of a wall are therefore never described separately, so the inside and the outside of a building cannot disagree about where a window is or how thick a wall is.
+
+Whether walls are authored or derived from the spaces either side of them is settled by the building format specification, and its answer shapes how spaces, shared walls and openings are written. The rule above holds either way.
+
+### Identifiers
+
+Spaces, doors and other features carry identifiers. Three things use them: a validator's finding names the feature it concerns, a scene can place a figure by the space it stands in, and a program that uses the builder can find one feature's geometry.
+
+### What else the building format specification settles
+
+- Units, the grid if there is one, and the axes.
+- The building's origin and the plot's frontage, and how the building's facing relates to the frontage.
+- The form of identifiers.
+
+## The validator
+
+The validator reports two categories of finding:
+
+* Schema errors are places where the file does not match the schema.
+* Consistency errors are found in a file that matches the schema, where the building it describes is inconsistent or a reference is not valid.
+
+Consistency errors include:
+
+- two spaces that occupy the same volume;
+- an opening that is off its wall;
+- a stair that does not arrive at a level;
+- a space that refers to a level that does not exist.
+
+Spaces that overlap in plan at different heights are allowed, since a gallery over an aisle and a room over a cellar both do so. Whether two spaces occupy the same volume depends on each space's vertical extent, which is not obvious for a floor at a height of its own or under a vault. The building format specification defines a space's extent and the overlap rule.
+
+A finding about a feature names the feature by its identifier. Other findings, such as a malformed file, give the place in the file.
+
+## Looks
+
+A look supplies two things by name: its kinds, and its materials. For a kind placed in the file, the look is told the level of detail and makes that kind, appending faces to the builder's mesh buffers under its named materials. The viewer and the export take the materials from the look.
+
+The builder does the geometry that keeps the building consistent: walls with thickness, cut round their openings, flat floors and ceilings, and how parts meet. Vaults and domes are kinds. A look does not decide where anything is and cannot move a wall or an opening. It decides the form and material of what fills a place the builder has made.
+
+The builder knows which feature a kind is being made for, so it attributes the faces a look appends to that feature.
+
+The look interface specification settles:
+
+- the exact line between what the builder makes and what a look supplies;
+- what a look is passed when it makes a kind;
+- how a look's faces get their inside or outside mark;
+- how a material is represented, and the range of vertex colours;
+- how the buffers and the record of pieces are represented.
+
+Precinct includes a plain look, in flat colours and simple forms, that covers every kind in the format. With it the library works with no other look.
+
+## The layout
+
+The builder's first step turns the building model into a layout, and uses no look to do it. The layout has two parts:
+
+* The shell: the geometry the builder makes itself, which is the walls cut round their openings and the flat floors and ceilings.
+* The placements: one for each kind the file places, giving the kind's name, its dimensions, its position and orientation, and the identifier of the feature it belongs to.
+
+A placement is data and holds no geometry. The builder's second step passes each placement to the look, which makes it. The layout is also an output in its own right, so a program can take the shell and the placements and make each kind by means of its own, without a look written for Precinct.
+
+## The builder's output
+
+With a look, the builder produces two things.
+
+The first is the mesh buffers, one for each named material. Every face goes to a buffer, so every surface has a named material.
+
+The second is the record of pieces. It says what each piece of geometry is (a wall, a door, a space) and which identified feature it belongs to. A feature's faces may be spread over several material buffers, so the builder keeps the association between faces and features across buffers. A program can then find one door's faces, hide one wall, or make walls solid and doors open.
+
+The record relates each piece to its feature, and the building model relates the feature to its levels and spaces. A program can therefore select the geometry of one level, as the viewer's cutaway does. How a piece that spans several levels is treated is not decided here.
+
+Every face is also marked as inside or outside. The reduced export depends on this mark.
+
+## Levels of detail and export
+
+The builder works at full detail or at a reduced level of detail. The reduced model is the same building, built from the same file: the look is told the level and makes each kind with less relief.
+
+Precinct writes glTF itself, from the mesh buffers and the look's materials. Its writer is what keeps the export free of Three.js. The export of a reduced model drops the faces marked as inside.
+
+Beside the model, the export writes the data needed to place the building in a larger scene: its origin, facing, footprint, height and entrances. These come from the building model. The export also reports the model's triangle and material counts.
+
+## Scenes
+
+A scene file places figures and saved cameras in a building, for blocking out a scene. A figure is a semi-transparent shade with a name, a height, a position and a facing. Its position is given by a space or by coordinates. A saved camera is either one of the viewer's views or a free position and target.
+
+A scene refers to a building and never changes it. The scene format has a JSON Schema of its own. The scene format specification settles how a scene names its building, how positions are encoded, and where a scene is checked against its building.
+
+## The viewer and the stills command
+
+The viewer is a served web page that draws the builder's output with Three.js, so any device with a browser can open it. It has four views:
+
+- at eye height, walking through the building;
+- a cutaway of one level from above;
+- a three-quarters view with the nearest one or two walls hidden;
+- the whole building from outside.
+
+The viewer draws a scene's figures and can take up its saved cameras. It reloads when the building file or the scene file changes.
+
+The stills command renders each of a scene's saved cameras to an image file, so a scene can be read without opening the viewer.
+
+## Light
+
+A room is lit mostly by light that has bounced off its walls and floor. Precinct works that light out ahead of time, by baking, and not as each frame is drawn. Baking suits a building because the building and its furniture never move.
+
+* The bake is a stage after the builder. It takes the builder's output and the light sources, and its result is stored beside the geometry it was made from.
+* Each source is baked as a layer of its own. The sky and a fire each have a fixed position, so each is one layer. The sun moves, so it is baked at several positions.
+* Whatever draws the building mixes the layers. Changing the time of day, or lighting or putting out a fire, changes the weights of the layers and needs no new bake.
+* Direct light, such as a patch of sun through a window, is drawn as each frame is drawn and is not baked.
+* A bake belongs to one build of one building file. When the file changes, the bake is out of date, and the viewer lights the building with a flat fill light until it is baked again.
+
+## Dependencies
+
+The core library holds parsing, validation, the builder, the look interface, the plain look and the glTF writer. Two rules govern it:
+
+* It has no dependence on Three.js. The builder's output is plain buffers and records, and the glTF writer is Precinct's own.
+* It loads in a browser page and in a worker as well as under Bun, so it does not rely on a file system. Reading and writing files is the commands' work.
+
+The viewer uses Three.js and depends on the library. The library does not depend on the viewer.
