@@ -1,11 +1,11 @@
-/** Precinct's version, as in package.json. */
-export const version = "0.1.0";
-
 export type { Finding } from "./findings.ts";
 export type * from "./format/building.ts";
 export { type ParseResult, parseBuilding, parseScene } from "./format/parse.ts";
 export type * from "./format/scene.ts";
+export { encodePng, type GltfOptions, writeGltf } from "./gltf/index.ts";
 export type * from "./look.ts";
+export * from "./mesh/index.ts";
 export * as model from "./model/index.ts";
 export { type ResolveResult, resolve } from "./model/resolve.ts";
+export { version } from "./version.ts";
 export * as walls from "./walls/index.ts";

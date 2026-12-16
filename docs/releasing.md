@@ -4,7 +4,7 @@ Precinct is distributed as a package archive attached to a GitHub release, not t
 
 ## Cutting a release
 
-* Set the new version in `package.json` and in `version` in `src/index.ts`; a test checks that they agree.
+* Set the new version in `package.json` and in `version` in `src/version.ts`; a test checks that they agree.
 * Merge the change to `main`.
 * Tag the merged commit `v<version>` and push the tag:
 

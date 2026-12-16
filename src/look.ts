@@ -59,7 +59,10 @@ export interface Material {
 export interface Texture {
   /** The length on a surface that one repeat covers. */
   metres: number;
-  /** Returns the image as a square of `size` pixels a side, in sRGB-encoded RGBA. */
+  /**
+   * Returns the image as a square of `size` pixels a side, in sRGB-encoded RGBA. The alpha channel
+   * is not used.
+   */
   draw(size: number): Uint8ClampedArray | Promise<Uint8ClampedArray>;
 }
 
