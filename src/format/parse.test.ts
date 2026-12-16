@@ -1,0 +1,507 @@
+import { describe, expect, test } from "bun:test";
+import house from "../../examples/house.building.json";
+import church from "../../examples/parish-church.building.json";
+import type { Finding } from "../findings.ts";
+import { parseBuilding, parseScene } from "./parse.ts";
+
+// biome-ignore lint/suspicious/noExplicitAny: the tests edit copies of the examples freely.
+type Editable = any;
+
+/** A copy of the town house example, changed by `change`. */
+function changedHouse(
+  change: (file: Record<string, Editable>) => void,
+): unknown {
+  const file = structuredClone(house) as Record<string, Editable>;
+  change(file);
+  return file;
+}
+
+function findingsOf(input: unknown): Finding[] {
+  const result = parseBuilding(input);
+  if (result.ok) throw new Error("expected findings");
+  return result.findings;
+}
+
+const scene = {
+  version: 1,
+  id: "vespers",
+  name: "Vespers",
+  building: "wayside-chapel.building.json",
+  light: { time: "17:30" },
+  figures: {
+    priest: { height: 1.75, in: "chapel-room", position: [3.4, 7.2] },
+    carter: { frame: "chapel", position: [3.4, -2.5], facing: 90 },
+  },
+  cameras: {
+    "from-door": { view: "eye", in: "chapel-room", position: [3.4, 0.8] },
+    plan: { view: "cutaway", of: "chapel", level: "floor" },
+    interior: { view: "three-quarters", of: "chapel-room", facing: 45 },
+    outside: { view: "whole", facing: 60, pitch: -20 },
+    "over-altar": {
+      view: "free",
+      frame: "chapel",
+      position: [3.4, 9.2],
+      height: { level: "floor", offset: 3 },
+      target: [3.4, 1],
+      targetHeight: { level: "floor", offset: 1.5 },
+      fov: 60,
+    },
+  },
+};
+
+describe("parseBuilding", () => {
+  test.each([
+    ["the town house", house],
+    ["the parish church", church],
+  ])("%s parses with no findings", (_, file) => {
+    const result = parseBuilding(JSON.stringify(file));
+    expect(result.ok ? [] : result.findings).toEqual([]);
+    if (result.ok) expect(result.file.id).toBe(file.id);
+  });
+
+  test("accepts an already parsed value", () => {
+    expect(parseBuilding(house).ok).toBe(true);
+  });
+
+  test("ignores a byte order mark", () => {
+    expect(
+      parseBuilding(String.fromCharCode(0xfeff) + JSON.stringify(house)).ok,
+    ).toBe(true);
+  });
+
+  test("gives one finding, with its place, for invalid JSON", () => {
+    expect(findingsOf('{\n  "version": 1,\n  "id" "x"\n}')).toEqual([
+      {
+        category: "schema",
+        message: "Invalid JSON at line 3, column 8: expected a colon",
+      },
+    ]);
+  });
+
+  test("gives the place of the first error in invalid JSON", () => {
+    expect(findingsOf("[1,]")[0]?.message).toBe(
+      "Invalid JSON at line 1, column 4: expected a value",
+    );
+    expect(findingsOf("")[0]?.message).toBe(
+      "Invalid JSON at line 1, column 1: expected a value",
+    );
+  });
+
+  test("reports a file that is not an object", () => {
+    expect(findingsOf("[]")).toEqual([
+      { category: "schema", message: "must be an object", path: "" },
+    ]);
+  });
+
+  test("reports a missing plot", () => {
+    const findings = findingsOf(changedHouse((f) => delete f.plot));
+    expect(findings).toEqual([
+      {
+        category: "schema",
+        message: 'missing required member "plot"',
+        path: "",
+      },
+    ]);
+  });
+
+  test("reports an unknown member at the member", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        f.buildings.house.spaces.hall.colour = "red";
+      }),
+    );
+    expect(findings).toEqual([
+      {
+        category: "schema",
+        message: "unknown member",
+        feature: "hall",
+        path: "/buildings/house/spaces/hall/colour",
+      },
+    ]);
+  });
+
+  test("reports a bad identifier as a key", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        f.buildings.house.spaces.Parlour = f.buildings.house.spaces.hall;
+        delete f.buildings.house.spaces.hall;
+      }),
+    );
+    expect(findings).toEqual([
+      {
+        category: "schema",
+        message:
+          'must be an identifier: lower-case kebab-case, and not the word "open"',
+        feature: "Parlour",
+        path: "/buildings/house/spaces/Parlour",
+      },
+    ]);
+  });
+
+  test("reports a bad identifier as a reference", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        f.buildings.house.spaces.hall.level = "Ground Floor";
+      }),
+    );
+    expect(findings).toEqual([
+      {
+        category: "schema",
+        message:
+          'must be an identifier: lower-case kebab-case, and not the word "open"',
+        feature: "hall",
+        path: "/buildings/house/spaces/hall/level",
+      },
+    ]);
+  });
+
+  test("reports an outline of no known form once", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        f.buildings.house.spaces.hall.outline = { square: [0, 0, 4, 4] };
+      }),
+    );
+    expect(findings).toEqual([
+      {
+        category: "schema",
+        message: 'must have "rect", "circle" or "points"',
+        feature: "hall",
+        path: "/buildings/house/spaces/hall/outline",
+      },
+    ]);
+  });
+
+  test("reports an outline with two forms once", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        f.buildings.house.spaces.hall.outline.circle = [0, 0, 1];
+      }),
+    );
+    expect(findings.map((f) => f.message)).toEqual([
+      'must have only one of "rect", "circle" or "points"',
+    ]);
+  });
+
+  test("reports a problem inside the outline's form", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        f.plot.outline = { rect: [0, 0, -6, 16] };
+      }),
+    );
+    expect(findings).toEqual([
+      {
+        category: "schema",
+        message: "must be greater than 0",
+        path: "/plot/outline/rect/2",
+      },
+    ]);
+  });
+
+  test("reports a height of the wrong type once", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        f.buildings.house.spaces.hall.floor = true;
+      }),
+    );
+    expect(findings).toEqual([
+      {
+        category: "schema",
+        message: "must be a number, a level's name, or a level and an offset",
+        feature: "hall",
+        path: "/buildings/house/spaces/hall/floor",
+      },
+    ]);
+  });
+
+  test("reports a height in the form the author chose", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        f.buildings.house.spaces.hall.floor = { level: "street", ofset: 0.2 };
+      }),
+    );
+    expect(findings).toEqual([
+      {
+        category: "schema",
+        message: "unknown member",
+        feature: "hall",
+        path: "/buildings/house/spaces/hall/floor/ofset",
+      },
+    ]);
+  });
+
+  test("reports a missing position along an edge", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        const [opening] = Object.values(
+          f.buildings.house.openings,
+        ) as Editable[];
+        delete opening.at;
+        delete opening.bay;
+        delete opening.bays;
+      }),
+    );
+    expect(findings.map((f) => f.message)).toEqual([
+      'must have "at", "bay" or "bays"',
+    ]);
+  });
+
+  test("reports two positions along an edge", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        const [opening] = Object.values(
+          f.buildings.house.openings,
+        ) as Editable[];
+        opening.at = 1;
+        opening.bays = [0, 1];
+      }),
+    );
+    expect(findings.map((f) => f.message)).toEqual([
+      'must have only one of "at", "bay" or "bays"',
+    ]);
+  });
+
+  test("reports a member the form does not allow", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        f.plot.fixtures["yard-well"].depth = 1;
+      }),
+    );
+    expect(findings).toEqual([
+      {
+        category: "schema",
+        message: "is not allowed here",
+        feature: "yard-well",
+        path: "/plot/fixtures/yard-well/depth",
+      },
+    ]);
+  });
+
+  test("reports the missing member of the form the author chose", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        delete f.plot.fixtures["yard-well"].height;
+      }),
+    );
+    expect(findings.map((f) => f.message)).toEqual([
+      'missing required member "height"',
+    ]);
+  });
+
+  test("reports a kind that is not listed", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        f.types.walls.brick.construction = "concrete";
+      }),
+    );
+    expect(findings).toEqual([
+      {
+        category: "schema",
+        message:
+          "must be masonry, timber-frame, timber, earth or railing, or one of those with a variant",
+        feature: "brick",
+        path: "/types/walls/brick/construction",
+      },
+    ]);
+  });
+
+  test("reports edge entries of the wrong form", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        f.buildings.house.spaces.hall.edges = [
+          "Brick",
+          { wall: "brick", height: 3 },
+          true,
+          null,
+        ];
+      }),
+    );
+    expect(findings.map((f) => `${f.path}: ${f.message}`)).toEqual([
+      '/buildings/house/spaces/hall/edges/0: must be "open", a wall type\'s identifier, a wall or an arcade',
+      "/buildings/house/spaces/hall/edges/1/height: unknown member",
+      "/buildings/house/spaces/hall/edges/2: must be null or an edge entry",
+    ]);
+  });
+
+  test("reports the missing position of a fixture placed on an edge", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        f.buildings.house.fixtures = {
+          "hall-bench": {
+            kind: "bench",
+            in: "hall",
+            on: "hall",
+            edge: 0,
+            width: 1,
+            depth: 0.4,
+            height: 0.45,
+          },
+        };
+      }),
+    );
+    expect(findings).toEqual([
+      {
+        category: "schema",
+        message: 'must have "at", "bay", "bays", "line" or "lines"',
+        feature: "hall-bench",
+        path: "/buildings/house/fixtures/hall-bench",
+      },
+    ]);
+  });
+
+  test("reports only the kind of a support whose kind is wrong", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        f.buildings.house.supports = {
+          "cellar-post": {
+            kind: "colum",
+            position: [1, 1],
+            diameter: 0.3,
+            height: 2,
+          },
+        };
+      }),
+    );
+    expect(findings.map((f) => f.path)).toEqual([
+      "/buildings/house/supports/cellar-post/kind",
+    ]);
+  });
+
+  test("reports only the kind of a ceiling whose kind is wrong", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        f.buildings.house.spaces.hall.ceiling.kind = "flatt";
+      }),
+    );
+    expect(findings.map((f) => `${f.path}: ${f.message}`)).toEqual([
+      "/buildings/house/spaces/hall/ceiling/kind: must be flat, barrel, groin, rib, half-dome or dome, or one of those with a variant",
+    ]);
+  });
+
+  test('says what an edge entry may be for "Open"', () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        f.buildings.house.spaces.hall.edges = "Open";
+      }),
+    );
+    expect(findings.map((f) => `${f.path}: ${f.message}`)).toEqual([
+      '/buildings/house/spaces/hall/edges: must be "open", a wall type\'s identifier, a wall or an arcade',
+    ]);
+  });
+
+  test("reports a roof with no slope once", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        f.buildings.house.roofs["house-roof"].slopes = [null, null, null, null];
+      }),
+    );
+    expect(findings.map((f) => `${f.path}: ${f.message}`)).toEqual([
+      "/buildings/house/roofs/house-roof/slopes: must have at least one slope that is not null",
+    ]);
+  });
+
+  test("names the building for a finding under its levels", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        f.buildings.house.levels.first = "high";
+      }),
+    );
+    expect(findings).toEqual([
+      {
+        category: "schema",
+        message: "must be a number, or an object with a height",
+        feature: "house",
+        path: "/buildings/house/levels/first",
+      },
+    ]);
+  });
+
+  test("reports enums, constants and limits", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        f.version = 2;
+        f.plot.frontage = [0, 0];
+        f.plot.walls["yard-wall"].parapet = {
+          kind: "parapet",
+          height: 1,
+          side: "top",
+        };
+        f.plot.walls["yard-wall"].path = [[0, 0]];
+      }),
+    );
+    expect(findings.map((f) => `${f.path}: ${f.message}`).sort()).toEqual([
+      "/plot/frontage: must not have duplicate items",
+      '/plot/walls/yard-wall/parapet/side: must be "left", "right" or "both"',
+      "/plot/walls/yard-wall/path: must have at least 2 items",
+      "/version: must be 1",
+    ]);
+  });
+});
+
+describe("parseScene", () => {
+  test("parses a scene with no findings", () => {
+    const result = parseScene(JSON.stringify(scene));
+    expect(result.ok ? [] : result.findings).toEqual([]);
+    if (result.ok) expect(result.file.building).toBe(scene.building);
+  });
+
+  test("reports a place with neither in nor position", () => {
+    const result = parseScene({
+      ...scene,
+      figures: { sexton: { height: 1.6 } },
+    });
+    expect(result.ok ? [] : result.findings).toEqual([
+      {
+        category: "schema",
+        message: 'must have "in" or "position"',
+        feature: "sexton",
+        path: "/figures/sexton",
+      },
+    ]);
+  });
+
+  test("reports only the frame of a place with in, frame and position", () => {
+    const result = parseScene({
+      ...scene,
+      figures: {
+        priest: { in: "chapel-room", frame: "chapel", position: [3.4, 7.2] },
+      },
+    });
+    expect(result.ok ? [] : result.findings).toEqual([
+      {
+        category: "schema",
+        message: "is not allowed here",
+        feature: "priest",
+        path: "/figures/priest/frame",
+      },
+    ]);
+  });
+
+  test("reports a cut without a level", () => {
+    const result = parseScene({
+      ...scene,
+      cameras: { interior: { view: "three-quarters", cut: 2 } },
+    });
+    expect(result.ok ? [] : result.findings).toEqual([
+      {
+        category: "schema",
+        message: 'missing member "level", which "cut" needs',
+        feature: "interior",
+        path: "/cameras/interior",
+      },
+    ]);
+  });
+
+  test("reports a building path and a time of the wrong form", () => {
+    const result = parseScene({
+      ...scene,
+      building: "/srv/chapel.json",
+      light: { time: "5pm" },
+    });
+    expect(
+      result.ok ? [] : result.findings.map((f) => `${f.path}: ${f.message}`),
+    ).toEqual([
+      "/building: must be a relative path with / between its parts, ending in .building.json",
+      "/light/time: must be a time of day, HH:MM on a 24-hour clock",
+    ]);
+  });
+});
