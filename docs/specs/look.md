@@ -1,0 +1,533 @@
+# Look interface
+
+A look supplies materials and kinds by name. The builder lays a building out, makes the shell itself, and calls the look once for each placement. The look appends faces to mesh buffers, one for each of its materials. The terms of the [building format](building.md) are used here as they are defined there.
+
+## The look
+
+A look is an ECMAScript module whose default export is a `Look`.
+
+```ts
+interface Look {
+  interface: 1;
+  name: string;
+  materials: Record<string, Material>;
+  constructions?: Record<string, string>;
+  surfaces?: Record<string, string>;
+  ceiling?: string;
+  kinds: { [G in Group]?: Record<string, Kind> };
+}
+
+type Group =
+  | "construction"
+  | "opening"
+  | "arcade"
+  | "support"
+  | "ceiling"
+  | "roof"
+  | "course"
+  | "stair"
+  | "shaft"
+  | "fixture";
+```
+
+- `interface`: the version of this interface, `1`. A look of another version is not used.
+- `name`: a name for display.
+- `materials`: the look's materials, keyed by name.
+- `constructions`, `surfaces`: the material of each construction and surface kind.
+- `ceiling`: the material of flat ceilings and floor slabs. The default is `masonry`.
+- `kinds`: the kinds the look makes, by group and then by kind name.
+
+### Loading
+
+The builder is given the `Look` object. Whatever calls the builder imports the module: `const { default: look } = await import(url)`.
+
+A look loads in a browser page, in a worker and under Bun, so:
+
+- It imports other modules by relative specifier, and the Precinct library by name. It imports nothing else.
+- It uses no file system, no document or window, and nothing that only one runtime has.
+- Evaluating the module has no effect beyond creating the `Look`.
+- It reaches a data file beside it by `new URL(name, import.meta.url)` and `fetch`, and only inside a texture's `draw`.
+
+## Materials
+
+```ts
+type Rgb = [number, number, number];
+
+interface Material {
+  colour: Rgb;
+  roughness?: number;
+  metalness?: number;
+  opacity?: number;
+  texture?: Texture;
+}
+
+interface Texture {
+  metres: number;
+  draw(size: number): Uint8ClampedArray | Promise<Uint8ClampedArray>;
+}
+```
+
+A material's name is kebab-case, as an identifier is. The name is the key of the material's buffer, and the name of the material wherever the model is drawn or written.
+
+- `colour`: the material's colour, in linear RGB, each component from 0 to 1.
+- `roughness`: from 0, a mirror, to 1, fully matt. The default is 1.
+- `metalness`: 0 or 1. The default is 0.
+- `opacity`: from 0 to 1. The default is 1. A material with a lower opacity is drawn blended, as glass and water are.
+- `texture`: an image that repeats over the material's faces.
+    - `metres`: the length on a surface that one repeat covers, in each direction.
+    - `draw`: returns the image as a square of `size` pixels a side: RGBA, 8 bits a channel, sRGB-encoded, in rows from the top. The image is the same at any size, apart from its resolution.
+
+Every look has the materials `masonry` and `earth`. The builder uses them wherever the look supplies nothing else.
+
+### Light
+
+A material says how a surface reflects light and nothing about what lights it. The diffuse reflectance at a point is the material's `colour`, multiplied by its texture's colour there and by the vertex colour. `roughness` and `metalness` describe the specular reflection. Vertex colours and textures hold no shading: a look does not darken a face to stand for shadow or occlusion.
+
+### Constructions and surfaces
+
+A construction or a surface is a kind with no bounds. The look supplies a material for it and makes no faces. `constructions` maps a construction kind's name to a material's name, and `surfaces` does the same for a surface kind.
+
+The builder looks up the full name, `masonry.rubble`, and then the base name, `masonry`. When neither is there, it uses the material `masonry` for a construction and `earth` for a surface, and reports the kind as missing.
+
+The construction `railing` is the exception. It is a kind, which the look makes, and the only kind in the `construction` group.
+
+The material of each face of the shell comes from the file's kinds:
+
+- A wall's faces, foot and top, the reveals of its holes, the soffits of its arcade and a cap take the wall's construction. An arcade with no wall takes `masonry`. The fill of a junction takes the construction the building format gives it.
+- A mass takes its construction, and a podium its level's.
+- A floor takes its space's surface, and a floor area its own or its space's. The sides of a floor area, and a riser, take the surface of the higher floor.
+- The ground takes the plot's surface, as do the banks where a space of the plot lowers or raises it.
+- A flat ceiling, the underside and edge of a floor slab, and the faces cut through a slab for a shaft or an oculus take the look's `ceiling`.
+
+## Kinds
+
+```ts
+interface Kind {
+  make(placement: Placement, context: Context, buffers: MeshBuffers): void;
+}
+```
+
+A look declares a kind by having an entry for it. The key is the kind's name, with or without a variant: `kinds.opening["door"]`, `kinds.opening["door.plank"]`, `kinds.roof["pitched.tile"]`. The groups follow the lists under [The kinds](building.md#the-kinds). Dormers and parapets are in `roof`, and the supports and responds of an arcade are in `support`.
+
+For each placement the builder looks in the placement's group for the full name and then for the base name, and calls the first it finds. The placement states the variant that was asked for, so a base kind can tell.
+
+When the look has neither, or `make` throws, or the faces it appends are not valid, the builder discards those faces, makes a fallback, and reports the kind as missing for that feature. The fallback is a plain block that fills the kind's bounds, in the material `masonry`, except:
+
+- for a roof, the roof's surface as flat faces;
+- for an arcade's dressing, a course, and a variant of a `flat` ceiling, nothing.
+
+A railing's bounds are its runs, so its fallback is a solid wall that leaves its gaps.
+
+A build does not fail for a missing kind.
+
+## The builder and the look
+
+### What the builder makes
+
+The builder makes the shell, and takes from the look only the material of each face:
+
+- the two faces of every wall, its foot and its top, and the fill of every junction;
+- the hole of every opening: the reveals, sill and head, with any splay to `front` or `back`, and the back and sides of a recess;
+- the openings of an arcade and the wall above them;
+- floor slabs: the floor, the underside, and the edge wherever one shows;
+- a flat ceiling at its `top`;
+- floor areas with the faces round them, and the riser on an open edge between two floors;
+- masses and podiums, with every space cut from them;
+- the ground, lowered, raised and cut as the plot's spaces and the buildings require;
+- the cuts for shafts and for an oculus;
+- at the reduced level of detail, the caps described under [Levels of detail](#levels-of-detail).
+
+The builder also fixes every surface that kinds meet. It finds the surface of each roof and cuts it where roofs overlap and where a wall rises through one. It cuts the volume a vault takes up out of whatever lies over the space.
+
+Before a look sees it, the builder turns every curve into straight segments: the outline of a round space, a curved wall, the head of a hole, a cone or a dome. The shell and the placements use the same points, so a kind that follows the points it is given meets the shell without a gap.
+
+### What a look makes
+
+A look makes each placed kind: its form and its materials, within its bounds.
+
+- A look does not move, resize or omit anything. The placement's position, dimensions and bounds are fixed.
+- Every face lies within the placement's bounds.
+- An opening kind fills the hole it is given. A door or a shutter is made closed.
+- A roof kind covers every facet it is given, and a vault kind closes the volume it is given. Nothing else makes those faces.
+- A kind stops at the shell. It appends no face that lies in a face of the shell, and none that the shell hides.
+- `make` is synchronous. Its output depends only on its arguments, and the placement's `seed` is its only source of variation.
+
+The builder does not clip a look's faces. It may check them against the bounds and report what lies outside.
+
+## Making a kind
+
+```ts
+type Vec2 = [number, number];
+type Vec3 = [number, number, number];
+type Side = "inside" | "outside";
+
+interface Context {
+  lod: "full" | "reduced";
+  inside: MeshBuffers;
+  outside: MeshBuffers;
+}
+
+type MeshBuffers = Record<string, MeshBuffer>;
+```
+
+`make` is passed the placement, the context, and the buffers for the placement's own side. `context.inside` and `context.outside` are the two sets of buffers, and the third argument is one of them: the one `placement.side` names. Each set has a buffer for every material of the look, keyed by name, and every buffer is empty when `make` is called.
+
+### The placement
+
+```ts
+interface Placement {
+  group: Group;
+  kind: string;
+  variant?: string;
+  feature: string;
+  seed: number;
+  frame: { origin: Vec3; rotation: number };
+  dimensions: Record<string, number>;
+  bounds: { min: Vec3; max: Vec3 };
+  side: Side;
+  back?: Side;
+}
+```
+
+- `group`, `kind`, `variant`: the group, the base name and the variant asked for.
+- `feature`: the identifier of the feature the kind is made for. A copy has its own, `aisle-window-2`, and a support of an arcade has its derived name, `nave:0:line-2`.
+- `seed`: a whole number from 0 to 2³² − 1: the 32-bit FNV-1a hash of `feature` in UTF-8. It is the same in every build.
+- `frame`: where the placement's frame lies in the model's frame: its origin, and its rotation about the vertical axis, in degrees anticlockwise seen from above. A look needs it only to vary a kind by where it stands.
+- `dimensions`: the dimensions the kind takes, under the names the building format gives them: `width`, `depth`, `height`, `diameter`, `projection`, `span`, `leaves`, `lights`, `length`, `rise`, `overhang`, `oculus`. Lengths are in metres.
+- `bounds`: a box in the placement's frame that encloses the kind's bounds. The exact bounds are stated for each group below.
+- `side`, `back`: the marks of the faces the kind makes. A kind that stands between two sides has both, and any other has `side` alone. See [Inside and outside](#inside-and-outside).
+
+A placement holds further members that depend on its group.
+
+### The placement's frame
+
+A look works in the placement's frame and never in the model's. Positions and normals are written in that frame, and the builder moves the faces into the model when `make` returns.
+
+The frame is right-handed, in metres, with z up. A placement's frame is turned only about the vertical axis. There are three frames:
+
+- A kind with a front has a frame of its own. Seen from the front, x runs to the right, y runs away from the viewer, and z runs up. The front faces −y.
+- A kind that follows an outline or a path is made in the frame of the plot, building or wing that holds its feature. Plan positions and heights are that frame's.
+- The dressing of an arcade's bay has a frame on its edge, described below.
+
+A polygon is a list of points in order, without the first repeated at the end. A polygon in plan runs anticlockwise seen from above, and a profile runs anticlockwise seen from the front.
+
+### Openings
+
+The origin is on the wall's front face, at the middle of the hole's sill. The wall's front face is the plane y = 0, and the hole runs back through the wall along +y.
+
+- `hole.front`, `hole.filling`, `hole.back`: the hole's profile, as a polygon in x and z, at the front face, at the filling and at the back face. The three are the same where the hole has no `front` or `back`. A recess has no `hole.back`.
+- `hole.head`: the shape of the head.
+- `hole.inset`: the distance from the front face to the filling.
+- `hole.depth`: the wall's thickness at the hole, or the depth of a recess.
+- `hole.through`: `false` for a recess.
+- `wicket`: the `width` and `height` of a wicket.
+
+The bounds are the hole, from y = 0 to y = `hole.depth`. On a curved wall the frame touches the front face at the middle of the hole, the reveals run along y, and the filling's plane is flat.
+
+A kind that closes a hole makes a face towards each side of the wall, and appends each to the buffers of the side it faces.
+
+### Supports
+
+A free-standing support has its origin at the centre of its footprint, at its foot. A pier's `width` lies along x and its `depth` along y.
+
+An attached support has its origin at its foot, on the wall's face, at the middle of its `width`. The wall is behind it, at y ≥ 0, and it projects towards −y by `projection`, or by `span` for a flying buttress.
+
+The bounds are the footprint from the foot up by `height`.
+
+A support of an arcade is placed as a free-standing one, with its origin on the centreline at the arcade's `sill`, and x along the edge there. A respond is placed as an attached one, against the face of the wall the edge ends at. The `height` of each is the arcade's springing less its `sill`.
+
+### Fixtures
+
+A fixture placed by `position`, or on a wall, has its origin at the centre of its footprint, at its foot. `width` lies along x and `depth` along y, and its front faces −y. A fixture against a wall has the wall behind it. The bounds are the box, or the cylinder of `diameter`, from the foot up by `height`.
+
+A fixture on a path is made in its holder's frame:
+
+- `path`: the centreline at the fixture's foot, as a list of `Vec3`.
+
+Its bounds are the path at `width`, from the foot up by `height`.
+
+`light` is `true` when the fixture is a source of light.
+
+### Ceilings
+
+A ceiling kind is made in its holder's frame.
+
+- `outline`: the space's clear interior, as a polygon in plan. Its edges are numbered from 0, edge _i_ from point _i_.
+- `springing`, `top`: the two heights.
+- `axis`: for `barrel`, the direction of the axis, in degrees. It is always given.
+- `openSide`: for `half-dome`, the edges of `outline` that make up its open side, by number.
+- `compartments`: with a division, one polygon in plan for each compartment.
+- `open`: the edges of `outline` with nothing standing on them between `springing` and `top`. Each has `edge`, its number, and `side`, the mark of what lies beyond it.
+- `oculus`: the polygon of the hole at the crown.
+
+The bounds of a vault are the clear interior from `springing` to `top`. The builder makes the walls round that volume and the slab or mass over it. The kind makes the underside, which meets the walls and spans the whole clear interior, and a face over each edge in `open`, from the underside up to `top`. Together these close the volume above the underside.
+
+The builder makes a flat ceiling, and places a `flat` kind only when the file names a variant. The kind adds what hangs below the ceiling, and its bounds are the clear interior from 0.5 m below `top` up to `top`.
+
+### Roofs
+
+A roof kind is made in its holder's frame.
+
+- `facets`: the roof's surface as the builder has cut it. Each facet is a planar polygon with no hole:
+    - `points`: its corners, as a list of `Vec3`, anticlockwise seen from above.
+    - `edges`: what each of its edges is, edge _i_ from point _i_:
+        - `eaves`: the foot of a slope, on the outline;
+        - `verge`: any other edge on the outline, as at a gable or round a flat roof;
+        - `ridge`, `hip`, `valley`: where it meets another facet of this roof or of another;
+        - `seam`: where it meets the next facet of one curved surface;
+        - `wall`: where it is cut off at the face of a wall;
+        - `cut`: the rim of an oculus or a shaft.
+    - `below`: the mark of what its underside faces, or `null` where nothing is open to the underside.
+- `outline`: the roof's outline, as a polygon in plan.
+- `apex`: the apex, as a `Vec3`, for a roof that has one.
+
+The height of the eaves is that of the facet's points, so a slope with eaves of its own needs no other statement.
+
+The kind makes the covering on every facet, and dresses each edge as its type requires. Under a facet whose `below` is not `null`, it makes the underside, and may make the roof's timbers. A facet's upper side is marked `outside`.
+
+The covering lies on the surface or within 0.5 m above it, and extends beyond the outline only by `overhang`, at an `eaves` edge. Timbers lie below the surface, within the outline, and no lower than the lowest eaves.
+
+A dormer has a frame of its own, with its origin at the middle of the foot of its front.
+
+- `pitch`: the pitch of the slope it stands on, in degrees.
+
+Its bounds run back from its front, `width` wide and `height` high, to the roof's surface. The roof is not cut for it.
+
+A parapet is made in its holder's frame. Its feature is the roof or the free-standing wall that states it.
+
+- `run`: the line it stands on, at the height of its foot, as a list of `Vec3`, directed so that its outer face is on the right. On a roof this is the outline along the parapet's edges, at the roof's surface. On a wall it is the centreline at the wall's top, reversed for a parapet on the `left`. A parapet on `both` sides is two placements.
+- `thickness`: the thickness of the wall under the run, or 0.3 m where no wall stands under a roof's edge.
+
+Its bounds are the run at `thickness`, from the foot up by `height`.
+
+### Arcades
+
+An arcade's dressing is placed once for each bay. Its feature is the bay, `nave:0:bay-1`.
+
+The origin is on the centreline, at the middle of the bay's opening, at the arcade's `sill`. x runs along the edge, y runs into the space that states the arcade, and on a curved edge the frame touches the centreline at the origin.
+
+- `profile`: the opening, as a polygon in x and z.
+- `springing`: the height the arcade's openings spring from, above the origin.
+- `thickness`: the arcade's thickness. The opening runs from y = −`thickness` / 2 to y = `thickness` / 2.
+
+The bounds are the opening, through the thickness. `side` is the mark of the face towards +y, and `back` of the other.
+
+### Courses
+
+A course is made in its holder's frame.
+
+- `runs`: the lines the course follows, each a list of `Vec3` along the wall's face at the course's height. The wall is on the left of a run's direction. A run stops at a hole that crosses the course.
+- `base`: for a plinth, the height of the wall's foot.
+
+A course projects at most 0.3 m from the face. A plinth lies between `base` and the course's height. A string course or a cornice lies between its height and 0.5 m above it.
+
+### Stairs
+
+A `flight` or a `ladder` is made in its holder's frame.
+
+- `path`: the centreline, as a list of `Vec3`, with the height reached at each point.
+
+A `newel` has its origin at its centre, at its lowest height, with +x towards its first exit.
+
+- `stops`: for each height served, its `height` above the origin and the `direction` of its exit, in degrees.
+- `clockwise`: `true` when the stair turns clockwise as it climbs.
+
+The bounds are those the building format gives.
+
+### Shafts
+
+The filling of a shaft is made in its holder's frame.
+
+- `outline`: the shaft's outline, as a polygon in plan.
+- `top`: the height of the floor it closes.
+
+The bounds are the outline, through the thickness of that floor.
+
+### Railings
+
+A railing is made in its holder's frame.
+
+- `runs`: the lengths of the wall between its gaps. Each has `foot` and `top`, the centreline at the wall's foot and at its top, as lists of `Vec3` with the same number of points.
+- `thickness`: the wall's thickness.
+
+The bounds are the wall's body along its runs. `side` is the mark of the face on the left of the runs' direction, and `back` of the other.
+
+## Mesh buffers
+
+A buffer holds the faces of one material as indexed triangles.
+
+```ts
+interface MeshBuffer {
+  positions: number[];
+  normals: number[];
+  uvs: number[];
+  colours: number[];
+  indices: number[];
+
+  poly(
+    points: Vec3[],
+    uvs: Vec2[] | ((point: Vec3, normal: Vec3) => Vec2),
+    colour: Rgb | Rgb[] | ((point: Vec3) => Rgb),
+    facing?: Vec3,
+  ): void;
+
+  grid(
+    c00: Vec3,
+    c10: Vec3,
+    c11: Vec3,
+    c01: Vec3,
+    nu: number,
+    nv: number,
+    uv: (a: number, t: number) => Vec2,
+    colour: (point: Vec3, a: number, t: number) => Rgb,
+    facing?: Vec3,
+  ): void;
+}
+```
+
+A look appends to the arrays directly or through the two methods. It does not read, change or remove what a buffer holds.
+
+### Vertices
+
+Each vertex has four attributes, stored flat, and the four arrays always hold the same number of vertices.
+
+- `positions`: three numbers a vertex, in metres, in the placement's frame.
+- `normals`: three numbers a vertex: a unit vector in the placement's frame. A face lit as flat has the same normal at each corner, and two faces that meet at a crease do not share vertices.
+- `uvs`: two numbers a vertex, in repeats of the material's texture: one unit is `texture.metres` on the surface. `[0, 0]` is the bottom-left corner of the image, and v runs up it. The values are not limited to the range from 0 to 1. They are not used for a material with no texture.
+- `colours`: three numbers a vertex: linear RGB, each from 0 to 1. The vertex colour multiplies the material's colour, so `[1, 1, 1]` leaves it unchanged. The builder clamps a value outside the range.
+
+### Faces
+
+- `indices` holds three numbers a triangle. Each is the number of a vertex in the same buffer, counted from 0.
+- A triangle's corners run anticlockwise seen from its front, the side its normals point to. A face has one side. A thin thing seen from both sides, such as a pane or a board, has a face for each.
+- A triangle has an area greater than zero.
+
+Faces are valid when the four arrays agree in length, every index names a vertex, every number is finite, and the buffer belongs to a material of the look.
+
+### The two methods
+
+`poly` appends a convex, planar polygon as a fan of triangles with one flat normal. The normal is the one from which `points` run anticlockwise. `facing` is a direction in the placement's frame, of any length. When it is given and the normal points away from it, the polygon is turned over. `uvs` is one value for each point, or a function of the point and the normal. `colour` is one colour, one for each point, or a function of the point.
+
+`grid` appends the patch between four corners as `nu` by `nv` quadrilaterals with one flat normal. `a` runs from 0 at `c00` to 1 at `c10`, and `t` from 0 at `c00` to 1 at `c01`. The normal is that of the polygon `c00`, `c10`, `c11`, `c01`, found by Newell's method, so the corners need not lie in one plane, and `facing` turns the patch over as it does a polygon. `uv` and `colour` are functions of `a` and `t`.
+
+### Attribution
+
+A look does not say which feature a face belongs to. Every face appended during a call to `make` belongs to `placement.feature`, and takes its mark from the set of buffers it was appended to.
+
+## Inside and outside
+
+Every face is marked `inside` or `outside`.
+
+The open air is everywhere outside every roofed space, with every space whose ceiling is `"none"`. Two spaces are joined where the building format says an edge joins them: across the bay of an arcade, and across an open edge with no masonry against it. Nothing else joins them: not a hole in a wall, with or without a filling, nor a shaft, an oculus or a stair.
+
+A space is enclosed when it is roofed and no chain of joined spaces leads from it to the open air. A porch with an open front and a cloister walk are therefore not enclosed, and a nave reached only through its doors is.
+
+A face is `inside` when it faces the clear interior of an enclosed space, and `outside` otherwise.
+
+The builder marks the shell by that rule:
+
+- A wall's face, a floor, a flat ceiling, a floor area or a riser takes the mark of the space it faces.
+- The reveals of a hole in front of the filling take the mark of the wall's front, and those behind it the mark of its back. Without a filling, the reveals are `outside` when either face of the wall is.
+- The soffit of an arcade's opening is `outside` when the space on either side is not enclosed.
+- The faces cut for a shaft or an oculus are `outside` when what lies at either end is.
+- A mass's faces are `outside`, except those of an enclosed space cut from it.
+- The ground, the tops of walls, a cap, and the underside and edge of a slab over the open air are `outside`.
+
+The builder marks a placement from what it faces:
+
+- A fixture, a free-standing support, a stair, a ceiling or a shaft's filling takes the mark of the space it is in, and `outside` when it is in none. The face a vault makes over an open edge takes that edge's `side`.
+- An attached support and a course take the mark of the wall's face they are on.
+- An opening has `side` for its front and `back` for its back. A recess has `side` alone.
+- The dressing of an arcade's bay and a railing have `side` and `back`, as their sections say.
+- A roof, a dormer and a parapet are `outside`. A roof's facets carry `below` for their undersides.
+
+A look appends each face to `context.inside` or `context.outside`. A kind whose faces all face one way uses the third argument and need not look at the mark.
+
+## Levels of detail
+
+`context.lod` is `full` or `reduced`. The builder lays the building out the same way at both. At `reduced` it turns curves into fewer segments, so the points in a placement differ, and the placement is otherwise the same.
+
+At `reduced`, a kind:
+
+- keeps within the same bounds, and still closes what it closes at `full`: a hole stays filled, a roof covered and a vault closed, with the same marks;
+- closes a hole or a shaft between an `outside` side and an `inside` one completely, with faces towards the outside in materials whose `opacity` is 1, whatever it is made of at `full`;
+- has no relief: mouldings, glazing bars, tiles, boards, treads and framing are flat faces or are left out, and a round form has few sides;
+- uses no material that it does not use at `full`, except to close a hole;
+- may append nothing, when it closes nothing, as a lamp or a finial does.
+
+A look makes its `inside` faces at both levels.
+
+At `reduced`, the builder caps every hole, shaft and oculus that has no filling and leads from an `outside` side into an enclosed space. A cap is one flat face towards the outside: across a hole at its filling's plane, and across a shaft or an oculus at the surface of the floor or roof it opens through. With the caps and the closed fillings, the `outside` faces alone show no way into the building.
+
+## The builder's output
+
+```ts
+function layOut(building: Building, lod: "full" | "reduced"): Layout;
+function build(building: Building, look: Look, lod: "full" | "reduced"): Model;
+
+interface Layout {
+  lod: "full" | "reduced";
+  buffers: Record<string, MeshData>;
+  pieces: Piece[];
+  placements: Placement[];
+}
+
+interface Model {
+  lod: "full" | "reduced";
+  materials: Record<string, Material>;
+  buffers: Record<string, MeshData>;
+  pieces: Piece[];
+  missing: { feature: string; kind: string }[];
+}
+
+interface MeshData {
+  positions: Float32Array;
+  normals: Float32Array;
+  uvs: Float32Array;
+  colours: Float32Array;
+  indices: Uint32Array;
+}
+
+interface Piece {
+  feature: string;
+  part: string;
+  kind?: string;
+  fallback?: true;
+  material: string;
+  side: Side;
+  start: number;
+  count: number;
+}
+```
+
+`Building` is the building model that parsing and validation produce. `build` lays the building out and then has the look make each placement.
+
+`buffers` holds one buffer for each material that has faces, with the layout of a `MeshBuffer`. Positions and normals are in the model's frame: the plot's frame, or the building's when one building is built alone. `materials` holds the look's materials under the same names.
+
+A piece is a run of triangles in one material's buffer: `count` indices starting at `start` in `indices`. Every triangle is in exactly one piece.
+
+- `feature`: the identifier of the feature the piece belongs to. One feature may have several pieces, in several buffers.
+- `part`: what the piece is. For a kind the look made, it is the placement's group. For the shell, it is one of the parts listed below.
+- `kind`: for a made kind, its full name.
+- `fallback`: present when the builder made the piece in place of a missing kind.
+- `side`: the piece's mark.
+
+The shell's parts belong to these features:
+
+- `wall`: the wall, by its identifier or its derived name.
+- `reveal`: the opening whose hole it lines, or the bay of an arcade.
+- `floor`: the space, or the floor area, whose floor it is.
+- `area`: the floor area whose sides they are.
+- `riser`: the space with the higher floor.
+- `ceiling`: the space whose flat ceiling it is.
+- `slab`: the space whose floor the slab carries, for the slab's edge and for its underside over the open air.
+- `cut`: the shaft, or the space or roof whose oculus it is.
+- `cap`: the opening or shaft it closes, or the space or roof whose oculus it closes.
+- `mass`: the mass, or for a podium the space that stands on it.
+- `ground`: the file.
+
+The builder lays the shell's texture coordinates out in metres: along a wall's face and up it from height 0, and by plan position on a floor, a ceiling and the ground. For a material with a texture it divides them by `texture.metres`. The shell's vertex colours are `[1, 1, 1]`.
+
+### The layout
+
+`layOut` uses no look. A layout's `buffers` and `pieces` are the shell, as in a model, with two differences: each buffer is named for what gives its faces their material, as `construction:masonry.rubble`, `surface:earth` or `ceiling`, and its texture coordinates are in metres. `placements` holds every placement `build` would pass to a look.
