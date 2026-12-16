@@ -1,0 +1,311 @@
+{
+  "$schema": "../schema/building-v1.json",
+  "version": 1,
+  "id": "town-house",
+  "name": "Town house",
+  "types": {
+    "walls": {
+      "brick": { "construction": "masonry.brick", "thickness": 0.5 },
+      "stud": { "construction": "timber-frame", "thickness": 0.15 }
+    },
+    "openings": {
+      "door": { "width": 0.9, "height": 2.0, "kind": "door.plank" },
+      "window": {
+        "width": 1.0,
+        "height": 1.2,
+        "kind": "window.glazed",
+        "lights": 2
+      }
+    }
+  },
+  "defaults": { "wall": "brick", "partition": "stud", "surface": "timber" },
+  "plot": {
+    "outline": { "rect": [0, 0, 6, 16] },
+    "frontage": [0],
+    "surface": "earth",
+    "levels": { "street": 0 },
+    "spaces": {
+      "yard": {
+        "level": "street",
+        "outline": { "rect": [0.25, 8.75, 5.5, 7] },
+        "ceiling": "none",
+        "surface": "stone.cobbles"
+      }
+    },
+    "walls": {
+      "yard-wall": {
+        "path": [
+          [5.75, 8.75],
+          [5.75, 15.75],
+          [0.25, 15.75],
+          [0.25, 8.75]
+        ],
+        "construction": "masonry.brick",
+        "thickness": 0.4,
+        "top": 2.0
+      }
+    },
+    "fixtures": {
+      "yard-well": {
+        "kind": "well",
+        "in": "yard",
+        "position": [4.5, 13.5],
+        "diameter": 1.0,
+        "height": 0.8
+      }
+    }
+  },
+  "buildings": {
+    "house": {
+      "origin": [0.25, 0.25],
+      "levels": { "basement": -2.3, "ground": 0.2, "first": 3.0, "eaves": 5.4 },
+      "spaces": {
+        "cellar": {
+          "level": "basement",
+          "outline": { "rect": [0, 0, 5.5, 8.5] },
+          "edges": [
+            null,
+            { "wall": "brick", "party": true },
+            null,
+            { "wall": "brick", "party": true }
+          ],
+          "ceiling": {
+            "kind": "flat",
+            "top": { "level": "ground", "offset": -0.25 }
+          },
+          "surface": "earth"
+        },
+        "hall": {
+          "level": "ground",
+          "outline": { "rect": [0, 0, 5.5, 5] },
+          "edges": [
+            null,
+            { "wall": "brick", "party": true },
+            null,
+            { "wall": "brick", "party": true }
+          ],
+          "ceiling": {
+            "kind": "flat.beamed",
+            "top": { "level": "first", "offset": -0.25 }
+          },
+          "surface": "stone.flags"
+        },
+        "kitchen": {
+          "level": "ground",
+          "outline": { "rect": [0, 5, 5.5, 3.5] },
+          "edges": [
+            null,
+            { "wall": "brick", "party": true },
+            null,
+            { "wall": "brick", "party": true }
+          ],
+          "ceiling": {
+            "kind": "flat.beamed",
+            "top": { "level": "first", "offset": -0.25 }
+          },
+          "surface": "stone.flags"
+        },
+        "front-chamber": {
+          "level": "first",
+          "outline": { "rect": [0, 0, 5.5, 5] },
+          "edges": [
+            null,
+            { "wall": "brick", "party": true },
+            null,
+            { "wall": "brick", "party": true }
+          ],
+          "ceiling": "roof"
+        },
+        "back-chamber": {
+          "level": "first",
+          "outline": { "rect": [0, 5, 5.5, 3.5] },
+          "edges": [
+            null,
+            { "wall": "brick", "party": true },
+            null,
+            { "wall": "brick", "party": true }
+          ],
+          "ceiling": "roof"
+        }
+      },
+      "walls": {
+        "cellar-rail": {
+          "path": [
+            [1.2, 1],
+            [1.2, 4]
+          ],
+          "construction": "railing",
+          "thickness": 0.05,
+          "base": "ground",
+          "top": { "level": "ground", "offset": 0.9 }
+        },
+        "landing-rail": {
+          "path": [
+            [1.2, 4],
+            [1.2, 0.95],
+            [0, 0.95]
+          ],
+          "construction": "railing",
+          "thickness": 0.05,
+          "base": "first",
+          "top": { "level": "first", "offset": 0.9 }
+        }
+      },
+      "openings": {
+        "front-door": {
+          "on": "hall",
+          "edge": 0,
+          "at": 2.0,
+          "type": "door",
+          "entrance": true,
+          "lock": true
+        },
+        "hall-window": {
+          "on": "hall",
+          "edge": 0,
+          "at": 4.0,
+          "type": "window",
+          "sill": { "level": "ground", "offset": 0.9 }
+        },
+        "kitchen-door": {
+          "on": "kitchen",
+          "edge": 0,
+          "at": 3.0,
+          "type": "door"
+        },
+        "back-door": {
+          "on": "kitchen",
+          "edge": 2,
+          "at": 4.3,
+          "type": "door",
+          "lock": true
+        },
+        "kitchen-window": {
+          "on": "kitchen",
+          "edge": 2,
+          "at": 2.0,
+          "type": "window",
+          "sill": { "level": "ground", "offset": 0.9 }
+        },
+        "kitchen-fireplace": {
+          "on": "kitchen",
+          "edge": 1,
+          "at": 1.75,
+          "width": 1.2,
+          "height": 1.3,
+          "depth": 0.35,
+          "face": "inside",
+          "kind": "fireplace"
+        },
+        "front-chamber-window-west": {
+          "on": "front-chamber",
+          "edge": 0,
+          "at": 1.5,
+          "type": "window",
+          "sill": { "level": "first", "offset": 0.9 }
+        },
+        "front-chamber-window-east": {
+          "on": "front-chamber",
+          "edge": 0,
+          "at": 4.0,
+          "type": "window",
+          "sill": { "level": "first", "offset": 0.9 }
+        },
+        "chamber-door": {
+          "on": "back-chamber",
+          "edge": 0,
+          "at": 2.0,
+          "type": "door"
+        },
+        "back-chamber-window": {
+          "on": "back-chamber",
+          "edge": 2,
+          "at": 2.75,
+          "type": "window",
+          "sill": { "level": "first", "offset": 0.9 }
+        }
+      },
+      "roofs": {
+        "house-roof": {
+          "kind": "pitched.tile",
+          "outline": { "rect": [0, 0, 5.5, 8.5] },
+          "eaves": "eaves",
+          "slopes": [null, 45, null, 45]
+        }
+      },
+      "shafts": {
+        "stairwell": {
+          "outline": { "rect": [0.25, 1, 0.9, 3] },
+          "from": "basement",
+          "to": "first"
+        }
+      },
+      "stairs": {
+        "cellar-stair": {
+          "kind": "flight",
+          "in": "cellar",
+          "path": [
+            [0.7, 1],
+            [0.7, 4]
+          ],
+          "width": 0.9,
+          "serves": ["basement", "ground"]
+        },
+        "main-stair": {
+          "kind": "flight",
+          "in": "hall",
+          "path": [
+            [0.7, 1],
+            [0.7, 4]
+          ],
+          "width": 0.9,
+          "serves": ["ground", "first"]
+        }
+      },
+      "fixtures": {
+        "kitchen-fire": {
+          "kind": "fire",
+          "in": "kitchen",
+          "on": "kitchen",
+          "edge": 1,
+          "at": 1.75,
+          "face": "inside",
+          "width": 0.7,
+          "depth": 0.3,
+          "height": 0.4
+        },
+        "chimney-stack": {
+          "kind": "chimney",
+          "roof": "house-roof",
+          "position": [5.2, 6.75],
+          "width": 0.6,
+          "depth": 0.6,
+          "height": 3.2
+        },
+        "kitchen-table": {
+          "kind": "table",
+          "in": "kitchen",
+          "position": [2.5, 6.9],
+          "width": 0.8,
+          "depth": 1.6,
+          "height": 0.75
+        },
+        "bed": {
+          "kind": "bed",
+          "in": "front-chamber",
+          "position": [4.2, 2.5],
+          "width": 1.4,
+          "depth": 2.0,
+          "height": 0.6
+        },
+        "cask": {
+          "kind": "cask",
+          "in": "cellar",
+          "position": [4.5, 7.5],
+          "diameter": 0.8,
+          "height": 1.0
+        }
+      }
+    }
+  }
+}
