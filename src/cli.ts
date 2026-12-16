@@ -3,6 +3,7 @@
 
 import type { Finding } from "./findings.ts";
 import { parseBuilding, parseScene } from "./format/parse.ts";
+import { resolve } from "./model/resolve.ts";
 
 const usage = "Usage: precinct validate <file>";
 
@@ -40,16 +41,22 @@ export async function main(
 export function checkerFor(
   name: string,
 ): ((text: string) => Finding[]) | undefined {
-  const parser = name.endsWith(".building.json")
-    ? parseBuilding
-    : name.endsWith(".scene.json")
-      ? parseScene
-      : undefined;
-  if (parser === undefined) return undefined;
-  return (text) => {
-    const result = parser(text);
-    return result.ok ? [] : result.findings;
-  };
+  if (name.endsWith(".building.json")) return checkBuilding;
+  if (name.endsWith(".scene.json")) {
+    return (text) => {
+      const result = parseScene(text);
+      return result.ok ? [] : result.findings;
+    };
+  }
+  return undefined;
+}
+
+/** The findings of a building file: its schema errors, or once it matches its schema, its consistency errors. */
+function checkBuilding(text: string): Finding[] {
+  const parsed = parseBuilding(text);
+  if (!parsed.ok) return parsed.findings;
+  const resolved = resolve(parsed.file);
+  return resolved.ok ? [] : resolved.findings;
 }
 
 export function formatFinding({ path, message, feature }: Finding): string {
