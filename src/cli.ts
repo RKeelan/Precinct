@@ -3,8 +3,9 @@
 
 import type { Finding } from "./findings.ts";
 import { parseBuilding, parseScene } from "./format/parse.ts";
+import { checkBodies } from "./bodies/derive.ts";
 import { resolve } from "./model/resolve.ts";
-import { checkWalls } from "./walls/derive.ts";
+import { deriveResolvedWalls } from "./walls/derive.ts";
 
 const usage = "Usage: precinct validate <file>";
 
@@ -57,9 +58,14 @@ function checkBuilding(text: string): Finding[] {
   const parsed = parseBuilding(text);
   if (!parsed.ok) return parsed.findings;
   const resolved = resolve(parsed.file);
+  const derived = deriveResolvedWalls(resolved.building);
+  const walls = derived?.findings ?? [];
   return [
     ...(resolved.ok ? [] : resolved.findings),
-    ...checkWalls(resolved.building),
+    ...walls,
+    ...(derived !== undefined && walls.length === 0
+      ? checkBodies(resolved.building, derived.walls)
+      : []),
   ];
 }
 

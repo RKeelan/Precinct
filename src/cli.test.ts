@@ -111,6 +111,35 @@ describe("precinct validate", () => {
     expect(code).toBe(1);
   });
 
+  test("reports the bodies' findings once the walls have none", async () => {
+    const file = scratchFile(
+      "closed.building.json",
+      JSON.stringify({
+        version: 1,
+        id: "closed",
+        defaults: { wall: { construction: "masonry", thickness: 0.5 } },
+        plot: { outline: { rect: [0, 0, 10, 10] }, frontage: [0] },
+        buildings: {
+          hut: {
+            origin: [2, 2],
+            levels: { ground: 0 },
+            spaces: {
+              room: {
+                level: "ground",
+                outline: { rect: [0, 0, 4, 4] },
+                ceiling: { kind: "flat", top: 3 },
+              },
+            },
+            roofs: { roof: { kind: "flat", over: "room", eaves: 3.5 } },
+          },
+        },
+      }),
+    );
+    const { stdout, code } = await run("validate", file);
+    expect(stdout.trim()).toBe("/plot: the precinct has no entrance (closed)");
+    expect(code).toBe(1);
+  });
+
   test("checks a scene file as a scene", async () => {
     const file = scratchFile(
       "empty.scene.json",

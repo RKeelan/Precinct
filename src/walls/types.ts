@@ -107,6 +107,10 @@ export interface StretchWall {
   edge: number;
   reversed: boolean;
   /** Where the stretch lies along the segment, as distances from the segment's start. */
+  /**
+   * Where a path is continued to the centreline of a wall it ends in, the stretch may run before
+   * the segment's start or past its end: `from` is then negative, or `to` past its length.
+   */
   from: number;
   to: number;
 }

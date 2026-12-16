@@ -465,7 +465,11 @@ Where stretches meet at a point, the walls join by one rule:
 * Each wall's body runs to the point.
 * Taking the stretches in order round the point, the gap between one wall's face and the next wall's facing face is filled out to where the two faces cross. On a curved wall, the face is continued along its tangent at the point.
 * Where the two faces are parallel, as when walls of different thickness run on in one line, nothing is filled, and the change of thickness is a step in each face.
-* Where the faces would cross further from the point than twice the greater thickness, the fill is cut off square to the line that bisects the corner, at that distance.
+* Where the faces either side of a gap close and cross ahead of both walls' square ends, the walls are mitred: each runs to the divider from the point to where the faces cross, and a wall whose square end reaches past that line is cut back to it.
+* Where they cross behind one wall's square end, that wall runs back along its face continued behind it, taking in the ground between the faces as far as the crossing. That ground is the gap's fill, cut off like any other, and reaches no further than the end of the other wall's run.
+* A fill is cut off square to the line through the faces' crossing that bisects its corner, where that line is twice the greater thickness from the point, or, where that line comes no nearer the point than that, at the point.
+* Where faces that close cross ahead of both walls' square ends but beyond the end of either wall's run, the walls overlap other than at the junction; the divider ends where the other face crosses that wall's square end.
+* A straight wall's run continues through each point where a straight stretch carries it on in the same direction with a wall of the same thickness, whatever its construction, that stands at least as low and as high there. The end of a wall is the end of its run.
 * The fill is as high as the lower of its two walls. It takes the construction of the thicker; between equals, the construction whose name sorts first.
 
 The rule is the same for a corner, a change of thickness, a wall that ends against the side of another, and any number of walls at one point, and it applies to free-standing walls as to derived ones. It is applied at each height to the walls that stand there.
@@ -1083,6 +1087,7 @@ Spaces and walls:
 - A clear interior that overlaps a derived wall, in a space without `"inWall": true`.
 - A space with `"inWall": true` whose clear interior overlaps another's.
 - Two walls whose bodies overlap, other than at a junction.
+- Points joined into one node, directly or through a chain of others each within 1 mm of the next, that lie more than 10 mm apart.
 - A space with `"ceiling": "roof"` that is not wholly under roofs.
 - A roof that passes between a space's floor and its ceiling's `top`, a floor slab that reaches below a roof beneath it, or a space over an oculus.
 - A party wall that has a space of the file on its far side.

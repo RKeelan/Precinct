@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { segment } from "../model/edges.ts";
+import { bulgedArc, segment } from "../model/edges.ts";
 import type { Point } from "../model/vector.ts";
-import { adjacency, buildGraph, type Centreline } from "./graph.ts";
+import { distance } from "../model/vector.ts";
+import { adjacency, buildGraph, type Centreline, Nodes } from "./graph.ts";
 
 /** Centrelines of free-standing walls, one segment each, named by letter. */
 function lines(...ends: [Point, Point][]): Centreline[] {
@@ -10,6 +11,22 @@ function lines(...ends: [Point, Point][]): Centreline[] {
     edge: segment(start, end),
   }));
 }
+
+describe("Nodes", () => {
+  test("points within a millimetre of each other through a chain of others are one node, in any order", () => {
+    for (const order of [
+      [0, 0.0008, 0.0016],
+      [0, 0.0016, 0.0008],
+      [0.0016, 0, 0.0008],
+    ]) {
+      const nodes = new Nodes();
+      for (const x of order) nodes.add([x, 0]);
+      const { points, nodeOf } = nodes.resolve();
+      expect(nodeOf).toEqual([0, 0, 0]);
+      expect(points).toEqual([[order[0] as number, 0]]);
+    }
+  });
+});
 
 describe("buildGraph", () => {
   test("segments that coincide within a millimetre are cut where they begin and cease to coincide", () => {
@@ -107,6 +124,62 @@ describe("adjacency", () => {
     for (const e of ends) {
       const s = graph.stretches[e.stretch];
       expect(e.outgoing ? s?.start : s?.end).toBe(centre);
+    }
+  });
+});
+
+describe("partOf", () => {
+  test("an arc whose end is snapped to a node off its circle is refitted through the node", () => {
+    const graph = buildGraph(
+      [
+        ...lines([
+          [4.0008, 0],
+          [8, 0],
+        ]),
+        {
+          owner: { sort: "wall", id: "b", edge: 0 },
+          edge: bulgedArc([0, 0], [4, 0], 1),
+        },
+      ],
+      [],
+    );
+    const arc = graph.stretches.find((s) => s.edge.shape === "arc")?.edge;
+    if (arc?.shape !== "arc") throw new Error("no arc");
+    expect(arc.end).toEqual([4.0008, 0]);
+    expect(distance(arc.start, arc.centre)).toBeCloseTo(arc.radius, 9);
+    expect(distance(arc.end, arc.centre)).toBeCloseTo(arc.radius, 9);
+    const original = bulgedArc([0, 0], [4, 0], 1);
+    if (original.shape !== "arc") throw new Error("no arc");
+    expect(arc.sweep).toBeCloseTo(original.sweep, 9);
+  });
+});
+
+describe("adjacency", () => {
+  test("of stretches that leave a node in one direction, the one turning further right comes first", () => {
+    // An arc over a chord of (3, 4) that bulges by a quarter of the chord leaves along the x axis.
+    const arcs = [
+      { id: "left", edge: bulgedArc([0, 0], [3, 4], 1.25) },
+      { id: "right", edge: bulgedArc([0, 0], [3, -4], -1.25) },
+    ];
+    for (const order of [arcs, [...arcs].reverse()]) {
+      const graph = buildGraph(
+        [
+          ...lines([
+            [0, 0],
+            [4, 0],
+          ]),
+          ...order.map(({ id, edge }) => ({
+            owner: { sort: "wall" as const, id, edge: 0 },
+            edge,
+          })),
+        ],
+        [],
+      );
+      const origin = graph.nodes.findIndex((p) => distance(p, [0, 0]) < 1e-9);
+      const names = (adjacency(graph)[origin] ?? []).map(
+        (end) => graph.stretches[end.stretch]?.pieces[0]?.owner.id,
+      );
+      expect(names).toEqual(["right", "a", "left"]);
     }
   });
 });
