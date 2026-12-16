@@ -1,0 +1,1165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/RKeelan/Precinct/main/schema/building-v1.json",
+  "title": "Precinct building file, version 1",
+  "description": "A plot and the buildings that stand on it. See docs/specs/building.md.",
+  "type": "object",
+  "required": ["version", "id", "plot"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "id": { "$ref": "#/$defs/id" },
+    "name": { "type": "string" },
+    "types": { "$ref": "#/$defs/types" },
+    "defaults": { "$ref": "#/$defs/defaults" },
+    "plot": { "$ref": "#/$defs/plot" },
+    "buildings": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": { "$ref": "#/$defs/building" }
+    }
+  },
+  "$defs": {
+    "id": {
+      "description": "An identifier: lower-case kebab-case, and not the word open.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "not": { "const": "open" }
+    },
+    "length": {
+      "description": "A length in metres, greater than zero.",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "index": { "type": "integer", "minimum": 0 },
+    "indexRange": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/index" },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "point": {
+      "description": "A plan position, [x, y].",
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "pathPoint": {
+      "description": "A plan position, [x, y], or [x, y, bulge] where the edge that starts at the point is an arc.",
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 2,
+      "maxItems": 3
+    },
+    "rotation": {
+      "description": "An angle in degrees, or a direction [dx, dy] for the frame's +x axis.",
+      "oneOf": [
+        { "type": "number" },
+        { "$ref": "#/$defs/point", "not": { "const": [0, 0] } }
+      ]
+    },
+    "height": {
+      "description": "A height: a number, a level's name, or a level and an offset.",
+      "oneOf": [
+        { "type": "number" },
+        { "$ref": "#/$defs/id" },
+        {
+          "type": "object",
+          "required": ["level"],
+          "additionalProperties": false,
+          "properties": {
+            "level": { "$ref": "#/$defs/id" },
+            "offset": { "type": "number" }
+          }
+        }
+      ]
+    },
+    "heightOrPair": {
+      "description": "One height, or a pair for the start and the end of a path.",
+      "oneOf": [
+        { "$ref": "#/$defs/height" },
+        {
+          "type": "array",
+          "items": { "$ref": "#/$defs/height" },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      ]
+    },
+    "outline": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["rect"],
+          "additionalProperties": false,
+          "properties": {
+            "rect": {
+              "type": "array",
+              "prefixItems": [
+                { "type": "number" },
+                { "type": "number" },
+                { "$ref": "#/$defs/length" },
+                { "$ref": "#/$defs/length" }
+              ],
+              "items": false,
+              "minItems": 4
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["circle"],
+          "additionalProperties": false,
+          "properties": {
+            "circle": {
+              "type": "array",
+              "prefixItems": [
+                { "type": "number" },
+                { "type": "number" },
+                { "$ref": "#/$defs/length" }
+              ],
+              "items": false,
+              "minItems": 3
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["points"],
+          "additionalProperties": false,
+          "properties": {
+            "points": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/pathPoint" },
+              "minItems": 2
+            }
+          }
+        }
+      ]
+    },
+    "path": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/pathPoint" },
+      "minItems": 2
+    },
+    "side": { "enum": ["inside", "outside", "left", "right"] },
+    "head": { "enum": ["flat", "round", "segmental", "pointed", "circle"] },
+    "constructionKind": {
+      "type": "string",
+      "pattern": "^(masonry|timber-frame|timber|earth|railing)(\\.[a-z][a-z0-9]*(-[a-z0-9]+)*)?$"
+    },
+    "surfaceKind": {
+      "type": "string",
+      "pattern": "^(earth|grass|gravel|stone|tile|timber|water)(\\.[a-z][a-z0-9]*(-[a-z0-9]+)*)?$"
+    },
+    "openingKind": {
+      "type": "string",
+      "pattern": "^(door|gate|window|louvre|grille|loop|portcullis|drawbridge|niche|fireplace)(\\.[a-z][a-z0-9]*(-[a-z0-9]+)*)?$"
+    },
+    "arcadeKind": {
+      "type": "string",
+      "pattern": "^(arcade|colonnade)(\\.[a-z][a-z0-9]*(-[a-z0-9]+)*)?$"
+    },
+    "supportKind": {
+      "type": "string",
+      "pattern": "^(column|pier|pilaster|corbel|buttress|flying-buttress)(\\.[a-z][a-z0-9]*(-[a-z0-9]+)*)?$"
+    },
+    "ceilingKind": {
+      "type": "string",
+      "pattern": "^(flat|barrel|groin|rib|half-dome|dome)(\\.[a-z][a-z0-9]*(-[a-z0-9]+)*)?$"
+    },
+    "roofKind": {
+      "type": "string",
+      "pattern": "^(pitched|flat|pyramid|cone|spire|dome)(\\.[a-z][a-z0-9]*(-[a-z0-9]+)*)?$"
+    },
+    "dormerKind": {
+      "type": "string",
+      "pattern": "^dormer(\\.[a-z][a-z0-9]*(-[a-z0-9]+)*)?$"
+    },
+    "parapetKind": {
+      "type": "string",
+      "pattern": "^parapet(\\.[a-z][a-z0-9]*(-[a-z0-9]+)*)?$"
+    },
+    "courseKind": {
+      "type": "string",
+      "pattern": "^(plinth|string-course|cornice)(\\.[a-z][a-z0-9]*(-[a-z0-9]+)*)?$"
+    },
+    "stairKind": {
+      "type": "string",
+      "pattern": "^(flight|newel|ladder)(\\.[a-z][a-z0-9]*(-[a-z0-9]+)*)?$"
+    },
+    "shaftKind": {
+      "type": "string",
+      "pattern": "^(hatch|grille)(\\.[a-z][a-z0-9]*(-[a-z0-9]+)*)?$"
+    },
+    "fixtureKind": {
+      "type": "string",
+      "pattern": "^(hearth|fire|oven|brazier|lamp|altar|basin|tomb|monument|bell|latrine|well|tank|channel|stable-stall|barrier|target|hanging|pulpit|bench|stall|seat|table|bed|chest|cupboard|shelf|lectern|cask|rack|mat|chimney|smoke-louvre|bell-turret|finial)(\\.[a-z][a-z0-9]*(-[a-z0-9]+)*)?$"
+    },
+    "wallSpec": {
+      "type": "object",
+      "required": ["construction", "thickness"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "construction": { "$ref": "#/$defs/constructionKind" },
+        "thickness": { "$ref": "#/$defs/length" }
+      }
+    },
+    "wallType": {
+      "description": "The identifier of a wall type, or a construction and a thickness.",
+      "oneOf": [{ "$ref": "#/$defs/id" }, { "$ref": "#/$defs/wallSpec" }]
+    },
+    "types": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "walls": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/wallSpec" }
+        },
+        "openings": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/openingType" }
+        },
+        "fixtures": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/fixtureType" }
+        }
+      }
+    },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "wall": { "$ref": "#/$defs/wallType" },
+        "partition": { "$ref": "#/$defs/wallType" },
+        "surface": { "$ref": "#/$defs/surfaceKind" },
+        "floor": { "$ref": "#/$defs/length" }
+      }
+    },
+    "features": {
+      "description": "The feature members shared by the plot, a building and a wing.",
+      "properties": {
+        "levels": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/level" }
+        },
+        "divisions": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/division" }
+        },
+        "spaces": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/space" }
+        },
+        "walls": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/freeWall" }
+        },
+        "masses": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/mass" }
+        },
+        "openings": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/opening" }
+        },
+        "courses": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/course" }
+        },
+        "supports": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/support" }
+        },
+        "roofs": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/roof" }
+        },
+        "shafts": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/shaft" }
+        },
+        "stairs": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/stair" }
+        },
+        "fixtures": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/fixture" }
+        }
+      }
+    },
+    "plot": {
+      "type": "object",
+      "$ref": "#/$defs/features",
+      "required": ["outline", "frontage"],
+      "unevaluatedProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "outline": { "$ref": "#/$defs/outline" },
+        "frontage": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/index" },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "north": { "type": "number" },
+        "surface": { "$ref": "#/$defs/surfaceKind" }
+      }
+    },
+    "building": {
+      "type": "object",
+      "$ref": "#/$defs/features",
+      "required": ["origin"],
+      "unevaluatedProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "origin": { "$ref": "#/$defs/point" },
+        "rotation": { "$ref": "#/$defs/rotation" },
+        "datum": { "type": "number" },
+        "facing": { "type": "number" },
+        "defaults": { "$ref": "#/$defs/defaults" },
+        "wings": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/wing" }
+        }
+      }
+    },
+    "wing": {
+      "type": "object",
+      "$ref": "#/$defs/features",
+      "unevaluatedProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "origin": { "$ref": "#/$defs/point" },
+        "rotation": { "$ref": "#/$defs/rotation" },
+        "defaults": { "$ref": "#/$defs/defaults" }
+      }
+    },
+    "level": {
+      "oneOf": [
+        { "type": "number" },
+        {
+          "type": "object",
+          "required": ["height"],
+          "additionalProperties": false,
+          "properties": {
+            "name": { "type": "string" },
+            "height": { "type": "number" },
+            "solid": { "type": "boolean" },
+            "from": { "$ref": "#/$defs/height" },
+            "construction": { "$ref": "#/$defs/constructionKind" }
+          }
+        }
+      ]
+    },
+    "division": {
+      "type": "object",
+      "required": ["from", "to", "pattern"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "from": { "$ref": "#/$defs/point" },
+        "to": { "$ref": "#/$defs/point" },
+        "pattern": { "$ref": "#/$defs/pattern" }
+      }
+    },
+    "pattern": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          { "$ref": "#/$defs/length" },
+          {
+            "type": "object",
+            "required": ["count"],
+            "additionalProperties": false,
+            "properties": {
+              "count": { "type": "integer", "minimum": 1 },
+              "length": { "$ref": "#/$defs/length" }
+            }
+          }
+        ]
+      }
+    },
+    "edgePosition": {
+      "description": "The members that place a thing along an edge.",
+      "properties": {
+        "at": { "type": "number", "minimum": 0 },
+        "bay": {
+          "oneOf": [
+            { "$ref": "#/$defs/index" },
+            { "$ref": "#/$defs/indexRange" }
+          ]
+        },
+        "bays": { "$ref": "#/$defs/indexRange" },
+        "line": { "$ref": "#/$defs/index" },
+        "lines": { "$ref": "#/$defs/indexRange" },
+        "vertex": { "const": true },
+        "division": { "$ref": "#/$defs/id" },
+        "offset": { "type": "number" }
+      }
+    },
+    "space": {
+      "type": "object",
+      "required": ["level", "outline", "ceiling"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "level": { "$ref": "#/$defs/id" },
+        "floor": { "$ref": "#/$defs/height" },
+        "outline": { "$ref": "#/$defs/outline" },
+        "edges": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/edge" }]
+              },
+              "minItems": 1
+            },
+            { "$ref": "#/$defs/edge" }
+          ]
+        },
+        "ceiling": { "$ref": "#/$defs/ceiling" },
+        "surface": { "$ref": "#/$defs/surfaceKind" },
+        "areas": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/area" }
+        },
+        "inWall": { "type": "boolean" }
+      }
+    },
+    "edge": {
+      "description": "What stands on an edge: the word open, a wall type's identifier, a wall, or an arcade.",
+      "oneOf": [
+        { "const": "open" },
+        { "$ref": "#/$defs/id" },
+        {
+          "type": "object",
+          "required": ["wall"],
+          "additionalProperties": false,
+          "properties": {
+            "wall": { "$ref": "#/$defs/wallType" },
+            "base": { "$ref": "#/$defs/height" },
+            "top": { "$ref": "#/$defs/height" },
+            "party": { "type": "boolean" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["arcade"],
+          "additionalProperties": false,
+          "properties": {
+            "arcade": { "$ref": "#/$defs/arcade" }
+          }
+        }
+      ]
+    },
+    "arcade": {
+      "type": "object",
+      "required": ["kind", "support", "height"],
+      "additionalProperties": false,
+      "oneOf": [{ "required": ["division"] }, { "required": ["pattern"] }],
+      "properties": {
+        "kind": { "$ref": "#/$defs/arcadeKind" },
+        "division": { "$ref": "#/$defs/id" },
+        "pattern": { "$ref": "#/$defs/pattern" },
+        "support": { "$ref": "#/$defs/arcadeSupport" },
+        "respond": { "$ref": "#/$defs/arcadeRespond" },
+        "sill": { "$ref": "#/$defs/height" },
+        "height": { "$ref": "#/$defs/length" },
+        "head": { "enum": ["flat", "round", "segmental", "pointed"] },
+        "rise": { "$ref": "#/$defs/length" },
+        "wall": { "$ref": "#/$defs/wallType" }
+      }
+    },
+    "arcadeSupport": {
+      "type": "object",
+      "required": ["kind"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "pattern": "^(column|pier)(\\.[a-z][a-z0-9]*(-[a-z0-9]+)*)?$"
+        },
+        "diameter": { "$ref": "#/$defs/length" },
+        "width": { "$ref": "#/$defs/length" },
+        "depth": { "$ref": "#/$defs/length" }
+      },
+      "if": {
+        "properties": { "kind": { "pattern": "^column(\\.|$)" } }
+      },
+      "then": {
+        "required": ["diameter"],
+        "properties": { "width": false, "depth": false }
+      },
+      "else": {
+        "required": ["width", "depth"],
+        "properties": { "diameter": false }
+      }
+    },
+    "arcadeRespond": {
+      "type": "object",
+      "required": ["kind", "width", "projection"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "pattern": "^pilaster(\\.[a-z][a-z0-9]*(-[a-z0-9]+)*)?$"
+        },
+        "width": { "$ref": "#/$defs/length" },
+        "projection": { "$ref": "#/$defs/length" }
+      }
+    },
+    "ceiling": {
+      "oneOf": [
+        { "enum": ["none", "roof"] },
+        {
+          "type": "object",
+          "required": ["kind", "top"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "$ref": "#/$defs/ceilingKind" },
+            "top": { "$ref": "#/$defs/height" },
+            "springing": { "$ref": "#/$defs/height" },
+            "axis": { "type": "number" },
+            "division": { "$ref": "#/$defs/id" },
+            "span": { "type": "integer", "minimum": 1 },
+            "oculus": { "$ref": "#/$defs/length" }
+          },
+          "if": {
+            "properties": { "kind": { "pattern": "^flat(\\.|$)" } }
+          },
+          "then": {
+            "properties": {
+              "springing": false,
+              "axis": false,
+              "division": false,
+              "span": false,
+              "oculus": false
+            }
+          },
+          "else": { "required": ["springing"] }
+        }
+      ]
+    },
+    "area": {
+      "type": "object",
+      "required": ["outline", "rise"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "outline": { "$ref": "#/$defs/outline" },
+        "rise": { "type": "number" },
+        "surface": { "$ref": "#/$defs/surfaceKind" }
+      }
+    },
+    "freeWall": {
+      "type": "object",
+      "required": ["path"],
+      "additionalProperties": false,
+      "oneOf": [
+        { "required": ["type"] },
+        { "required": ["construction", "thickness"] }
+      ],
+      "properties": {
+        "name": { "type": "string" },
+        "path": { "$ref": "#/$defs/path" },
+        "closed": { "type": "boolean" },
+        "type": { "$ref": "#/$defs/id" },
+        "construction": { "$ref": "#/$defs/constructionKind" },
+        "thickness": { "$ref": "#/$defs/length" },
+        "base": { "$ref": "#/$defs/heightOrPair" },
+        "top": { "$ref": "#/$defs/heightOrPair" },
+        "walk": { "type": "boolean" },
+        "parapet": {
+          "type": "object",
+          "required": ["kind", "height"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "$ref": "#/$defs/parapetKind" },
+            "height": { "$ref": "#/$defs/length" },
+            "side": { "enum": ["left", "right", "both"] }
+          }
+        }
+      },
+      "dependentSchemas": {
+        "type": {
+          "properties": { "construction": false, "thickness": false }
+        }
+      }
+    },
+    "mass": {
+      "type": "object",
+      "required": ["outline", "bottom", "top"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "outline": { "$ref": "#/$defs/outline" },
+        "bottom": { "$ref": "#/$defs/height" },
+        "top": { "$ref": "#/$defs/height" },
+        "construction": { "$ref": "#/$defs/constructionKind" }
+      }
+    },
+    "faceSize": {
+      "description": "The size of a hole at one face of its wall.",
+      "type": "object",
+      "required": ["width", "height"],
+      "additionalProperties": false,
+      "properties": {
+        "width": { "$ref": "#/$defs/length" },
+        "height": { "$ref": "#/$defs/length" },
+        "drop": { "type": "number", "minimum": 0 }
+      }
+    },
+    "hole": {
+      "description": "The members of a hole and its filling, held by an opening type or by an opening.",
+      "properties": {
+        "width": { "$ref": "#/$defs/length" },
+        "height": { "$ref": "#/$defs/length" },
+        "head": { "$ref": "#/$defs/head" },
+        "rise": { "$ref": "#/$defs/length" },
+        "front": { "$ref": "#/$defs/faceSize" },
+        "back": { "$ref": "#/$defs/faceSize" },
+        "inset": { "type": "number", "minimum": 0 },
+        "depth": { "$ref": "#/$defs/length" },
+        "kind": { "$ref": "#/$defs/openingKind" },
+        "leaves": { "enum": [1, 2] },
+        "wicket": {
+          "type": "object",
+          "required": ["width", "height"],
+          "additionalProperties": false,
+          "properties": {
+            "width": { "$ref": "#/$defs/length" },
+            "height": { "$ref": "#/$defs/length" }
+          }
+        },
+        "lights": { "type": "integer", "minimum": 1 },
+        "length": { "$ref": "#/$defs/length" }
+      },
+      "dependentSchemas": {
+        "depth": {
+          "properties": { "front": false, "back": false, "inset": false }
+        }
+      }
+    },
+    "openingType": {
+      "type": "object",
+      "$ref": "#/$defs/hole",
+      "required": ["width", "height"],
+      "unevaluatedProperties": false,
+      "properties": {
+        "name": { "type": "string" }
+      }
+    },
+    "opening": {
+      "type": "object",
+      "allOf": [
+        { "$ref": "#/$defs/hole" },
+        { "$ref": "#/$defs/edgePosition" },
+        {
+          "oneOf": [
+            { "required": ["at"] },
+            { "required": ["bay"] },
+            { "required": ["bays"] }
+          ]
+        },
+        {
+          "oneOf": [
+            { "required": ["type"] },
+            { "required": ["width", "height"] }
+          ]
+        }
+      ],
+      "required": ["on", "edge"],
+      "unevaluatedProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "on": { "$ref": "#/$defs/id" },
+        "edge": { "$ref": "#/$defs/index" },
+        "type": { "$ref": "#/$defs/id" },
+        "sill": { "$ref": "#/$defs/height" },
+        "face": { "$ref": "#/$defs/side" },
+        "entrance": { "type": "boolean" },
+        "lock": { "type": "boolean" },
+        "line": false,
+        "lines": false,
+        "vertex": false
+      },
+      "dependentSchemas": {
+        "type": {
+          "properties": {
+            "width": false,
+            "height": false,
+            "head": false,
+            "rise": false,
+            "front": false,
+            "back": false,
+            "inset": false,
+            "depth": false,
+            "kind": false,
+            "leaves": false,
+            "wicket": false,
+            "lights": false,
+            "length": false
+          }
+        }
+      }
+    },
+    "course": {
+      "type": "object",
+      "required": ["kind", "on", "height"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "kind": { "$ref": "#/$defs/courseKind" },
+        "on": { "$ref": "#/$defs/id" },
+        "edges": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/index" },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "face": { "$ref": "#/$defs/side" },
+        "height": { "$ref": "#/$defs/height" }
+      }
+    },
+    "support": {
+      "type": "object",
+      "allOf": [
+        { "$ref": "#/$defs/edgePosition" },
+        {
+          "if": {
+            "properties": { "kind": { "pattern": "^(column|pier)(\\.|$)" } }
+          },
+          "then": {
+            "required": ["position"],
+            "properties": {
+              "on": false,
+              "edge": false,
+              "face": false,
+              "at": false,
+              "bay": false,
+              "bays": false,
+              "line": false,
+              "lines": false,
+              "vertex": false,
+              "division": false,
+              "offset": false,
+              "projection": false,
+              "span": false
+            }
+          },
+          "else": {
+            "required": ["on", "edge", "width"],
+            "oneOf": [
+              { "required": ["at"] },
+              { "required": ["bay"] },
+              { "required": ["bays"] },
+              { "required": ["line"] },
+              { "required": ["lines"] },
+              { "required": ["vertex"] }
+            ],
+            "properties": {
+              "position": false,
+              "rotation": false,
+              "in": false,
+              "diameter": false,
+              "depth": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "kind": { "pattern": "^column(\\.|$)" } }
+          },
+          "then": {
+            "required": ["diameter"],
+            "properties": { "width": false, "depth": false, "rotation": false }
+          }
+        },
+        {
+          "if": {
+            "properties": { "kind": { "pattern": "^pier(\\.|$)" } }
+          },
+          "then": {
+            "required": ["width", "depth"],
+            "properties": { "diameter": false }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": { "pattern": "^(pilaster|corbel|buttress)(\\.|$)" }
+            }
+          },
+          "then": {
+            "required": ["projection"],
+            "properties": { "span": false }
+          }
+        },
+        {
+          "if": {
+            "properties": { "kind": { "pattern": "^flying-buttress(\\.|$)" } }
+          },
+          "then": {
+            "required": ["span"],
+            "properties": { "projection": false }
+          }
+        }
+      ],
+      "required": ["kind", "height"],
+      "unevaluatedProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "kind": { "$ref": "#/$defs/supportKind" },
+        "in": { "$ref": "#/$defs/id" },
+        "position": { "$ref": "#/$defs/point" },
+        "rotation": { "type": "number" },
+        "on": { "$ref": "#/$defs/id" },
+        "edge": { "$ref": "#/$defs/index" },
+        "face": { "$ref": "#/$defs/side" },
+        "base": { "$ref": "#/$defs/height" },
+        "diameter": { "$ref": "#/$defs/length" },
+        "width": { "$ref": "#/$defs/length" },
+        "depth": { "$ref": "#/$defs/length" },
+        "projection": { "$ref": "#/$defs/length" },
+        "span": { "$ref": "#/$defs/length" },
+        "height": { "$ref": "#/$defs/length" }
+      }
+    },
+    "roof": {
+      "type": "object",
+      "required": ["kind", "eaves"],
+      "additionalProperties": false,
+      "oneOf": [{ "required": ["over"] }, { "required": ["outline"] }],
+      "properties": {
+        "name": { "type": "string" },
+        "kind": { "$ref": "#/$defs/roofKind" },
+        "over": { "$ref": "#/$defs/id" },
+        "outline": { "$ref": "#/$defs/outline" },
+        "eaves": { "$ref": "#/$defs/height" },
+        "slopes": {
+          "type": "array",
+          "minItems": 1,
+          "contains": { "not": { "type": "null" } },
+          "items": {
+            "oneOf": [
+              { "type": "null" },
+              { "$ref": "#/$defs/pitch" },
+              {
+                "type": "object",
+                "required": ["pitch"],
+                "additionalProperties": false,
+                "properties": {
+                  "pitch": { "$ref": "#/$defs/pitch" },
+                  "eaves": { "$ref": "#/$defs/height" }
+                }
+              }
+            ]
+          }
+        },
+        "rise": { "$ref": "#/$defs/length" },
+        "apex": { "$ref": "#/$defs/point" },
+        "oculus": { "$ref": "#/$defs/length" },
+        "overhang": { "type": "number", "minimum": 0 },
+        "walkable": { "type": "boolean" },
+        "parapet": {
+          "type": "object",
+          "required": ["kind", "height"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "$ref": "#/$defs/parapetKind" },
+            "height": { "$ref": "#/$defs/length" },
+            "edges": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/index" },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          }
+        },
+        "dormers": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/dormer" }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "kind": { "pattern": "^pitched(\\.|$)" } }
+          },
+          "then": {
+            "required": ["slopes"],
+            "properties": { "rise": false, "apex": false, "oculus": false }
+          },
+          "else": { "properties": { "slopes": false, "dormers": false } }
+        },
+        {
+          "if": {
+            "properties": { "kind": { "pattern": "^flat(\\.|$)" } }
+          },
+          "then": {
+            "properties": {
+              "rise": false,
+              "apex": false,
+              "oculus": false,
+              "overhang": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": { "pattern": "^(pyramid|cone|spire)(\\.|$)" }
+            }
+          },
+          "then": {
+            "required": ["rise"],
+            "properties": { "oculus": false }
+          }
+        },
+        {
+          "if": {
+            "properties": { "kind": { "pattern": "^dome(\\.|$)" } }
+          },
+          "then": {
+            "required": ["rise"],
+            "properties": { "apex": false }
+          }
+        }
+      ]
+    },
+    "pitch": {
+      "description": "A roof pitch in degrees.",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "exclusiveMaximum": 90
+    },
+    "dormer": {
+      "type": "object",
+      "allOf": [
+        { "$ref": "#/$defs/edgePosition" },
+        {
+          "oneOf": [
+            { "required": ["at"] },
+            { "required": ["bay"] },
+            { "required": ["bays"] }
+          ]
+        }
+      ],
+      "required": ["kind", "edge", "sill", "width", "height"],
+      "unevaluatedProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "kind": { "$ref": "#/$defs/dormerKind" },
+        "edge": { "$ref": "#/$defs/index" },
+        "sill": { "$ref": "#/$defs/height" },
+        "width": { "$ref": "#/$defs/length" },
+        "height": { "$ref": "#/$defs/length" },
+        "line": false,
+        "lines": false,
+        "vertex": false
+      }
+    },
+    "shaft": {
+      "type": "object",
+      "required": ["outline", "from", "to"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "outline": { "$ref": "#/$defs/outline" },
+        "from": { "$ref": "#/$defs/height" },
+        "to": { "$ref": "#/$defs/height" },
+        "kind": { "$ref": "#/$defs/shaftKind" }
+      }
+    },
+    "stair": {
+      "type": "object",
+      "required": ["kind", "serves"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "kind": { "$ref": "#/$defs/stairKind" },
+        "serves": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/height" },
+          "minItems": 2
+        },
+        "in": { "$ref": "#/$defs/id" },
+        "path": { "$ref": "#/$defs/path" },
+        "width": { "$ref": "#/$defs/length" },
+        "position": { "$ref": "#/$defs/point" },
+        "diameter": { "$ref": "#/$defs/length" },
+        "clockwise": { "type": "boolean" },
+        "exits": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 2
+        }
+      },
+      "if": {
+        "properties": { "kind": { "pattern": "^(flight|ladder)(\\.|$)" } }
+      },
+      "then": {
+        "required": ["path", "width"],
+        "properties": {
+          "serves": { "maxItems": 2 },
+          "position": false,
+          "diameter": false,
+          "clockwise": false,
+          "exits": false
+        }
+      },
+      "else": {
+        "required": ["position", "diameter", "exits"],
+        "properties": { "path": false, "width": false }
+      }
+    },
+    "fixtureType": {
+      "type": "object",
+      "required": ["kind", "height"],
+      "additionalProperties": false,
+      "oneOf": [{ "required": ["diameter"] }, { "required": ["width"] }],
+      "properties": {
+        "name": { "type": "string" },
+        "kind": { "$ref": "#/$defs/fixtureKind" },
+        "width": { "$ref": "#/$defs/length" },
+        "depth": { "$ref": "#/$defs/length" },
+        "diameter": { "$ref": "#/$defs/length" },
+        "height": { "$ref": "#/$defs/length" },
+        "light": { "type": "boolean" }
+      },
+      "dependentSchemas": {
+        "diameter": { "properties": { "depth": false } }
+      }
+    },
+    "fixture": {
+      "type": "object",
+      "allOf": [
+        { "$ref": "#/$defs/edgePosition" },
+        {
+          "oneOf": [
+            {
+              "required": ["position"],
+              "properties": {
+                "path": false,
+                "on": false,
+                "edge": false,
+                "face": false,
+                "at": false,
+                "bay": false,
+                "bays": false,
+                "line": false,
+                "lines": false,
+                "division": false,
+                "offset": false
+              }
+            },
+            {
+              "required": ["on", "edge"],
+              "oneOf": [
+                { "required": ["at"] },
+                { "required": ["bay"] },
+                { "required": ["bays"] },
+                { "required": ["line"] },
+                { "required": ["lines"] }
+              ],
+              "properties": {
+                "position": false,
+                "path": false,
+                "rotation": false,
+                "roof": false
+              }
+            },
+            {
+              "required": ["path"],
+              "properties": {
+                "position": false,
+                "on": false,
+                "edge": false,
+                "face": false,
+                "at": false,
+                "bay": false,
+                "bays": false,
+                "line": false,
+                "lines": false,
+                "division": false,
+                "offset": false,
+                "rotation": false,
+                "roof": false,
+                "depth": false,
+                "diameter": false
+              }
+            }
+          ]
+        },
+        {
+          "oneOf": [
+            {
+              "required": ["type"],
+              "properties": {
+                "kind": false,
+                "width": false,
+                "depth": false,
+                "diameter": false,
+                "height": false
+              }
+            },
+            {
+              "required": ["kind", "height"],
+              "oneOf": [{ "required": ["diameter"] }, { "required": ["width"] }]
+            }
+          ]
+        }
+      ],
+      "unevaluatedProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "kind": { "$ref": "#/$defs/fixtureKind" },
+        "type": { "$ref": "#/$defs/id" },
+        "in": { "$ref": "#/$defs/id" },
+        "roof": { "$ref": "#/$defs/id" },
+        "position": { "$ref": "#/$defs/point" },
+        "rotation": { "type": "number" },
+        "on": { "$ref": "#/$defs/id" },
+        "edge": { "$ref": "#/$defs/index" },
+        "face": { "$ref": "#/$defs/side" },
+        "base": { "$ref": "#/$defs/height" },
+        "path": { "$ref": "#/$defs/path" },
+        "width": { "$ref": "#/$defs/length" },
+        "depth": { "$ref": "#/$defs/length" },
+        "diameter": { "$ref": "#/$defs/length" },
+        "height": { "$ref": "#/$defs/length" },
+        "light": { "type": "boolean" },
+        "vertex": false
+      },
+      "dependentSchemas": {
+        "diameter": { "properties": { "depth": false } }
+      }
+    }
+  }
+}

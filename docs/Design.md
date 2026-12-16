@@ -1,6 +1,6 @@
 # Precinct design
 
-Precinct turns a building file and a look into a model of one building, inside and out. This document describes the parts of the system, what each is responsible for, what passes between them, and the rules that hold the design together.
+Precinct turns a building file and a look into a model of one building or precinct, inside and out. This document describes the parts of the system, what each is responsible for, what passes between them, and the rules that hold the design together.
 
 Three specifications carry the detail: the building format, the scene format, and the look interface.
 
@@ -23,9 +23,9 @@ Four commands run the pipeline:
 
 ## The building model
 
-A building file describes one building on its plot. Its concepts are:
+A building file describes a precinct: one or more buildings on a shared plot. Its concepts are:
 
-- the plot, which holds the building with its yard, outbuildings and precinct wall;
+- the plot, which holds the buildings with their yards, outbuildings and precinct wall;
 - levels and spaces;
 - walls, and the openings in them;
 - stairs, which connect levels;

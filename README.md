@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/RKeelan/Precinct/actions/workflows/ci.yml/badge.svg)](https://github.com/RKeelan/Precinct/actions/workflows/ci.yml)
 
-Precinct builds a Three.js model of one particular building, inside and out, from a file that describes it. A building file places the building's spaces, levels, walls, openings, stairs, roof, fixtures and furniture, with its yard, outbuildings and precinct wall. A look supplies how each named kind of part is made, so the same file can be drawn plainly or in a setting's own style.
+Precinct builds a Three.js model of one particular building or precinct, inside and out, from a file that describes it. A building file places the building's spaces, levels, walls, openings, stairs, roof, fixtures and furniture, with its yard, outbuildings and precinct wall. A look supplies how each named kind of part is made, so the same file can be drawn plainly or in a setting's own style.
 
 See [docs/Design.md](docs/Design.md) for the design.
 
