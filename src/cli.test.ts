@@ -53,6 +53,33 @@ describe("precinct validate", () => {
     expect(code).toBe(1);
   });
 
+  test("reports consistency findings once a building file matches its schema", async () => {
+    const file = scratchFile(
+      "inconsistent.building.json",
+      JSON.stringify({
+        version: 1,
+        id: "inconsistent",
+        plot: {
+          outline: { rect: [0, 0, 10, 10] },
+          frontage: [4],
+          spaces: {
+            yard: {
+              level: "ground",
+              outline: { rect: [0, 0, 5, 5] },
+              ceiling: "none",
+            },
+          },
+        },
+      }),
+    );
+    const { stdout, code } = await run("validate", file);
+    expect(stdout.trim().split("\n")).toEqual([
+      "/plot/frontage/0: edge 4 does not exist: the outline has 4 edges (inconsistent)",
+      '/plot/spaces/yard/level: unknown level "ground" (yard)',
+    ]);
+    expect(code).toBe(1);
+  });
+
   test("checks a scene file as a scene", async () => {
     const file = scratchFile(
       "empty.scene.json",
