@@ -1,0 +1,683 @@
+{
+  "$schema": "../schema/building-v1.json",
+  "version": 1,
+  "id": "parish-church",
+  "name": "Parish church",
+  "types": {
+    "walls": {
+      "rubble": { "construction": "masonry.rubble", "thickness": 0.8 },
+      "ashlar": { "construction": "masonry.ashlar", "thickness": 0.75 },
+      "front": { "construction": "masonry.ashlar", "thickness": 1.0 },
+      "tower-wall": { "construction": "masonry.ashlar", "thickness": 1.1 }
+    },
+    "openings": {
+      "door": { "width": 0.9, "height": 2.0, "kind": "door.plank" },
+      "stair-door": { "width": 0.6, "height": 1.9 },
+      "lancet": {
+        "width": 0.6,
+        "height": 2.4,
+        "head": "pointed",
+        "back": { "width": 1.0, "height": 2.6, "drop": 0.2 },
+        "kind": "window.glazed"
+      },
+      "choir-lancet": {
+        "width": 0.8,
+        "height": 5.0,
+        "head": "pointed",
+        "back": { "width": 1.1, "height": 5.2, "drop": 0.2 },
+        "kind": "window.glazed"
+      },
+      "clerestory-lancet": {
+        "width": 0.9,
+        "height": 2.2,
+        "head": "pointed",
+        "kind": "window.glazed"
+      },
+      "tower-light": {
+        "width": 0.4,
+        "height": 1.4,
+        "head": "pointed",
+        "kind": "window"
+      },
+      "belfry-louvre": {
+        "width": 1.0,
+        "height": 2.8,
+        "head": "pointed",
+        "kind": "louvre"
+      }
+    }
+  },
+  "defaults": { "wall": "rubble", "surface": "stone.flags" },
+  "plot": {
+    "outline": { "rect": [0, 0, 50, 36] },
+    "frontage": [3],
+    "surface": "grass",
+    "levels": { "ground": 0 },
+    "spaces": {
+      "churchyard": {
+        "level": "ground",
+        "outline": { "rect": [0.25, 0.25, 49.5, 35.5] },
+        "ceiling": "none",
+        "surface": "grass",
+        "areas": {
+          "gate-path": {
+            "outline": { "rect": [0.5, 17.6, 10, 2.4] },
+            "rise": 0,
+            "surface": "gravel"
+          }
+        }
+      }
+    },
+    "walls": {
+      "churchyard-wall": {
+        "path": [
+          [0.25, 0.25],
+          [49.75, 0.25],
+          [49.75, 35.75],
+          [0.25, 35.75]
+        ],
+        "closed": true,
+        "construction": "masonry.rubble",
+        "thickness": 0.5,
+        "top": 1.8
+      }
+    },
+    "openings": {
+      "churchyard-gate": {
+        "on": "churchyard-wall",
+        "edge": 3,
+        "at": 16.95,
+        "width": 2.4,
+        "height": 1.8,
+        "kind": "gate",
+        "leaves": 2,
+        "face": "right",
+        "entrance": true
+      }
+    },
+    "fixtures": {
+      "churchyard-cross": {
+        "kind": "monument.cross",
+        "in": "churchyard",
+        "position": [6, 9],
+        "width": 1.2,
+        "depth": 1.2,
+        "height": 3.5
+      }
+    }
+  },
+  "buildings": {
+    "church": {
+      "origin": [11, 12],
+      "facing": 180,
+      "levels": {
+        "floor": 0.15,
+        "choir-floor": 0.3,
+        "aisle-eaves": 6.8,
+        "eaves": 12.9
+      },
+      "divisions": {
+        "bays": {
+          "from": [0, 6.8],
+          "to": [28.7, 6.8],
+          "pattern": [{ "count": 4, "length": 4.6 }, 6, 4.3]
+        }
+      },
+      "spaces": {
+        "nave": {
+          "level": "floor",
+          "outline": { "rect": [0, 3.8, 18.4, 6] },
+          "edges": [
+            {
+              "arcade": {
+                "kind": "arcade",
+                "division": "bays",
+                "support": { "kind": "column", "diameter": 0.75 },
+                "respond": {
+                  "kind": "pilaster.respond",
+                  "width": 0.75,
+                  "projection": 0.375
+                },
+                "height": 6.0,
+                "head": "pointed",
+                "rise": 2.4,
+                "wall": "ashlar"
+              }
+            },
+            "open",
+            {
+              "arcade": {
+                "kind": "arcade",
+                "division": "bays",
+                "support": { "kind": "column", "diameter": 0.75 },
+                "respond": {
+                  "kind": "pilaster.respond",
+                  "width": 0.75,
+                  "projection": 0.375
+                },
+                "height": 6.0,
+                "head": "pointed",
+                "rise": 2.4,
+                "wall": "ashlar"
+              }
+            },
+            "front"
+          ],
+          "ceiling": {
+            "kind": "rib.sexpartite",
+            "springing": { "level": "floor", "offset": 8.8 },
+            "top": { "level": "floor", "offset": 12.15 },
+            "division": "bays",
+            "span": 2
+          }
+        },
+        "south-aisle": {
+          "level": "floor",
+          "outline": { "rect": [0, 0, 18.4, 3.8] },
+          "edges": [null, null, null, "front"],
+          "ceiling": {
+            "kind": "rib",
+            "springing": { "level": "floor", "offset": 3.6 },
+            "top": { "level": "floor", "offset": 6.3 },
+            "division": "bays"
+          }
+        },
+        "north-aisle": {
+          "level": "floor",
+          "outline": { "rect": [0, 9.8, 18.4, 3.8] },
+          "edges": [null, null, null, "front"],
+          "ceiling": {
+            "kind": "rib",
+            "springing": { "level": "floor", "offset": 3.6 },
+            "top": { "level": "floor", "offset": 6.3 },
+            "division": "bays"
+          }
+        },
+        "choir": {
+          "level": "choir-floor",
+          "outline": {
+            "points": [
+              [18.4, 3.8],
+              [26.6, 3.8],
+              [28.7, 5.9],
+              [28.7, 7.7],
+              [26.6, 9.8],
+              [18.4, 9.8]
+            ]
+          },
+          "ceiling": {
+            "kind": "rib",
+            "springing": { "level": "floor", "offset": 8.8 },
+            "top": { "level": "floor", "offset": 12.15 },
+            "division": "bays"
+          },
+          "areas": {
+            "altar-step": {
+              "outline": { "rect": [25, 5.7, 2.6, 2.2] },
+              "rise": 0.15
+            }
+          }
+        }
+      },
+      "openings": {
+        "west-portal": {
+          "on": "nave",
+          "edge": 3,
+          "at": 3.0,
+          "width": 1.8,
+          "height": 3.4,
+          "head": "pointed",
+          "front": { "width": 3.0, "height": 4.2 },
+          "kind": "door.plank",
+          "leaves": 2,
+          "entrance": true,
+          "lock": true
+        },
+        "west-rose": {
+          "on": "nave",
+          "edge": 3,
+          "at": 3.0,
+          "width": 2.4,
+          "height": 2.4,
+          "head": "circle",
+          "kind": "window.traceried",
+          "sill": { "level": "floor", "offset": 6.4 }
+        },
+        "south-door": {
+          "on": "south-aisle",
+          "edge": 0,
+          "division": "bays",
+          "bay": 1,
+          "width": 1.3,
+          "height": 2.6,
+          "head": "pointed",
+          "kind": "door.plank",
+          "entrance": true,
+          "lock": true
+        },
+        "south-aisle-window-west": {
+          "on": "south-aisle",
+          "edge": 0,
+          "division": "bays",
+          "bay": 0,
+          "type": "lancet",
+          "sill": { "level": "floor", "offset": 2.0 }
+        },
+        "south-aisle-window": {
+          "on": "south-aisle",
+          "edge": 0,
+          "division": "bays",
+          "bays": [2, 3],
+          "type": "lancet",
+          "sill": { "level": "floor", "offset": 2.0 }
+        },
+        "north-aisle-window": {
+          "on": "north-aisle",
+          "edge": 2,
+          "division": "bays",
+          "bays": [0, 3],
+          "type": "lancet",
+          "sill": { "level": "floor", "offset": 2.0 }
+        },
+        "clerestory-south": {
+          "on": "nave",
+          "edge": 0,
+          "bays": [0, 3],
+          "type": "clerestory-lancet",
+          "sill": { "level": "floor", "offset": 9.4 }
+        },
+        "clerestory-north": {
+          "on": "nave",
+          "edge": 2,
+          "bays": [0, 3],
+          "type": "clerestory-lancet",
+          "sill": { "level": "floor", "offset": 9.4 }
+        },
+        "choir-window-north": {
+          "on": "choir",
+          "edge": 4,
+          "division": "bays",
+          "bay": 4,
+          "type": "choir-lancet",
+          "sill": { "level": "choir-floor", "offset": 2.6 }
+        },
+        "apse-window-south-east": {
+          "on": "choir",
+          "edge": 1,
+          "at": 1.485,
+          "type": "choir-lancet",
+          "sill": { "level": "choir-floor", "offset": 2.6 }
+        },
+        "apse-window-east": {
+          "on": "choir",
+          "edge": 2,
+          "at": 0.9,
+          "type": "choir-lancet",
+          "sill": { "level": "choir-floor", "offset": 2.6 }
+        },
+        "apse-window-north-east": {
+          "on": "choir",
+          "edge": 3,
+          "at": 1.485,
+          "type": "choir-lancet",
+          "sill": { "level": "choir-floor", "offset": 2.6 }
+        },
+        "piscina": {
+          "on": "choir",
+          "edge": 0,
+          "at": 7.2,
+          "width": 0.5,
+          "height": 0.7,
+          "head": "pointed",
+          "depth": 0.35,
+          "face": "inside",
+          "kind": "niche",
+          "sill": { "level": "choir-floor", "offset": 1.1 }
+        }
+      },
+      "supports": {
+        "south-aisle-buttress": {
+          "kind": "buttress",
+          "on": "south-aisle",
+          "edge": 0,
+          "division": "bays",
+          "lines": [0, 3],
+          "width": 0.8,
+          "projection": 1.2,
+          "height": 5.5
+        },
+        "north-aisle-buttress": {
+          "kind": "buttress",
+          "on": "north-aisle",
+          "edge": 2,
+          "division": "bays",
+          "lines": [0, 4],
+          "width": 0.8,
+          "projection": 1.2,
+          "height": 5.5
+        },
+        "choir-buttress-south": {
+          "kind": "buttress",
+          "on": "choir",
+          "edge": 0,
+          "division": "bays",
+          "line": 5,
+          "width": 0.8,
+          "projection": 1.2,
+          "height": 10
+        },
+        "choir-buttress-north": {
+          "kind": "buttress",
+          "on": "choir",
+          "edge": 4,
+          "division": "bays",
+          "line": 5,
+          "width": 0.8,
+          "projection": 1.2,
+          "height": 10
+        },
+        "apse-buttress-south": {
+          "kind": "buttress",
+          "on": "choir",
+          "edge": 1,
+          "vertex": true,
+          "width": 0.8,
+          "projection": 1.2,
+          "height": 10
+        },
+        "apse-buttress-south-east": {
+          "kind": "buttress",
+          "on": "choir",
+          "edge": 2,
+          "vertex": true,
+          "width": 0.8,
+          "projection": 1.2,
+          "height": 10
+        },
+        "apse-buttress-north-east": {
+          "kind": "buttress",
+          "on": "choir",
+          "edge": 3,
+          "vertex": true,
+          "width": 0.8,
+          "projection": 1.2,
+          "height": 10
+        },
+        "apse-buttress-north": {
+          "kind": "buttress",
+          "on": "choir",
+          "edge": 4,
+          "vertex": true,
+          "width": 0.8,
+          "projection": 1.2,
+          "height": 10
+        }
+      },
+      "roofs": {
+        "main-roof": {
+          "kind": "pitched.tile",
+          "outline": {
+            "points": [
+              [0, 3.8],
+              [26.6, 3.8],
+              [28.7, 5.9],
+              [28.7, 7.7],
+              [26.6, 9.8],
+              [0, 9.8]
+            ]
+          },
+          "eaves": "eaves",
+          "slopes": [50, 50, 50, 50, 50, null]
+        },
+        "south-aisle-roof": {
+          "kind": "pitched.tile",
+          "over": "south-aisle",
+          "eaves": "aisle-eaves",
+          "slopes": [30, null, null, null]
+        },
+        "north-aisle-roof": {
+          "kind": "pitched.tile",
+          "over": "north-aisle",
+          "eaves": "aisle-eaves",
+          "slopes": [null, null, 30, null]
+        }
+      },
+      "fixtures": {
+        "high-altar": {
+          "kind": "altar",
+          "in": "choir",
+          "position": [26.6, 6.8],
+          "rotation": 180,
+          "width": 2.0,
+          "depth": 1.0,
+          "height": 1.0
+        },
+        "font": {
+          "kind": "basin.font",
+          "in": "north-aisle",
+          "position": [2.3, 11.7],
+          "diameter": 1.0,
+          "height": 1.0
+        }
+      },
+      "wings": {
+        "tower": {
+          "origin": [18.4, -0.8],
+          "levels": {
+            "tower-floor": 0.3,
+            "ringing-floor": 7.2,
+            "belfry-floor": 14.2,
+            "tower-eaves": 21
+          },
+          "spaces": {
+            "sacristy": {
+              "level": "tower-floor",
+              "outline": { "rect": [0, 0, 4.6, 4.6] },
+              "edges": "tower-wall",
+              "ceiling": {
+                "kind": "rib",
+                "springing": { "level": "tower-floor", "offset": 3.7 },
+                "top": { "level": "tower-floor", "offset": 6.3 }
+              }
+            },
+            "ringing-chamber": {
+              "level": "ringing-floor",
+              "outline": { "rect": [0, 0, 4.6, 4.6] },
+              "edges": "tower-wall",
+              "ceiling": {
+                "kind": "flat.beamed",
+                "top": { "level": "belfry-floor", "offset": -0.3 }
+              },
+              "surface": "timber"
+            },
+            "belfry": {
+              "level": "belfry-floor",
+              "outline": { "rect": [0, 0, 4.6, 4.6] },
+              "edges": "tower-wall",
+              "ceiling": "roof",
+              "surface": "timber"
+            },
+            "tower-stair": {
+              "level": "tower-floor",
+              "outline": { "circle": [3.4, -0.8, 0.7] },
+              "edges": "open",
+              "ceiling": {
+                "kind": "dome",
+                "springing": { "level": "ringing-floor", "offset": 2.3 },
+                "top": { "level": "ringing-floor", "offset": 3.0 }
+              },
+              "inWall": true
+            }
+          },
+          "masses": {
+            "stair-turret": {
+              "outline": {
+                "points": [
+                  [4.5, -1.256],
+                  [4.5, -0.55],
+                  [2.3, -0.55],
+                  [2.3, -1.256],
+                  [2.944, -1.9],
+                  [3.856, -1.9]
+                ]
+              },
+              "bottom": 0,
+              "top": { "level": "ringing-floor", "offset": 3.6 },
+              "construction": "masonry.ashlar"
+            }
+          },
+          "openings": {
+            "sacristy-door": {
+              "on": "sacristy",
+              "edge": 2,
+              "at": 2.3,
+              "type": "door",
+              "lock": true
+            },
+            "sacristy-window": {
+              "on": "sacristy",
+              "edge": 1,
+              "at": 2.3,
+              "type": "lancet",
+              "sill": { "level": "tower-floor", "offset": 1.8 }
+            },
+            "stair-door-foot": {
+              "on": "tower-stair",
+              "edge": 0,
+              "at": 1.1,
+              "type": "stair-door",
+              "sill": "tower-floor"
+            },
+            "stair-door-head": {
+              "on": "tower-stair",
+              "edge": 0,
+              "at": 1.1,
+              "type": "stair-door",
+              "sill": "ringing-floor"
+            },
+            "ringing-light-east": {
+              "on": "ringing-chamber",
+              "edge": 1,
+              "at": 2.3,
+              "type": "tower-light",
+              "sill": { "level": "ringing-floor", "offset": 2.0 }
+            },
+            "ringing-light-west": {
+              "on": "ringing-chamber",
+              "edge": 3,
+              "at": 2.3,
+              "type": "tower-light",
+              "sill": { "level": "ringing-floor", "offset": 2.0 }
+            },
+            "belfry-louvre-south": {
+              "on": "belfry",
+              "edge": 0,
+              "at": 2.3,
+              "type": "belfry-louvre",
+              "sill": { "level": "belfry-floor", "offset": 1.6 }
+            },
+            "belfry-louvre-east": {
+              "on": "belfry",
+              "edge": 1,
+              "at": 2.3,
+              "type": "belfry-louvre",
+              "sill": { "level": "belfry-floor", "offset": 1.6 }
+            },
+            "belfry-louvre-north": {
+              "on": "belfry",
+              "edge": 2,
+              "at": 2.3,
+              "type": "belfry-louvre",
+              "sill": { "level": "belfry-floor", "offset": 1.6 }
+            },
+            "belfry-louvre-west": {
+              "on": "belfry",
+              "edge": 3,
+              "at": 2.3,
+              "type": "belfry-louvre",
+              "sill": { "level": "belfry-floor", "offset": 1.6 }
+            }
+          },
+          "courses": {
+            "belfry-string": {
+              "kind": "string-course",
+              "on": "belfry",
+              "height": { "level": "belfry-floor", "offset": 1.4 }
+            }
+          },
+          "roofs": {
+            "tower-spire": {
+              "kind": "spire.stone",
+              "over": "belfry",
+              "eaves": "tower-eaves",
+              "rise": 10
+            },
+            "turret-cap": {
+              "kind": "pyramid.stone",
+              "outline": {
+                "points": [
+                  [4.5, -1.256],
+                  [4.5, -0.55],
+                  [2.3, -0.55],
+                  [2.3, -1.256],
+                  [2.944, -1.9],
+                  [3.856, -1.9]
+                ]
+              },
+              "eaves": { "level": "ringing-floor", "offset": 3.6 },
+              "rise": 1.4,
+              "apex": [3.4, -1]
+            }
+          },
+          "shafts": {
+            "belfry-hatch": {
+              "outline": { "rect": [0.75, 1.4, 0.5, 0.8] },
+              "from": "ringing-floor",
+              "to": "belfry-floor",
+              "kind": "hatch"
+            }
+          },
+          "stairs": {
+            "tower-newel": {
+              "kind": "newel",
+              "in": "tower-stair",
+              "position": [3.4, -0.8],
+              "diameter": 1.4,
+              "clockwise": true,
+              "exits": [90, 90],
+              "serves": ["tower-floor", "ringing-floor"]
+            },
+            "belfry-ladder": {
+              "kind": "ladder",
+              "in": "ringing-chamber",
+              "path": [
+                [1, 2.2],
+                [1, 1.4]
+              ],
+              "width": 0.5,
+              "serves": ["ringing-floor", "belfry-floor"]
+            }
+          },
+          "fixtures": {
+            "bell": {
+              "kind": "bell",
+              "in": "belfry",
+              "position": [2.3, 2.3],
+              "width": 1.6,
+              "depth": 1.6,
+              "height": 2.0
+            },
+            "spire-cross": {
+              "kind": "finial.cross",
+              "roof": "tower-spire",
+              "position": [2.3, 2.3],
+              "width": 0.6,
+              "depth": 0.2,
+              "height": 1.0
+            }
+          }
+        }
+      }
+    }
+  }
+}
