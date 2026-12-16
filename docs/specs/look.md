@@ -75,7 +75,7 @@ A material's name is kebab-case, as an identifier is. The name is the key of the
 - `opacity`: from 0 to 1. The default is 1. A material with a lower opacity is drawn blended, as glass and water are.
 - `texture`: an image that repeats over the material's faces.
     - `metres`: the length on a surface that one repeat covers, in each direction.
-    - `draw`: returns the image as a square of `size` pixels a side: RGBA, 8 bits a channel, sRGB-encoded, in rows from the top. The image is the same at any size, apart from its resolution.
+    - `draw`: returns the image as a square of `size` pixels a side: RGBA, 8 bits a channel, sRGB-encoded, in rows from the top. The alpha channel is not used. The image is the same at any size, apart from its resolution.
 
 Every look has the materials `masonry` and `earth`. The builder uses them wherever the look supplies nothing else.
 
