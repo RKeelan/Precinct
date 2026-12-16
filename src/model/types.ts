@@ -305,7 +305,6 @@ export interface FreeWall extends Feature {
   base?: Span;
   top?: Span;
   walk: boolean;
-  /** Its `side` stays absent where the file leaves it unstated. */
   parapet?: File.WallParapet & { thickness: number };
 }
 

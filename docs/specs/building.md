@@ -480,7 +480,7 @@ A free-standing wall is authored, in `walls`: a precinct or churchyard wall, a c
 - `base`: the height of the wall's foot. The default is the ground, or the floor of the space the path starts in.
 - `top`: the height of the wall's top.
 - `walk`: when `true`, the top of the wall is a walkway.
-- `parapet`: a parapet on the wall's top, with `kind`, `height`, `thickness`, which defaults to 0.3 m, and `side`, which is `left`, `right` or `both`. The parapet stands flush with the face its `side` names.
+- `parapet`: a parapet on the wall's top, with `kind`, `height`, `side`, which is `left`, `right` or `both`, and `thickness`, which defaults to 0.3 m. `side` is required. The parapet stands flush with the face its `side` names.
 
 `base` and `top` are each one height, or a pair `[start, end]` for a wall whose foot or top slopes evenly from one end of the path to the other.
 
@@ -899,7 +899,7 @@ A fixture is placed in one of three ways:
 - By `on`, `edge` and a [position along the edge](#positions-along-an-edge), with `face` and `base`. It stands against that face of the wall, or against the back of a recess there, with its front away from the wall. `base` defaults to the floor of the space named by `on`.
 - By `path`, for a fixture that runs along a line: a channel, a gutter, a barrier. `base` gives the height of its foot.
 
-A fixture's dimensions are `width`, across its front; `depth`, from front to back; and `height`. A round fixture has `diameter` in place of `width` and `depth`. A fixture on a path has `width` and `height`. Its bounds are that box or cylinder, standing on its foot.
+A fixture's dimensions are `width`, across its front; `depth`, from front to back; and `height`. A round fixture has `diameter` in place of `width` and `depth`. A fixture on a path has `width` and `height`, and no `depth`; any other fixture with a `width` has a `depth`. Its bounds are that box or cylinder, standing on its foot.
 
 A fixture's footprint lies within the space that contains it, or within a recess of that space's walls. The footprint of a fixture on a roof lies within the roof's outline.
 

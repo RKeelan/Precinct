@@ -435,6 +435,34 @@ describe("parseBuilding", () => {
       "/version: must be 1",
     ]);
   });
+
+  test("requires a wall parapet's side", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        f.plot.walls["yard-wall"].parapet = { kind: "parapet", height: 1 };
+      }),
+    );
+    expect(findings.map((f) => `${f.path}: ${f.message}`)).toEqual([
+      '/plot/walls/yard-wall/parapet: missing required member "side"',
+    ]);
+  });
+
+  test("requires a depth with a width, except on a path", () => {
+    const findings = findingsOf(
+      changedHouse((f) => {
+        f.buildings.house.fixtures["kitchen-table"] = {
+          kind: "table",
+          in: "kitchen",
+          position: [2, 6],
+          width: 1.2,
+          height: 0.75,
+        };
+      }),
+    );
+    expect(findings.map((f) => `${f.path}: ${f.message}`)).toEqual([
+      '/buildings/house/fixtures/kitchen-table: missing member "depth", which "width" needs',
+    ]);
+  });
 });
 
 describe("parseScene", () => {
