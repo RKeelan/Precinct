@@ -12,7 +12,7 @@ A building file is JSON. It passes through these stages:
 * The builder takes a building model, a look and a level of detail, and produces geometry: mesh buffers, and a record of what each piece of the geometry is. It works in two steps. It first lays the building out, which needs no look, and then has the look make each kind the layout places.
 * The builder's output goes one of three ways. The viewer draws it. The export writes it as glTF, and takes the building model as well, for the data it writes beside the model. The stills command renders a scene's saved cameras to image files.
 
-A scene file is a second input, used only by the viewer and the stills command. It places figures and saved cameras in a building.
+A scene file is a second input, which the builder and the export do not use. It places figures and saved cameras in a building and may set the time of day, for the viewer and the stills command to draw.
 
 Four commands run the pipeline:
 
@@ -143,7 +143,7 @@ Beside the model, the export writes the data needed to place the building in a l
 
 ## Scenes
 
-A scene file places figures and saved cameras in a building, for blocking out a scene. A figure is a semi-transparent shade with a name, a height, a position and a facing. Its position is given by a space or by coordinates. A saved camera is either one of the viewer's views or a free position and target.
+A scene file places figures and saved cameras in a building, for blocking out a scene, and may set the time of day. A figure is a semi-transparent shade with a name, a height, a position and a facing. Its position is given by a space or by coordinates. A saved camera is either one of the viewer's views or a free position and target.
 
 A scene refers to a building and never changes it. The scene format has a JSON Schema of its own. The scene format specification settles how a scene names its building, how positions are encoded, and where a scene is checked against its building.
 
