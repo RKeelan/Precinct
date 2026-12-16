@@ -249,19 +249,15 @@ describe("identifiers and references", () => {
       '/types/openings/slit/leaves: kind "window" does not take "leaves" (slit)',
     ],
     [
-      "a fixture with a width and no depth",
-      (_, h) => {
-        h.fixtures = {
-          table: {
-            kind: "table",
-            in: "hall",
-            position: [2, 2],
-            width: 1,
-            height: 0.8,
-          },
+      "a fixture placed by position whose type has a width and no depth",
+      (file, h) => {
+        file.types = {
+          ...file.types,
+          fixtures: { bar: { kind: "barrier", width: 1, height: 0.8 } },
         };
+        h.fixtures = { table: { type: "bar", in: "hall", position: [2, 2] } };
       },
-      `${H}/fixtures/table: missing dimension "depth" (table)`,
+      `${H}/fixtures/table/type: missing dimension "depth" (table)`,
     ],
     [
       "a fixture on a path whose type has a diameter",

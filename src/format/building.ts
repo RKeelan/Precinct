@@ -387,7 +387,7 @@ export interface WallParapet {
   height: number;
   /** The default is 0.3 m. */
   thickness?: number;
-  side?: "left" | "right" | "both";
+  side: "left" | "right" | "both";
 }
 
 export interface Mass {

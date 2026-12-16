@@ -639,13 +639,13 @@
         "walk": { "type": "boolean" },
         "parapet": {
           "type": "object",
-          "required": ["kind", "height"],
+          "required": ["kind", "height", "side"],
           "additionalProperties": false,
           "properties": {
             "kind": { "$ref": "#/$defs/parapetKind" },
             "height": { "$ref": "#/$defs/length" },
-            "thickness": { "$ref": "#/$defs/length" },
-            "side": { "enum": ["left", "right", "both"] }
+            "side": { "enum": ["left", "right", "both"] },
+            "thickness": { "$ref": "#/$defs/length" }
           }
         }
       },
@@ -1201,6 +1201,7 @@
           "oneOf": [
             {
               "required": ["position"],
+              "dependentRequired": { "width": ["depth"] },
               "properties": {
                 "path": false,
                 "on": false,
@@ -1224,6 +1225,7 @@
                 { "required": ["line"] },
                 { "required": ["lines"] }
               ],
+              "dependentRequired": { "width": ["depth"] },
               "properties": {
                 "position": false,
                 "path": false,
