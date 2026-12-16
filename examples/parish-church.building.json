@@ -614,16 +614,7 @@
             },
             "turret-cap": {
               "kind": "pyramid.stone",
-              "outline": {
-                "points": [
-                  [4.5, -1.256],
-                  [4.5, -0.55],
-                  [2.3, -0.55],
-                  [2.3, -1.256],
-                  [2.944, -1.9],
-                  [3.856, -1.9]
-                ]
-              },
+              "over": "stair-turret",
               "eaves": { "level": "ringing-floor", "offset": 3.6 },
               "rise": 1.4,
               "apex": [3.4, -1]

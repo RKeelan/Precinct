@@ -109,7 +109,7 @@ A feature is written in the frame of the plot, building or wing that holds it. A
 
 An identifier is lower-case kebab-case: it matches `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`. Features are held in objects keyed by identifier.
 
-Every identifier in a file is unique in the file, whatever it names: the file, a building, a wing, a space, a floor area, a wall, a mass, an opening, a course, a support, a roof, a dormer, a shaft, a stair, a fixture, a division or a type. Level names are the exception: a level name is unique among the plot's levels, or among the levels of one building and its wings.
+Every identifier in a file is unique in the file, whatever it names: the file, a building, a wing, a space, a floor area, a wall, a mass, an opening, a course, a support, a roof, a dormer, a shaft, a stair, a fixture, a division or a type. Level names are the exception: a level name is unique among the plot's levels, or among the levels of one building and its wings. Level names are a namespace of their own, so a level name may equal the identifier of a feature, as a level `tower-leads` and a roof `tower-leads` do.
 
 `open` is not an identifier.
 
@@ -177,7 +177,7 @@ A kind's bounds are the volume a look keeps within when it makes the kind. They 
 
 A type is a kind and its dimensions under a name, defined once in `types` and used by any number of features.
 
-- `types.walls`: wall types. A wall type is `construction`, a construction kind, and `thickness`.
+- `types.walls`: wall types. A wall type is `construction`, a construction kind, and `thickness`. It may also state `party`, which makes every [edge entry](#edges) that names it a party wall.
 - `types.openings`: opening types. An opening type is a hole and its filling, as described under [Openings](#openings).
 - `types.fixtures`: fixture types. A fixture type is a fixture kind and its dimensions.
 
@@ -192,7 +192,7 @@ A feature that names a type states none of the properties the type holds.
 - `surface`: the floor surface of a space that states none. Without it, `earth` is used.
 - `floor`: the thickness of a [floor slab](#floors) with nothing built beneath it. Without it, 0.3 m is used.
 
-A wall type here, as everywhere, is the identifier of a type or an object with `construction` and `thickness`.
+A wall type here, as everywhere, is the identifier of a type or an object with `construction` and `thickness`. Only a type in `types.walls` states `party`, and only an edge entry names such a type.
 
 ## The plot
 
@@ -204,7 +204,7 @@ The plot holds the ground, the buildings, and whatever stands in the open: yards
 - `surface`: the surface kind of the ground. The default is `earth`.
 - `levels`, `spaces`, `walls`, `masses`, `openings`, `courses`, `supports`, `roofs`, `shafts`, `stairs`, `fixtures`, `divisions`: features of the plot, written as a building's are.
 
-The file's origin is the origin of the plot's frame, `[0, 0]` at height 0. The file's facing is the outward normal of the principal frontage edge, which is straight. An export that places the precinct in a larger scene states this origin and this facing. The precinct's entrances are the entrances the plot holds or, where it holds none, those of its buildings.
+The file's origin is the origin of the plot's frame, `[0, 0]` at height 0. The file's facing is the outward normal of the principal frontage edge, which is straight. An export that places the precinct in a larger scene states this origin and this facing. The precinct's entrances are the entrances the plot holds or, where it holds none, those of its buildings. A building's entrance counts among them unless its outward side is a space of the plot with a wall along the whole of its outline, as a back door into a walled yard is. Any wall counts, derived or free-standing, whatever holes it has.
 
 The ground is flat, at height 0, over the whole outline, and solid beneath. A yard, a court or a stretch of water is a space of the plot with `"ceiling": "none"`. A space of the plot has no floor slab: its floor is the surface of the ground, which it lowers or raises within its outline, as a moat, a river or a terrace does.
 
@@ -312,7 +312,7 @@ A space is a volume a person can stand in: a room, a nave, a passage, a porch, a
 - `edges`: what stands on each edge. See [Edges](#edges).
 - `ceiling` (required): what closes the space above. See [Ceilings and vaults](#ceilings-and-vaults).
 - `surface`: the surface kind of the floor.
-- `areas`: parts of the floor at heights of their own, keyed by identifier.
+- `areas`: parts of the floor with a height or a surface of their own, keyed by identifier.
 - `inWall`: when `true`, the space may overlap walls. See [Spaces within walls](#spaces-within-walls).
 
 A space belongs to one level. It is also found from every other level of its building or wing whose height lies above its floor and below its top, so a nave is found from the gallery level and a stair turret from every storey it passes.
@@ -327,7 +327,7 @@ A space belongs to one level. It is also found from every other level of its bui
     - `wall` (required): a wall type.
     - `base`: the height the wall starts from.
     - `top`: the height the wall stops at.
-    - `party`: when `true`, the wall's far face is built against something outside the file, such as a neighbour or a town wall, and the builder makes no far face. No space of the file lies on the far side.
+    - `party`: when `true`, the wall is a party wall: its far face is built against something outside the file, such as a neighbour or a town wall, and the builder makes no far face. No space of the file lies on the far side. An entry that names a wall type with `party` is a party wall, and states no `party` of its own.
 - an arcade or colonnade: `{ "arcade": { ... } }`. See [Arcades and colonnades](#arcades-and-colonnades).
 
 When `edges` is absent, every entry is `null`. How entries become walls is described under [Walls](#walls).
@@ -345,7 +345,7 @@ An open edge between two floors at different heights has a riser, which the buil
     - `top` (required): the height of the ceiling's highest point.
     - `springing`: the height the vault springs from. Required for every kind but `flat`.
     - `axis`: for `barrel`, the direction of the vault's axis. The default is the direction of the outline's longest straight edge.
-    - `division`: a bay division. The vault is made in compartments, one to a bay, over the bays the space covers. Along the division's axis the space begins and ends on division lines.
+    - `division`: a bay division. The vault is made in compartments, one to a bay, over the bays the space covers. Along the division's axis the space begins and ends on division lines. A compartment is made over whatever part of the space lies in its bay, whatever its shape, as over the canted end of an apse.
     - `span`: with `division`, the number of bays each compartment covers, counted from the lowest-numbered bay the space covers. It divides the number of bays covered. The default is 1.
     - `oculus`: for `dome`, the diameter of an opening at its crown.
 
@@ -359,10 +359,10 @@ No roof's surface passes between a space's floor and its ceiling's `top` within 
 
 ### Floor areas
 
-A floor area is a part of a space's floor that is higher or lower than the rest: a dais, a chancel step, a tier of seats, a sunk pool.
+A floor area is a part of a space's floor with a height or a surface of its own: a dais, a chancel step, a tier of seats, a sunk pool, a path across a yard.
 
 - `outline` (required): the area's outline, within the space's.
-- `rise` (required): the area's height above the space's floor. A negative rise sinks it.
+- `rise` (required): the area's height above the space's floor. A negative rise sinks it, and a rise of 0 leaves it level with the floor.
 - `surface`: its surface kind.
 
 The builder makes the faces round an area. Areas of one space do not overlap, except that one may lie wholly within another.
@@ -403,7 +403,9 @@ A newel stair, a wall passage or a chamber in a wall is a space with `"inWall": 
 
 A space of any kind may overlap a [mass](#masses), and is cut out of it.
 
-Where masonry bounds such a space, its edges are `"open"`: the wall or mass it is cut from stands round it, and the edge adds no wall of its own. An edge that stands clear of the masonry, as the outer half of a stair turret does, states a wall in the usual way.
+Where masonry bounds such a space, its edges are `"open"`: the wall or mass it is cut from stands round it, and the edge adds no wall of its own. An edge that stands clear of the masonry states a wall in the usual way.
+
+A `circle` outline is one edge, which is open or walled as a whole. The turret round a circular stair that stands partly clear of a wall is a mass, and the stair's edge is `"open"`.
 
 An opening may be placed on an open edge where masonry stands against the edge over the whole of the hole. The edge is the opening's `inside` face. A hole is cut outward, square to the edge, to where the masonry ends: at the clear interior of another space or at the open air. That is its other face, and the distance between the two is the wall's thickness there. A recess is cut to its `depth`, which is less than that distance.
 
@@ -437,11 +439,14 @@ Where none of these lies above it, the space governs without limit.
 
 At each height, what stands on a stretch comes from the entries of the spaces that govern it there, one on each side at most:
 
+* An `"open"` entry of a space that is not roofed counts as `null` where the space on the other side is roofed. A yard may therefore write `"open"` on the edge it shares with a house, and the house's wall stands.
 * If one states an entry, that entry stands.
-* If both state entries, the two are the same once resolved: the same kind of entry, the same construction and thickness, the same heights in plot coordinates, and the same arcade. Neither is a wall with `party`. A tall space beside two storeys leaves its entry `null` and lets each storey state its own.
+* If both state entries, the two are the same once resolved: the same kind of entry, the same construction and thickness, the same heights in plot coordinates, and the same arcade. Neither is a party wall. A tall space beside two storeys leaves its entry `null` and lets each storey state its own.
 * If neither states an entry, the stretch is a wall of the `partition` default where both are roofed, a wall of the `wall` default where one is, and open otherwise. The defaults are those of the governing space, or of the one whose identifier sorts first where two govern.
 
 A point added to an outline along a straight edge divides the edge in two, so each part can state its own entry.
+
+One edge may run over several stretches, and another space's entry may stand on some of them. The edge's wall then has one thickness for part of its length and another for the rest, as where a tower's thicker wall takes up part of the side of a choir. The wall's face steps where its thickness changes.
 
 ### Height
 
@@ -475,11 +480,13 @@ A free-standing wall is authored, in `walls`: a precinct or churchyard wall, a c
 - `base`: the height of the wall's foot. The default is the ground, or the floor of the space the path starts in.
 - `top`: the height of the wall's top.
 - `walk`: when `true`, the top of the wall is a walkway.
-- `parapet`: a parapet on the wall's top, with `kind`, `height`, and `side`, which is `left`, `right` or `both`.
+- `parapet`: a parapet on the wall's top, with `kind`, `height`, `thickness`, which defaults to 0.3 m, and `side`, which is `left`, `right` or `both`. The parapet stands flush with the face its `side` names.
 
 `base` and `top` are each one height, or a pair `[start, end]` for a wall whose foot or top slopes evenly from one end of the path to the other.
 
 Where a free-standing wall runs along a stretch, it is that stretch's wall, and the entries of the spaces beside it are `null` or `"open"`. A free-standing wall under a roof needs no `top`, and rises to the roof as a derived wall does.
+
+A path that ends within the body of another wall, or on its face, joins that wall as if it ran on to the wall's centreline.
 
 The construction `railing` makes a barrier that can be seen through. No hole is cut in it, and an opening placed on it is a gap that its filling closes.
 
@@ -612,6 +619,10 @@ An opening type holds these properties. An opening either names a `type` or stat
 
 The whole of what an opening cuts, from face to face or to its depth, lies within one edge and within the wall on it. It is clear of the wall's ends, of every roof and floor that meets the wall, and of what every other opening cuts, from either face. On an arcade's edge it lies in the wall above the heads, clear of them. On an open edge it is placed only where [masonry stands against the edge](#spaces-within-walls).
 
+A hole may reach the top of a free-standing wall. It is then open above, as a gate in a yard wall is.
+
+A hole in a curved wall is cut square to the chord of the arc at the hole's centre: the chord between the two points of the arc either side of the centre, each half the hole's `width` from it, measured along the chord. The filling is flat, and without `front` or `back` the jambs are parallel.
+
 ```json
 {
   "west-door": {
@@ -678,7 +689,9 @@ A mass is solid masonry that is too thick to be a wall: a podium, the body of a 
 - `bottom`, `top` (required): the heights it stands between.
 - `construction`: the construction kind of its faces. The default is `masonry`.
 
-Only spaces are cut from a mass. A space that overlaps a mass is cut out of it, with its floor, its ceiling or vault, and any openings on its edges. Nothing else changes a mass's shape.
+Only spaces and openings are cut from a mass. A space that overlaps a mass is cut out of it, with its floor, its ceiling or vault, and any openings on its edges. Nothing else changes a mass's shape.
+
+A mass may overlap the body of a wall. The two are joined as one solid, and no face is made where one lies within the other. An opening in the wall there is cut on through the mass, square to the edge, to where the masonry ends, as [on an open edge](#spaces-within-walls). The distance between the two faces it reaches is the wall's thickness at the opening.
 
 A level with `"solid": true` is a podium. Under every space that belongs to the level, the builder makes a mass from the level's `from`, or from the ground without it, up to the space's floor. The mass's outline is the space's, grown by half the thickness of whatever stands on each edge. A space on a lower level that lies inside the podium is cut from it, as from any mass.
 
@@ -700,15 +713,15 @@ A bridge is a building made of masses and spaces: a mass for its body, from the 
 A roof is a feature of its own over an outline, separate from the ceilings of the spaces under it. One roof may cover several spaces, and a space may lie under several roofs. Roofs are in `roofs`.
 
 - `kind` (required): `pitched`, `flat`, `pyramid`, `cone`, `spire` or `dome`.
-- `over` or `outline` (required): the roof's outline. `over` names a space, whose outline the roof takes. Like a space's, the outline runs on wall centrelines.
+- `over` or `outline` (required): the roof's outline. `over` names a space or a mass, whose outline the roof takes. Like a space's, the outline runs on wall centrelines, except over a mass, where it is the face of the masonry.
 - `eaves` (required): the height of the roof's surface along its outline.
 - `slopes`: for `pitched`, one entry for each edge of the outline: a pitch in degrees, `null` for an edge with no slope, or `{ "pitch": 45, "eaves": 5.2 }` for a slope that starts from a height of its own. Only a straight edge slopes, and at least one does. The outline of a pitched roof is convex, so a range that turns a corner has a roof on each arm.
 - `rise`: for `pyramid`, `cone`, `spire` and `dome`, the height of the apex above `eaves`.
-- `apex`: for `pyramid`, `cone` and `spire`, the plan position of the apex. The default is the centre of the outline.
+- `apex`: for `pyramid`, `cone` and `spire`, the plan position of the apex. The default is the centroid of the outline's area.
 - `oculus`: for `dome`, the diameter of an opening at its crown.
 - `overhang`: how far the roof extends beyond its outline at a sloping edge. The default is 0.
 - `walkable`: when `true`, the roof is a floor in the open, such as the leads of a tower.
-- `parapet`: a parapet round the roof, with `kind`, `height`, and `edges`, the edges it stands on. The default is every edge.
+- `parapet`: a parapet round the roof, with `kind`, `height`, `thickness`, which defaults to 0.3 m, and `edges`, the edges it stands on, which default to every edge. The parapet stands flush with the outer face of the wall under the edge, or with the outline where no wall stands under it.
 - `dormers`: the roof's dormers, keyed by identifier.
 
 The roof's surface is fixed by the file, so that walls can rise to it:
@@ -743,7 +756,7 @@ A dormer is a kind placed on a slope:
     "overhang": 0.3
   },
   "south-aisle-roof": { "kind": "pitched.tile", "over": "south-aisle", "eaves": 5.2, "slopes": [30, null, null, null] },
-  "turret-cap": { "kind": "cone.stone", "over": "west-stair", "eaves": 15.4, "rise": 1.8 },
+  "turret-cap": { "kind": "cone.stone", "over": "west-turret", "eaves": 15.4, "rise": 1.8 },
   "tower-leads": {
     "kind": "flat.lead",
     "over": "tower-chamber-room",
@@ -761,11 +774,22 @@ A shaft is an opening through floors: a stairwell, a hatch, a smoke hole. It is 
 - `outline` (required): the shaft's outline.
 - `from`, `to` (required): the heights it runs between.
 - `kind`: a filling at its top: `hatch` or `grille`.
+- `barrier`: what guards the shaft's edge, with `construction`, a construction kind; `height`; and `thickness`, which defaults to 0.1 m.
 
 The builder cuts the shaft from every floor whose height is above `from` and no higher than `to`, with its slab and the flat ceiling under it. It cuts a roof or the ground likewise, by the height of the surface. The floor at `from` is left whole, so a shaft from a cellar's floor to the ground floor opens the ground floor only. A shaft does not pass through a vault.
 
+A barrier is made at every floor the shaft cuts. A floor here is what it is for a [stair](#stairs), so the ground and a walkable roof are included. The barrier runs along each part of the shaft's outline that the floor meets, clear of the face of every wall, and that no stair arrives at. It stands on the floor, beside the shaft, with one face on the outline, and rises by `height`. Where two lengths of it meet at a corner they join as walls do. A barrier is not a wall: it makes no stretch, and no opening is placed on it.
+
 ```json
-{ "cellar-hatch": { "outline": { "rect": [1.2, 1.2, 1, 1.4] }, "from": "cellar", "to": "ground", "kind": "hatch" } }
+{
+  "cellar-hatch": { "outline": { "rect": [1.2, 1.2, 1, 1.4] }, "from": "cellar", "to": "ground", "kind": "hatch" },
+  "stairwell": {
+    "outline": { "rect": [0.3, 1, 0.9, 3] },
+    "from": "ground",
+    "to": "first",
+    "barrier": { "construction": "railing", "height": 0.9 }
+  }
+}
 ```
 
 ## Stairs
@@ -774,7 +798,7 @@ A stair is a kind that connects heights. Stairs are in `stairs`.
 
 - `kind` (required): `flight`, `newel` or `ladder`.
 - `serves` (required): the heights the stair arrives at, lowest first.
-- `in`: the space that contains the stair. A stair in the open has none.
+- `in`: the space the stair's foot stands in. A stair in the open has none.
 
 A `flight` runs along a path:
 
@@ -794,10 +818,10 @@ A `newel` winds round a centre:
 
 A newel serves two or more heights, and the kind winds it from each exit to the next. Its footprint is a circle of its diameter, and its bounds are that circle from the lowest height to the highest. Its exit at a height is the part of its rim within 30 degrees either side of the direction given.
 
-A stair arrives at floors. A floor here is the clear floor of a space, a floor area, a walkable roof, the top of a wall with a walk, or the ground.
+A stair arrives at floors. A floor here is the clear floor of a space, a floor area, a walkable roof, the top of a wall with a walk, or the ground. The edge of a floor includes an edge a shaft makes in it, so a flight that stands over another in one shaft arrives.
 
 * A flight arrives when each end of its footprint, the line across its width at the end of its path, lies within or along the edge of a floor at the height served there, or against a wall at an opening whose sill is at that height.
-* A newel arrives at a height when the whole of its exit there lies within or along the edge of a floor at that height, or an opening whose sill is at that height stands within the exit.
+* A newel arrives at a height when the whole of its exit there lies within or along the edge of a floor at that height, or the centre of the hole of an opening whose sill is at that height lies on the exit. The hole may be wider than the exit.
 * Every floor above the stair's lowest height and no higher than its highest is open over the whole of the stair's footprint: either the floor does not reach there, as in a space of the stair's own that spans the floors, or a shaft removes it.
 
 ```json
@@ -832,7 +856,7 @@ An attached support is placed on a wall's face:
 - `kind` (required): `pilaster`, `corbel`, `buttress` or `flying-buttress`.
 - `on`, `edge` and a position (required): see [Positions along an edge](#positions-along-an-edge).
 - `face`: the face it stands against. The default is `outside`, or `right` on a path.
-- `base`: the height of its foot. The default is the foot of the wall.
+- `base`: the height of its foot. The default is the floor or the ground on the side of the face it stands against, at its position, or the foot of the wall where that is higher.
 
 A support's bounds are its footprint from `base` up by its `height`.
 
@@ -877,7 +901,7 @@ A fixture is placed in one of three ways:
 
 A fixture's dimensions are `width`, across its front; `depth`, from front to back; and `height`. A round fixture has `diameter` in place of `width` and `depth`. A fixture on a path has `width` and `height`. Its bounds are that box or cylinder, standing on its foot.
 
-A fixture's footprint lies within the space that contains it, or within a recess of that space's walls.
+A fixture's footprint lies within the space that contains it, or within a recess of that space's walls. The footprint of a fixture on a roof lies within the roof's outline.
 
 A light source gives its position to anything that works out the building's light. Its light comes from the centre of its bounds.
 
@@ -958,22 +982,26 @@ An opening kind fills a hole. It takes its size from the hole, and its bounds ar
 
 ### Ceiling kinds
 
-- `flat`: a flat ceiling. `top`. Variants name its form: `flat.beamed`, `flat.coffered`.
+- `flat`: a flat ceiling. `top`. Variants name its form: `flat.beamed`, `flat.coffered`. A variant's bounds are the space's clear interior from 0.5 m below `top` up to `top`.
 - `barrel`: a barrel vault or a boarded barrel ceiling. `springing`, `top`, `axis`. With a `division`, an arch crosses the vault on each division line.
 - `groin`: a groin vault. `springing`, `top`.
 - `rib`: a rib vault. `springing`, `top`. A sexpartite vault is a variant with a `span` of 2.
 - `half-dome`: the vault of an apse. `springing`, `top`. Its open side is the outline's longest straight edge.
 - `dome`: a dome over a round space. `springing`, `top`, `oculus`.
 
+A vault's bounds are the space's clear interior from `springing` to `top`.
+
 ### Roof kinds
 
-- `pitched`, `flat`, `pyramid`, `cone`, `spire`, `dome`: see [Roofs](#roofs). Variants name the covering: `pitched.tile`, `flat.lead`.
-- `dormer`: a dormer. `width`, `height`.
-- `parapet`: a parapet on a roof or a wall. `height`. Its thickness is the wall's.
+- `pitched`, `flat`, `pyramid`, `cone`, `spire`, `dome`: see [Roofs](#roofs). Variants name the covering: `pitched.tile`, `flat.lead`. The covering lies on the roof's surface or within 0.5 m above it, and extends beyond the outline only by `overhang`. Timbers lie below the surface, within the outline, and no lower than the lowest eaves.
+- `dormer`: a dormer. `width`, `height`. Its bounds run back from its front to the roof's surface.
+- `parapet`: a parapet on a roof or a wall. `height`, `thickness`. Its bounds are a strip of its thickness inward from the face it is flush with, from its foot up by `height`.
 
 ### Course kinds
 
 - `plinth`, `string-course`, `cornice`: see [Courses](#courses).
+
+A course projects at most 0.3 m from its wall's face. A plinth lies between the foot of the wall and its `height`, and a string course or a cornice between its `height` and 0.5 m above it.
 
 ### Stair kinds
 
@@ -1031,7 +1059,7 @@ A file that matches the schema is then checked for consistency. A finding about 
 Identifiers and references:
 
 - An identifier used twice in the file, counting the identifiers of copies, or a level name used twice among a building and its wings.
-- A reference to a level, space, wall, roof, division or type that does not exist, or that is held by another building or wing.
+- A reference to a level, space, wall, mass, roof, division or type that does not exist, or that is held by another building or wing.
 - An edge number that the outline or path does not have: in `frontage`, in `edge`, or in the `edges` of a course or a parapet.
 - `inside` or `outside` given for a path, or `left` or `right` for an edge of a space.
 - A length, coordinate or height that is not a whole number of millimetres, or an angle finer than a thousandth of a degree.
@@ -1057,12 +1085,15 @@ Spaces and walls:
 - Two walls whose bodies overlap, other than at a junction.
 - A space with `"ceiling": "roof"` that is not wholly under roofs.
 - A roof that passes between a space's floor and its ceiling's `top`, a floor slab that reaches below a roof beneath it, or a space over an oculus.
-- A wall with `party` that has a space of the file on its far side.
+- A party wall that has a space of the file on its far side.
+- A wall type with `party` named by anything but an edge entry: in `defaults`, by a free-standing wall, or as the `wall` of an arcade.
+- An edge entry that names a wall type with `party` and states `party` itself.
 - A space whose top is not above its floor, or a vault whose `top` is not above its `springing`.
 - A floor area outside its space, or two areas that partly overlap.
 - Two entries on one stretch at one height that differ once resolved.
 - A stretch that needs a default wall type where none is stated.
 - A stretch of wall whose top nothing sets, or whose top is not above its base.
+- A wall's parapet whose thickness, or twice it for `both`, is greater than the wall's thickness.
 - An arcade whose edge does not end on division lines, or one of whose openings has no span.
 - A space or mass on the ground that lies outside the plot's outline.
 
@@ -1072,11 +1103,12 @@ Openings and placements:
 - Two openings whose cuts meet, from the same face or from opposite faces, or an opening that overlaps an attached support.
 - An `inset` greater than the wall's thickness, of 0 with a `front`, or of the whole thickness with a `back`.
 - An entrance that is a recess, or a building's entrance whose inward side is not a space of the building or whose outward side is.
+- A precinct with no entrance: the plot holds none, and no entrance of a building counts as one.
 - A head whose `rise` is greater than the hole's `height`, a `segmental` head with no `rise`, or a `circle` whose `width` and `height` differ.
 - A recess as deep as its wall or deeper, or a `front` or `back` smaller than the hole.
 - A course above the top or below the base of its wall.
 - A support or fixture whose footprint lies outside the space that contains it.
-- A fixture with a `roof` that is not on that roof's outline.
+- A fixture with a `roof` whose footprint is not within that roof's outline.
 
 Roofs, shafts, masses and stairs:
 
