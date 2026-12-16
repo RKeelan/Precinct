@@ -208,6 +208,18 @@
         "thickness": { "$ref": "#/$defs/length" }
       }
     },
+    "namedWallType": {
+      "description": "A wall type defined in types.walls, which may be a party wall.",
+      "type": "object",
+      "required": ["construction", "thickness"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "construction": { "$ref": "#/$defs/constructionKind" },
+        "thickness": { "$ref": "#/$defs/length" },
+        "party": { "type": "boolean" }
+      }
+    },
     "wallType": {
       "description": "The identifier of a wall type, or a construction and a thickness.",
       "oneOf": [{ "$ref": "#/$defs/id" }, { "$ref": "#/$defs/wallSpec" }]
@@ -219,7 +231,7 @@
         "walls": {
           "type": "object",
           "propertyNames": { "$ref": "#/$defs/id" },
-          "additionalProperties": { "$ref": "#/$defs/wallSpec" }
+          "additionalProperties": { "$ref": "#/$defs/namedWallType" }
         },
         "openings": {
           "type": "object",
@@ -245,6 +257,7 @@
     },
     "features": {
       "description": "The feature members shared by the plot, a building and a wing.",
+      "type": "object",
       "properties": {
         "levels": {
           "type": "object",
@@ -404,6 +417,7 @@
     },
     "edgePosition": {
       "description": "The members that place a thing along an edge.",
+      "type": "object",
       "properties": {
         "at": { "type": "number", "minimum": 0 },
         "bay": {
@@ -509,16 +523,29 @@
         "depth": { "$ref": "#/$defs/length" }
       },
       "if": {
-        "properties": { "kind": { "pattern": "^column(\\.|$)" } }
+        "required": ["kind"],
+        "properties": {
+          "kind": { "type": "string", "pattern": "^column(\\.|$)" }
+        }
       },
       "then": {
         "required": ["diameter"],
         "properties": { "width": false, "depth": false }
       },
-      "else": {
-        "required": ["width", "depth"],
-        "properties": { "diameter": false }
-      }
+      "allOf": [
+        {
+          "if": {
+            "required": ["kind"],
+            "properties": {
+              "kind": { "type": "string", "pattern": "^pier(\\.|$)" }
+            }
+          },
+          "then": {
+            "required": ["width", "depth"],
+            "properties": { "diameter": false }
+          }
+        }
+      ]
     },
     "arcadeRespond": {
       "type": "object",
@@ -550,7 +577,10 @@
             "oculus": { "$ref": "#/$defs/length" }
           },
           "if": {
-            "properties": { "kind": { "pattern": "^flat(\\.|$)" } }
+            "required": ["kind"],
+            "properties": {
+              "kind": { "type": "string", "pattern": "^flat(\\.|$)" }
+            }
           },
           "then": {
             "properties": {
@@ -561,7 +591,20 @@
               "oculus": false
             }
           },
-          "else": { "required": ["springing"] }
+          "allOf": [
+            {
+              "if": {
+                "required": ["kind"],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "pattern": "^(barrel|groin|rib|half-dome|dome)(\\.|$)"
+                  }
+                }
+              },
+              "then": { "required": ["springing"] }
+            }
+          ]
         }
       ]
     },
@@ -601,15 +644,20 @@
           "properties": {
             "kind": { "$ref": "#/$defs/parapetKind" },
             "height": { "$ref": "#/$defs/length" },
+            "thickness": { "$ref": "#/$defs/length" },
             "side": { "enum": ["left", "right", "both"] }
           }
         }
       },
-      "dependentSchemas": {
-        "type": {
-          "properties": { "construction": false, "thickness": false }
+      "allOf": [
+        {
+          "dependentSchemas": {
+            "type": {
+              "properties": { "construction": false, "thickness": false }
+            }
+          }
         }
-      }
+      ]
     },
     "mass": {
       "type": "object",
@@ -636,6 +684,7 @@
     },
     "hole": {
       "description": "The members of a hole and its filling, held by an opening type or by an opening.",
+      "type": "object",
       "properties": {
         "width": { "$ref": "#/$defs/length" },
         "height": { "$ref": "#/$defs/length" },
@@ -659,11 +708,15 @@
         "lights": { "type": "integer", "minimum": 1 },
         "length": { "$ref": "#/$defs/length" }
       },
-      "dependentSchemas": {
-        "depth": {
-          "properties": { "front": false, "back": false, "inset": false }
+      "allOf": [
+        {
+          "dependentSchemas": {
+            "depth": {
+              "properties": { "front": false, "back": false, "inset": false }
+            }
+          }
         }
-      }
+      ]
     },
     "openingType": {
       "type": "object",
@@ -691,6 +744,27 @@
             { "required": ["type"] },
             { "required": ["width", "height"] }
           ]
+        },
+        {
+          "dependentSchemas": {
+            "type": {
+              "properties": {
+                "width": false,
+                "height": false,
+                "head": false,
+                "rise": false,
+                "front": false,
+                "back": false,
+                "inset": false,
+                "depth": false,
+                "kind": false,
+                "leaves": false,
+                "wicket": false,
+                "lights": false,
+                "length": false
+              }
+            }
+          }
         }
       ],
       "required": ["on", "edge"],
@@ -707,25 +781,6 @@
         "line": false,
         "lines": false,
         "vertex": false
-      },
-      "dependentSchemas": {
-        "type": {
-          "properties": {
-            "width": false,
-            "height": false,
-            "head": false,
-            "rise": false,
-            "front": false,
-            "back": false,
-            "inset": false,
-            "depth": false,
-            "kind": false,
-            "leaves": false,
-            "wicket": false,
-            "lights": false,
-            "length": false
-          }
-        }
       }
     },
     "course": {
@@ -752,7 +807,10 @@
         { "$ref": "#/$defs/edgePosition" },
         {
           "if": {
-            "properties": { "kind": { "pattern": "^(column|pier)(\\.|$)" } }
+            "required": ["kind"],
+            "properties": {
+              "kind": { "type": "string", "pattern": "^(column|pier)(\\.|$)" }
+            }
           },
           "then": {
             "required": ["position"],
@@ -771,8 +829,19 @@
               "projection": false,
               "span": false
             }
+          }
+        },
+        {
+          "if": {
+            "required": ["kind"],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "pattern": "^(pilaster|corbel|buttress|flying-buttress)(\\.|$)"
+              }
+            }
           },
-          "else": {
+          "then": {
             "required": ["on", "edge", "width"],
             "oneOf": [
               { "required": ["at"] },
@@ -793,7 +862,10 @@
         },
         {
           "if": {
-            "properties": { "kind": { "pattern": "^column(\\.|$)" } }
+            "required": ["kind"],
+            "properties": {
+              "kind": { "type": "string", "pattern": "^column(\\.|$)" }
+            }
           },
           "then": {
             "required": ["diameter"],
@@ -802,7 +874,10 @@
         },
         {
           "if": {
-            "properties": { "kind": { "pattern": "^pier(\\.|$)" } }
+            "required": ["kind"],
+            "properties": {
+              "kind": { "type": "string", "pattern": "^pier(\\.|$)" }
+            }
           },
           "then": {
             "required": ["width", "depth"],
@@ -811,8 +886,12 @@
         },
         {
           "if": {
+            "required": ["kind"],
             "properties": {
-              "kind": { "pattern": "^(pilaster|corbel|buttress)(\\.|$)" }
+              "kind": {
+                "type": "string",
+                "pattern": "^(pilaster|corbel|buttress)(\\.|$)"
+              }
             }
           },
           "then": {
@@ -822,7 +901,10 @@
         },
         {
           "if": {
-            "properties": { "kind": { "pattern": "^flying-buttress(\\.|$)" } }
+            "required": ["kind"],
+            "properties": {
+              "kind": { "type": "string", "pattern": "^flying-buttress(\\.|$)" }
+            }
           },
           "then": {
             "required": ["span"],
@@ -893,6 +975,7 @@
           "properties": {
             "kind": { "$ref": "#/$defs/parapetKind" },
             "height": { "$ref": "#/$defs/length" },
+            "thickness": { "$ref": "#/$defs/length" },
             "edges": {
               "type": "array",
               "items": { "$ref": "#/$defs/index" },
@@ -910,17 +993,36 @@
       "allOf": [
         {
           "if": {
-            "properties": { "kind": { "pattern": "^pitched(\\.|$)" } }
+            "required": ["kind"],
+            "properties": {
+              "kind": { "type": "string", "pattern": "^pitched(\\.|$)" }
+            }
           },
           "then": {
             "required": ["slopes"],
             "properties": { "rise": false, "apex": false, "oculus": false }
           },
-          "else": { "properties": { "slopes": false, "dormers": false } }
+          "allOf": [
+            {
+              "if": {
+                "required": ["kind"],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "pattern": "^(flat|pyramid|cone|spire|dome)(\\.|$)"
+                  }
+                }
+              },
+              "then": { "properties": { "slopes": false, "dormers": false } }
+            }
+          ]
         },
         {
           "if": {
-            "properties": { "kind": { "pattern": "^flat(\\.|$)" } }
+            "required": ["kind"],
+            "properties": {
+              "kind": { "type": "string", "pattern": "^flat(\\.|$)" }
+            }
           },
           "then": {
             "properties": {
@@ -933,8 +1035,12 @@
         },
         {
           "if": {
+            "required": ["kind"],
             "properties": {
-              "kind": { "pattern": "^(pyramid|cone|spire)(\\.|$)" }
+              "kind": {
+                "type": "string",
+                "pattern": "^(pyramid|cone|spire)(\\.|$)"
+              }
             }
           },
           "then": {
@@ -944,7 +1050,10 @@
         },
         {
           "if": {
-            "properties": { "kind": { "pattern": "^dome(\\.|$)" } }
+            "required": ["kind"],
+            "properties": {
+              "kind": { "type": "string", "pattern": "^dome(\\.|$)" }
+            }
           },
           "then": {
             "required": ["rise"],
@@ -994,7 +1103,17 @@
         "outline": { "$ref": "#/$defs/outline" },
         "from": { "$ref": "#/$defs/height" },
         "to": { "$ref": "#/$defs/height" },
-        "kind": { "$ref": "#/$defs/shaftKind" }
+        "kind": { "$ref": "#/$defs/shaftKind" },
+        "barrier": {
+          "type": "object",
+          "required": ["construction", "height"],
+          "additionalProperties": false,
+          "properties": {
+            "construction": { "$ref": "#/$defs/constructionKind" },
+            "height": { "$ref": "#/$defs/length" },
+            "thickness": { "$ref": "#/$defs/length" }
+          }
+        }
       }
     },
     "stair": {
@@ -1022,22 +1141,35 @@
         }
       },
       "if": {
-        "properties": { "kind": { "pattern": "^(flight|ladder)(\\.|$)" } }
+        "required": ["kind"],
+        "properties": {
+          "kind": { "type": "string", "pattern": "^(flight|ladder)(\\.|$)" }
+        }
       },
       "then": {
         "required": ["path", "width"],
         "properties": {
-          "serves": { "maxItems": 2 },
+          "serves": { "type": "array", "maxItems": 2 },
           "position": false,
           "diameter": false,
           "clockwise": false,
           "exits": false
         }
       },
-      "else": {
-        "required": ["position", "diameter", "exits"],
-        "properties": { "path": false, "width": false }
-      }
+      "allOf": [
+        {
+          "if": {
+            "required": ["kind"],
+            "properties": {
+              "kind": { "type": "string", "pattern": "^newel(\\.|$)" }
+            }
+          },
+          "then": {
+            "required": ["position", "diameter", "exits"],
+            "properties": { "path": false, "width": false }
+          }
+        }
+      ]
     },
     "fixtureType": {
       "type": "object",
@@ -1053,9 +1185,13 @@
         "height": { "$ref": "#/$defs/length" },
         "light": { "type": "boolean" }
       },
-      "dependentSchemas": {
-        "diameter": { "properties": { "depth": false } }
-      }
+      "allOf": [
+        {
+          "dependentSchemas": {
+            "diameter": { "properties": { "depth": false } }
+          }
+        }
+      ]
     },
     "fixture": {
       "type": "object",
@@ -1134,6 +1270,11 @@
               "oneOf": [{ "required": ["diameter"] }, { "required": ["width"] }]
             }
           ]
+        },
+        {
+          "dependentSchemas": {
+            "diameter": { "properties": { "depth": false } }
+          }
         }
       ],
       "unevaluatedProperties": false,
@@ -1156,9 +1297,6 @@
         "height": { "$ref": "#/$defs/length" },
         "light": { "type": "boolean" },
         "vertex": false
-      },
-      "dependentSchemas": {
-        "diameter": { "properties": { "depth": false } }
       }
     }
   }

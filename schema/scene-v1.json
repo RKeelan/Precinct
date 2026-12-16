@@ -77,6 +77,7 @@
     },
     "place": {
       "description": "The members that place a figure or a camera at eye height.",
+      "type": "object",
       "properties": {
         "in": { "$ref": "#/$defs/id" },
         "frame": { "$ref": "#/$defs/id" },
@@ -84,9 +85,13 @@
         "base": { "$ref": "#/$defs/height" }
       },
       "anyOf": [{ "required": ["in"] }, { "required": ["position"] }],
-      "dependentSchemas": {
-        "in": { "properties": { "frame": false } }
-      }
+      "allOf": [
+        {
+          "dependentSchemas": {
+            "in": { "properties": { "frame": false } }
+          }
+        }
+      ]
     },
     "figure": {
       "type": "object",
@@ -108,28 +113,44 @@
       },
       "allOf": [
         {
-          "if": { "properties": { "view": { "const": "eye" } } },
+          "if": {
+            "required": ["view"],
+            "properties": { "view": { "const": "eye" } }
+          },
           "then": { "$ref": "#/$defs/eyeCamera" }
         },
         {
-          "if": { "properties": { "view": { "const": "cutaway" } } },
+          "if": {
+            "required": ["view"],
+            "properties": { "view": { "const": "cutaway" } }
+          },
           "then": { "$ref": "#/$defs/cutawayCamera" }
         },
         {
-          "if": { "properties": { "view": { "const": "three-quarters" } } },
+          "if": {
+            "required": ["view"],
+            "properties": { "view": { "const": "three-quarters" } }
+          },
           "then": { "$ref": "#/$defs/threeQuartersCamera" }
         },
         {
-          "if": { "properties": { "view": { "const": "whole" } } },
+          "if": {
+            "required": ["view"],
+            "properties": { "view": { "const": "whole" } }
+          },
           "then": { "$ref": "#/$defs/wholeCamera" }
         },
         {
-          "if": { "properties": { "view": { "const": "free" } } },
+          "if": {
+            "required": ["view"],
+            "properties": { "view": { "const": "free" } }
+          },
           "then": { "$ref": "#/$defs/freeCamera" }
         }
       ]
     },
     "eyeCamera": {
+      "type": "object",
       "$ref": "#/$defs/place",
       "unevaluatedProperties": false,
       "properties": {
@@ -146,6 +167,7 @@
       }
     },
     "cutawayCamera": {
+      "type": "object",
       "required": ["level"],
       "additionalProperties": false,
       "properties": {
@@ -158,6 +180,7 @@
       }
     },
     "threeQuartersCamera": {
+      "type": "object",
       "additionalProperties": false,
       "dependentRequired": { "cut": ["level"] },
       "properties": {
@@ -171,6 +194,7 @@
       }
     },
     "wholeCamera": {
+      "type": "object",
       "additionalProperties": false,
       "properties": {
         "name": { "type": "string" },
@@ -181,6 +205,7 @@
       }
     },
     "freeCamera": {
+      "type": "object",
       "required": ["position", "height", "target", "targetHeight"],
       "additionalProperties": false,
       "properties": {

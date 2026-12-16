@@ -6,6 +6,11 @@
   "types": {
     "walls": {
       "brick": { "construction": "masonry.brick", "thickness": 0.5 },
+      "party-wall": {
+        "construction": "masonry.brick",
+        "thickness": 0.5,
+        "party": true
+      },
       "stud": { "construction": "timber-frame", "thickness": 0.15 }
     },
     "openings": {
@@ -63,12 +68,7 @@
         "cellar": {
           "level": "basement",
           "outline": { "rect": [0, 0, 5.5, 8.5] },
-          "edges": [
-            null,
-            { "wall": "brick", "party": true },
-            null,
-            { "wall": "brick", "party": true }
-          ],
+          "edges": [null, "party-wall", null, "party-wall"],
           "ceiling": {
             "kind": "flat",
             "top": { "level": "ground", "offset": -0.25 }
@@ -78,12 +78,7 @@
         "hall": {
           "level": "ground",
           "outline": { "rect": [0, 0, 5.5, 5] },
-          "edges": [
-            null,
-            { "wall": "brick", "party": true },
-            null,
-            { "wall": "brick", "party": true }
-          ],
+          "edges": [null, "party-wall", null, "party-wall"],
           "ceiling": {
             "kind": "flat.beamed",
             "top": { "level": "first", "offset": -0.25 }
@@ -93,12 +88,7 @@
         "kitchen": {
           "level": "ground",
           "outline": { "rect": [0, 5, 5.5, 3.5] },
-          "edges": [
-            null,
-            { "wall": "brick", "party": true },
-            null,
-            { "wall": "brick", "party": true }
-          ],
+          "edges": [null, "party-wall", null, "party-wall"],
           "ceiling": {
             "kind": "flat.beamed",
             "top": { "level": "first", "offset": -0.25 }
@@ -108,47 +98,14 @@
         "front-chamber": {
           "level": "first",
           "outline": { "rect": [0, 0, 5.5, 5] },
-          "edges": [
-            null,
-            { "wall": "brick", "party": true },
-            null,
-            { "wall": "brick", "party": true }
-          ],
+          "edges": [null, "party-wall", null, "party-wall"],
           "ceiling": "roof"
         },
         "back-chamber": {
           "level": "first",
           "outline": { "rect": [0, 5, 5.5, 3.5] },
-          "edges": [
-            null,
-            { "wall": "brick", "party": true },
-            null,
-            { "wall": "brick", "party": true }
-          ],
+          "edges": [null, "party-wall", null, "party-wall"],
           "ceiling": "roof"
-        }
-      },
-      "walls": {
-        "cellar-rail": {
-          "path": [
-            [1.2, 1],
-            [1.2, 4]
-          ],
-          "construction": "railing",
-          "thickness": 0.05,
-          "base": "ground",
-          "top": { "level": "ground", "offset": 0.9 }
-        },
-        "landing-rail": {
-          "path": [
-            [1.2, 4],
-            [1.2, 0.95],
-            [0, 0.95]
-          ],
-          "construction": "railing",
-          "thickness": 0.05,
-          "base": "first",
-          "top": { "level": "first", "offset": 0.9 }
         }
       },
       "openings": {
@@ -237,7 +194,8 @@
         "stairwell": {
           "outline": { "rect": [0.25, 1, 0.9, 3] },
           "from": "basement",
-          "to": "first"
+          "to": "first",
+          "barrier": { "construction": "railing", "height": 0.9 }
         }
       },
       "stairs": {

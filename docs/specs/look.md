@@ -95,6 +95,7 @@ The material of each face of the shell comes from the file's kinds:
 
 - A wall's faces, foot and top, the reveals of its holes, the soffits of its arcade and a cap take the wall's construction. An arcade with no wall takes `masonry`. The fill of a junction takes the construction the building format gives it.
 - A mass takes its construction, and a podium its level's.
+- A shaft's barrier takes its construction.
 - A floor takes its space's surface, and a floor area its own or its space's. The sides of a floor area, and a riser, take the surface of the higher floor.
 - The ground takes the plot's surface, as do the banks where a space of the plot lowers or raises it.
 - A flat ceiling, the underside and edge of a floor slab, and the faces cut through a slab for a shaft or an oculus take the look's `ceiling`.
@@ -127,6 +128,7 @@ A build does not fail for a missing kind.
 The builder makes the shell, and takes from the look only the material of each face:
 
 - the two faces of every wall, its foot and its top, and the fill of every junction;
+- the barrier of a shaft, where its construction is not `railing`;
 - the hole of every opening: the reveals, sill and head, with any splay to `front` or `back`, and the back and sides of a recess;
 - the openings of an arcade and the wall above them;
 - floor slabs: the floor, the underside, and the edge wherever one shows;
@@ -222,7 +224,7 @@ The origin is on the wall's front face, at the middle of the hole's sill. The wa
 - `hole.through`: `false` for a recess.
 - `wicket`: the `width` and `height` of a wicket.
 
-The bounds are the hole, from y = 0 to y = `hole.depth`. On a curved wall the frame touches the front face at the middle of the hole, the reveals run along y, and the filling's plane is flat.
+The bounds are the hole, from y = 0 to y = `hole.depth`. A hole in a curved wall is cut square to the chord of the arc at the hole's centre, as the building format says. The frame's x axis is parallel to that chord, the frame touches the front face at the middle of the hole, and the filling's plane is flat. Without `front` or `back` the reveals run along y.
 
 A kind that closes a hole makes a face towards each side of the wall, and appends each to the buffers of the side it faces.
 
@@ -262,7 +264,7 @@ A ceiling kind is made in its holder's frame.
 
 The bounds of a vault are the clear interior from `springing` to `top`. The builder makes the walls round that volume and the slab or mass over it. The kind makes the underside, which meets the walls and spans the whole clear interior, and a face over each edge in `open`, from the underside up to `top`. Together these close the volume above the underside.
 
-The builder makes a flat ceiling, and places a `flat` kind only when the file names a variant. The kind adds what hangs below the ceiling, and its bounds are the clear interior from 0.5 m below `top` up to `top`.
+The builder makes a flat ceiling, and places a `flat` kind only when the file names a variant. The kind adds what hangs below the ceiling, within the bounds the building format gives a variant of `flat`.
 
 ### Roofs
 
@@ -285,7 +287,7 @@ The height of the eaves is that of the facet's points, so a slope with eaves of 
 
 The kind makes the covering on every facet, and dresses each edge as its type requires. Under a facet whose `below` is not `null`, it makes the underside, and may make the roof's timbers. A facet's upper side is marked `outside`.
 
-The covering lies on the surface or within 0.5 m above it, and extends beyond the outline only by `overhang`, at an `eaves` edge. Timbers lie below the surface, within the outline, and no lower than the lowest eaves.
+The covering and the timbers keep within the bounds the building format gives a roof kind. The covering extends beyond the outline only at an `eaves` edge.
 
 A dormer has a frame of its own, with its origin at the middle of the foot of its front.
 
@@ -295,10 +297,10 @@ Its bounds run back from its front, `width` wide and `height` high, to the roof'
 
 A parapet is made in its holder's frame. Its feature is the roof or the free-standing wall that states it.
 
-- `run`: the line it stands on, at the height of its foot, as a list of `Vec3`, directed so that its outer face is on the right. On a roof this is the outline along the parapet's edges, at the roof's surface. On a wall it is the centreline at the wall's top, reversed for a parapet on the `left`. A parapet on `both` sides is two placements.
-- `thickness`: the thickness of the wall under the run, or 0.3 m where no wall stands under a roof's edge.
+- `run`: the line of its outer face, at the height of its foot, as a list of `Vec3`, directed so that the parapet lies on the left. On a roof this is the outer face of the wall under each of the parapet's edges, or the outline where no wall stands under an edge, at the roof's surface. On a wall it is the face the parapet's `side` names, at the wall's top. A parapet on `both` sides is two placements.
+- `thickness`: the parapet's thickness, as the file states it or as the building format's default gives it.
 
-Its bounds are the run at `thickness`, from the foot up by `height`.
+Its bounds are the strip `thickness` wide on the left of the run, from the foot up by `height`.
 
 ### Arcades
 
@@ -319,7 +321,7 @@ A course is made in its holder's frame.
 - `runs`: the lines the course follows, each a list of `Vec3` along the wall's face at the course's height. The wall is on the left of a run's direction. A run stops at a hole that crosses the course.
 - `base`: for a plinth, the height of the wall's foot.
 
-A course projects at most 0.3 m from the face. A plinth lies between `base` and the course's height. A string course or a cornice lies between its height and 0.5 m above it.
+A course keeps within the bounds the building format gives a course kind: its projection from the face, and the heights it lies between. A plinth's lower height is `base`.
 
 ### Stairs
 
@@ -351,6 +353,8 @@ A railing is made in its holder's frame.
 - `thickness`: the wall's thickness.
 
 The bounds are the wall's body along its runs. `side` is the mark of the face on the left of the runs' direction, and `back` of the other.
+
+A shaft's barrier whose construction is `railing` is placed in the same way, once for each floor it stands on. Its feature is the shaft, its runs are the barrier's centreline along each of its lengths at that floor, directed so that the shaft is on the right, and `thickness` is the barrier's. The builder makes a barrier of any other construction as it makes a wall.
 
 ## Mesh buffers
 
@@ -514,7 +518,7 @@ A piece is a run of triangles in one material's buffer: `count` indices starting
 
 The shell's parts belong to these features:
 
-- `wall`: the wall, by its identifier or its derived name.
+- `wall`: the wall, by its identifier or its derived name, or the shaft whose barrier it is.
 - `reveal`: the opening whose hole it lines, or the bay of an arcade.
 - `floor`: the space, or the floor area, whose floor it is.
 - `area`: the floor area whose sides they are.
