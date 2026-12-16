@@ -67,7 +67,76 @@ function onArc(arc: Arc, point: Point): boolean {
   return wrapped <= Math.abs(arc.sweep) + slack || wrapped >= turn - slack;
 }
 
-/** The points where two segments meet, with the ends of the length they share where they overlap. */
+/** The distance from `p` to the segment from `s0` to `s1`. */
+function distanceToSegment(p: Point, s0: Point, s1: Point): number {
+  const d = sub(s1, s0);
+  const l2 = dot(d, d);
+  const t = l2 === 0 ? 0 : Math.max(0, Math.min(1, dot(sub(p, s0), d) / l2));
+  return distance(p, add(s0, scale(d, t)));
+}
+
+/** The distance from `p` to an edge. */
+function distanceToEdge(p: Point, edge: Edge): number {
+  if (edge.shape === "segment")
+    return distanceToSegment(p, edge.start, edge.end);
+  const r = distance(p, edge.centre);
+  const ends = Math.min(distance(p, edge.start), distance(p, edge.end));
+  if (r === 0) return Math.min(edge.radius, ends);
+  const foot = add(edge.centre, scale(sub(p, edge.centre), edge.radius / r));
+  return onArc(edge, foot) ? Math.abs(r - edge.radius) : ends;
+}
+
+/** The point on an edge midway between two points near it. */
+function midway(edge: Edge, p: Point, q: Point): Point {
+  if (edge.shape === "segment") return scale(add(p, q), 1 / 2);
+  const turn = 2 * Math.PI;
+  const offset = (point: Point) => {
+    const angle = Math.atan2(
+      point[1] - edge.centre[1],
+      point[0] - edge.centre[0],
+    );
+    const wrapped =
+      (((Math.sign(edge.sweep) * (angle - edge.startAngle)) % turn) + turn) %
+      turn;
+    return wrapped > Math.abs(edge.sweep) + TOLERANCE / edge.radius
+      ? 0
+      : wrapped;
+  };
+  const middle = (offset(p) + offset(q)) / 2;
+  return add(
+    edge.centre,
+    scale(polar(edge.startAngle + Math.sign(edge.sweep) * middle), edge.radius),
+  );
+}
+
+/**
+ * The ends of the length two edges share, where they coincide (building.md, Units and
+ * resolution): each of the four end points that lies within the tolerance of the other edge is on
+ * the shared length, which runs between the two of them furthest apart, provided the edges also
+ * lie within the tolerance of each other midway between them. `undefined` where they share no
+ * length.
+ */
+function sharedLength(a: Edge, b: Edge): [Point, Point] | undefined {
+  const on = [
+    ...[a.start, a.end].filter((p) => distanceToEdge(p, b) <= TOLERANCE),
+    ...[b.start, b.end].filter((p) => distanceToEdge(p, a) <= TOLERANCE),
+  ];
+  let ends: [Point, Point] | undefined;
+  let apart = TOLERANCE;
+  for (const [i, p] of on.entries()) {
+    for (const q of on.slice(i + 1)) {
+      const d = distance(p, q);
+      if (d > apart) {
+        apart = d;
+        ends = [p, q];
+      }
+    }
+  }
+  if (ends === undefined) return undefined;
+  return distanceToEdge(midway(a, ...ends), b) <= TOLERANCE ? ends : undefined;
+}
+
+/** The points where two segments meet, with the ends of the length they share where they coincide. */
 function segmentsMeet(a0: Point, a1: Point, b0: Point, b1: Point): Point[] {
   const da = sub(a1, a0);
   const db = sub(b1, b0);
@@ -142,6 +211,8 @@ function arcsMeet(a: Arc, b: Arc): Point[] {
 
 /** The points where two edges meet, with the ends of the length they share where they overlap. */
 export function meetings(a: Edge, b: Edge): Point[] {
+  const shared = sharedLength(a, b);
+  if (shared !== undefined) return shared;
   if (a.shape === "segment" && b.shape === "segment") {
     return segmentsMeet(a.start, a.end, b.start, b.end);
   }

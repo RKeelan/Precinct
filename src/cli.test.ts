@@ -80,6 +80,37 @@ describe("precinct validate", () => {
     expect(code).toBe(1);
   });
 
+  test("reports the walls' findings once a building file resolves", async () => {
+    const file = scratchFile(
+      "roofless.building.json",
+      JSON.stringify({
+        version: 1,
+        id: "roofless",
+        defaults: { wall: { construction: "masonry", thickness: 0.5 } },
+        plot: { outline: { rect: [0, 0, 10, 10] }, frontage: [0] },
+        buildings: {
+          hut: {
+            origin: [2, 2],
+            levels: { ground: 0 },
+            spaces: {
+              room: {
+                level: "ground",
+                outline: { rect: [0, 0, 4, 4] },
+                ceiling: "roof",
+              },
+            },
+          },
+        },
+      }),
+    );
+    const { stdout, code } = await run("validate", file);
+    expect(stdout.trim().split("\n")).toEqual([
+      "/buildings/hut/spaces/room: nothing sets the top of the wall (room)",
+      '/buildings/hut/spaces/room/ceiling: the ceiling is "roof", but part of the space is not under a roof (room)',
+    ]);
+    expect(code).toBe(1);
+  });
+
   test("checks a scene file as a scene", async () => {
     const file = scratchFile(
       "empty.scene.json",

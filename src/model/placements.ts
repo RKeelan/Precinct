@@ -480,6 +480,7 @@ function resolveOpening(scope: Scope, opening: File.Opening): Opening[] {
       edge: opening.edge,
       at: place.at,
       face,
+      sillWritten: opening.sill !== undefined,
       entrance: opening.entrance ?? false,
       lock: opening.lock ?? false,
     };

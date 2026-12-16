@@ -433,7 +433,7 @@ A space with an edge on a stretch governs the stretch from the underside of its 
 
 - the underside of the slab of the next space with an edge on the stretch on the same side;
 - the underside of the slab of a space whose outline contains the stretch with no edge on it, as an attic's does over a partition and a jettied storey's over the wall below;
-- the highest surface, above the stretch, of the roofs whose outline has an edge on the stretch or contains it.
+- the highest surface, above the stretch, of the roofs whose outline contains the stretch, or has an edge on it and lies on the space's side of it.
 
 Where none of these lies above it, the space governs without limit.
 

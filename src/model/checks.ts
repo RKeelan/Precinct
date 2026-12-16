@@ -4,26 +4,26 @@
  * fixtures within their roofs. The checks of identifiers, references, outlines, divisions and
  * positions are made as the file resolves.
  *
- * These rules of building.md's Consistency section need the stretches, junctions and roof
- * surfaces the layout works out, and are checked there:
+ * The rules of building.md's Consistency section that need the stretches and roof surfaces are
+ * checked as the walls are derived, in `src/walls`: entries that differ on a stretch, a stretch
+ * that needs a default wall type, a wall whose top nothing sets or is not above its base, a party
+ * wall with a space on its far side, a space open to its roofs that is not wholly under them or
+ * whose roof is not above its floor, a roof between a space's floor and its ceiling's top, a slab
+ * that reaches below a roof, a space or mass on the ground outside the plot, and an opening above
+ * its wall's top or below its foot.
+ *
+ * These rules need the wall bodies, junctions and clear interiors the layout works out, and are
+ * checked there:
  *
  * - two spaces that overlap, a clear interior that overlaps a derived wall, and an inWall space
  *   whose clear interior overlaps another's;
  * - two walls whose bodies overlap other than at a junction;
- * - a space with `"ceiling": "roof"` not wholly under roofs, a roof that passes between a
- *   space's floor and its ceiling's top, a floor slab that reaches below a roof beneath it,
- *   and a space over an oculus;
- * - a party wall with a space of the file on its far side;
- * - a space under a roof whose top is not above its floor;
- * - two entries on one stretch at one height that differ once resolved, a stretch that needs a
- *   default wall type where none is stated, and a stretch of wall whose top nothing sets or is
- *   not above its base;
+ * - a space over an oculus;
  * - an arcade opening with no span;
- * - a space or mass on the ground outside the plot's outline;
- * - an opening off its wall (beyond the ends of the wall, above its top or below its foot,
- *   crossed by a roof or a floor, cutting an arcade's openings, or on an open edge with no
- *   masonry behind it), two openings whose cuts meet, an opening that overlaps an attached
- *   support, and an inset or recess depth against a thickness the edge entry does not state;
+ * - an opening off its wall (beyond the ends of the wall, crossed by a roof or a floor, cutting
+ *   an arcade's openings, or on an open edge with no masonry behind it), two openings whose cuts
+ *   meet, an opening that overlaps an attached support, and an inset or recess depth against a
+ *   thickness the edge entry does not state;
  * - an entrance whose inward or outward side is wrong, and a precinct with no entrance;
  * - a course above the top or below the base of its wall;
  * - a support or fixture whose footprint lies outside the space that contains it;

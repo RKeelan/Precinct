@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { crossing, fitPattern } from "./divisions.ts";
 import { partlyOverlap, placePoint, within } from "./region.ts";
 import {
+  type Arc,
   bulgedArc,
   circleEdge,
   extentAlong,
@@ -225,6 +226,53 @@ describe("shape", () => {
     const upper = bulgedArc([1, 0], [-1, 0], 1);
     const left = bulgedArc([0, 1], [0, -1], 1);
     expect(meetings(upper, left).length).toBeGreaterThan(0);
+  });
+
+  test("segments whose ends lie within a millimetre of each other share the length between them", () => {
+    const points = meetings(
+      segment([0, 0], [10, 0]),
+      segment([5, 0.0005], [15, 0.0009]),
+    );
+    expect(points).toHaveLength(2);
+    expect(points.map((p) => p[0]).sort((a, b) => a - b)).toEqual([5, 10]);
+  });
+
+  test("arcs of nearly the same circle share the length between ends that lie within a millimetre", () => {
+    const arc = (centre: Point, from: number, sweep: number): Arc => {
+      const at = (angle: number): Point => [
+        centre[0] + 10 * Math.cos(angle),
+        centre[1] + 10 * Math.sin(angle),
+      ];
+      return {
+        shape: "arc",
+        start: at(from),
+        end: at(from + sweep),
+        centre,
+        radius: 10,
+        startAngle: from,
+        sweep,
+        length: 10 * Math.abs(sweep),
+      };
+    };
+    const points = meetings(
+      arc([0, 0], 0, Math.PI / 2),
+      arc([0.0012, 0], Math.PI / 4, Math.PI / 2),
+    );
+    expect(points).toHaveLength(2);
+    const angles = points
+      .map((p) => Math.atan2(p[1], p[0]))
+      .sort((a, b) => a - b);
+    expect(angles[0]).toBeCloseTo(Math.PI / 4, 3);
+    expect(angles[1]).toBeCloseTo(Math.PI / 2, 3);
+  });
+
+  test("arcs that share their ends but bulge apart share no length", () => {
+    const points = meetings(
+      bulgedArc([0, 0], [4, 0], 1),
+      bulgedArc([0, 0], [4, 0], -1),
+    );
+    expect(points).toHaveLength(2);
+    expect(points.some((p) => Math.abs(p[1]) > 0.5)).toBe(false);
   });
 
   test("convexity", () => {

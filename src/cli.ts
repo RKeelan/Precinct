@@ -4,6 +4,7 @@
 import type { Finding } from "./findings.ts";
 import { parseBuilding, parseScene } from "./format/parse.ts";
 import { resolve } from "./model/resolve.ts";
+import { checkWalls } from "./walls/derive.ts";
 
 const usage = "Usage: precinct validate <file>";
 
@@ -56,7 +57,10 @@ function checkBuilding(text: string): Finding[] {
   const parsed = parseBuilding(text);
   if (!parsed.ok) return parsed.findings;
   const resolved = resolve(parsed.file);
-  return resolved.ok ? [] : resolved.findings;
+  return [
+    ...(resolved.ok ? [] : resolved.findings),
+    ...checkWalls(resolved.building),
+  ];
 }
 
 export function formatFinding({ path, message, feature }: Finding): string {
