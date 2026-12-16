@@ -208,6 +208,11 @@ export interface Space extends Feature {
   outline: Outline;
   /** One entry for each edge of the outline. */
   edges: EdgeEntry[];
+  /**
+   * The JSON Pointer of each edge's entry: its place in `edges`, or `edges` itself where one entry
+   * applies to every edge, or the space where the file writes no `edges`.
+   */
+  entryPaths: string[];
   ceiling: Ceiling;
   surface?: File.SurfaceKind;
   areas: Map<Id, Area>;
@@ -343,7 +348,10 @@ export interface EdgePlace {
 
 export interface Opening extends Feature, EdgePlace, Hole {
   type?: Id;
+  /** The height of the hole's sill: as written, or the floor of its space or the foot of its free-standing wall. */
   sill?: number;
+  /** Whether the file writes `sill`. */
+  sillWritten: boolean;
   face: File.Face;
   entrance: boolean;
   lock: boolean;

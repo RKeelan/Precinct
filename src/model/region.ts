@@ -26,7 +26,7 @@ function angleAlong(arc: Arc, point: Point): number {
 }
 
 /** The distance from a point to an edge. */
-function distanceTo(edge: Edge, p: Point): number {
+export function distanceTo(edge: Edge, p: Point): number {
   if (edge.shape === "segment") {
     const d = sub(edge.end, edge.start);
     const l = length(d);
@@ -69,7 +69,7 @@ export function placePoint(p: Point, edges: Edge[]): Placing {
 }
 
 /** The distance along an edge from its start to a point on it. */
-function distanceAlong(edge: Edge, p: Point): number {
+export function distanceAlong(edge: Edge, p: Point): number {
   if (edge.shape === "segment") {
     return dot(sub(p, edge.start), sub(edge.end, edge.start)) / edge.length;
   }

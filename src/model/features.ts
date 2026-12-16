@@ -146,6 +146,13 @@ function resolveSpace(scope: Scope, space: File.Space): Space {
     floor,
     outline,
     edges: [],
+    entryPaths: outline.edges.map((_, i) =>
+      space.edges === undefined
+        ? scope.path
+        : Array.isArray(space.edges)
+          ? pointer(scope.path, "edges", i)
+          : `${scope.path}/edges`,
+    ),
     ceiling: "none",
     areas: new Map(),
     inWall: space.inWall ?? false,

@@ -1,0 +1,77 @@
+/**
+ * The undersides of floor slabs, as building.md's Floors section fixes them. At each point, a
+ * space's slab reaches down to the `top` of the ceiling kind of the space beneath, or to the top of
+ * the mass beneath, which for a space on a solid level is its podium. Where neither lies beneath,
+ * it is `defaults.floor` thick, and its underside is no lower than any roof beneath it. A space of
+ * the plot has no slab: its floor is the ground's.
+ */
+
+import { TOLERANCE } from "../model/tolerance.ts";
+import type { PlanMass, PlanSpace } from "./plan.ts";
+import { highest, level, type Profile, upper } from "./profiles.ts";
+import { lies, type Surroundings } from "./surroundings.ts";
+import type { Side } from "./types.ts";
+
+/**
+ * The height a space's slab reaches down to over a ceiling or a mass, from the spaces and masses
+ * that lie at a point, or `undefined` where neither lies beneath. The space beneath is the
+ * nearest below the floor: a ceiling further down, under a space open to its roof or the sky,
+ * does not carry the slab.
+ */
+export function ceilingBeneath(
+  space: PlanSpace,
+  spaces: PlanSpace[],
+  masses: PlanMass[],
+): number | undefined {
+  // A space on a solid level stands on the mass of its podium, whose top is its floor.
+  let top = space.podium ? space.floor : Number.NEGATIVE_INFINITY;
+  let open = Number.NEGATIVE_INFINITY;
+  for (const other of spaces) {
+    if (
+      other === space ||
+      other.ofPlot ||
+      other.floor >= space.floor - TOLERANCE
+    ) {
+      continue;
+    }
+    if (other.ceilingTop === undefined) open = Math.max(open, other.floor);
+    else if (other.ceilingTop <= space.floor + TOLERANCE) {
+      top = Math.max(top, other.ceilingTop);
+    }
+  }
+  for (const mass of masses) {
+    if (mass.top <= space.floor + TOLERANCE) top = Math.max(top, mass.top);
+  }
+  return top > Number.NEGATIVE_INFINITY && top >= open ? top : undefined;
+}
+
+/** The underside of a space's slab along a stretch, on the side of it that `side` names. */
+export function slabUnderside(
+  around: Surroundings,
+  space: PlanSpace,
+  side: Side,
+): Profile {
+  if (space.ofPlot) return level(around.length, space.floor);
+  const spaces = [
+    ...around.edgeSpaces.filter((e) => e.side === side).map((e) => e.space),
+    ...around.containing,
+  ];
+  const masses = around.masses
+    .filter((m) => lies(m.on, side))
+    .map((m) => m.mass);
+  const top = ceilingBeneath(space, spaces, masses);
+  if (top !== undefined) return level(around.length, top);
+  let underside = level(
+    around.length,
+    space.floor - space.holder.defaults.floor,
+  );
+  for (const roof of around.roofs) {
+    if (
+      lies(roof.on, side) &&
+      highest(roof.surface) <= space.floor + TOLERANCE
+    ) {
+      underside = upper(underside, roof.surface);
+    }
+  }
+  return underside;
+}

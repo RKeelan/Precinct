@@ -1,0 +1,33 @@
+/** Boxes round outlines, for skipping outlines that lie apart before testing them exactly. */
+
+import { type Edge, extentAlong } from "../model/edges.ts";
+import { placePoint } from "../model/region.ts";
+import { TOLERANCE } from "../model/tolerance.ts";
+import type { Point } from "../model/vector.ts";
+
+/** The least and greatest x and y of an outline. */
+export interface Box {
+  min: Point;
+  max: Point;
+}
+
+export function boxOf(edges: Edge[]): Box {
+  const [minX, maxX] = extentAlong(edges, [0, 0], [1, 0]);
+  const [minY, maxY] = extentAlong(edges, [0, 0], [0, 1]);
+  return { min: [minX, minY], max: [maxX, maxY] };
+}
+
+/** Whether a point lies in a box, or within the tolerance of it. */
+export function inBox(box: Box, p: Point): boolean {
+  return (
+    p[0] >= box.min[0] - TOLERANCE &&
+    p[0] <= box.max[0] + TOLERANCE &&
+    p[1] >= box.min[1] - TOLERANCE &&
+    p[1] <= box.max[1] + TOLERANCE
+  );
+}
+
+/** Whether a point lies within an outline, on its edges or inside it. */
+export function holds(outline: Edge[], box: Box, p: Point): boolean {
+  return inBox(box, p) && placePoint(p, outline) !== "outside";
+}
