@@ -5,7 +5,7 @@
  */
 
 import type { Finding } from "../findings.ts";
-import type { BuildingModel, Sort } from "../model/types.ts";
+import type { BuildingModel, Id, Sort } from "../model/types.ts";
 import { near, TOLERANCE } from "../model/tolerance.ts";
 import { holds } from "./box.ts";
 import {
@@ -28,9 +28,12 @@ import {
   adjacency,
   buildGraph,
   type Centreline,
+  type Graph,
   type GraphStretch,
+  type Owner,
   type Piece,
 } from "./graph.ts";
+import { type ContinuedPath, continuedPaths } from "./extensions.ts";
 import { checkOpenings, placeOpenings } from "./opening-checks.ts";
 import { type Plan, type PlanWall, planOf } from "./plan.ts";
 import {
@@ -79,17 +82,36 @@ export function deriveWalls(model: BuildingModel): DeriveResult {
         edge,
       })),
     ),
-    ...plan.walls.flatMap((w) =>
-      w.edges.map((edge, i) => ({
-        owner: { sort: "wall" as const, id: w.id, edge: i },
-        edge,
-      })),
-    ),
   ];
-  const graph = buildGraph(centrelines, [
+  const wallLines = (continued: Map<Id, ContinuedPath>): Centreline[] =>
+    plan.walls.flatMap((w) => {
+      const path = continued.get(w.id);
+      return (path?.edges ?? w.edges).map((edge, i) => {
+        const owner: Owner = { sort: "wall", id: w.id, edge: i };
+        if (i === 0 && path !== undefined && path.lead > 0) {
+          owner.lead = path.lead;
+        }
+        return { owner, edge };
+      });
+    });
+  const cutters = [
     ...plan.roofs.flatMap((r) => r.outline),
     ...plan.masses.flatMap((m) => m.outline),
-  ]);
+  ];
+  let graph = buildGraph([...centrelines, ...wallLines(new Map())], cutters);
+  if (plan.walls.length > 0) {
+    // The walls a free-standing wall's path may end in are known once the stretches are.
+    const before = numberPieces(graph.stretches);
+    const continued = continuedPaths(
+      plan.walls,
+      graph.stretches,
+      graph.stretches.map((s) => deriveStretch(plan, s, before, () => {})),
+    );
+    if (continued.size > 0) {
+      graph = buildGraph([...centrelines, ...wallLines(continued)], cutters);
+    }
+  }
+  checkSpreadNodes(plan, graph, report);
   const numbers = numberPieces(graph.stretches);
   const stretches = graph.stretches.map((s) =>
     deriveStretch(plan, s, numbers, report),
@@ -110,14 +132,56 @@ export function deriveWalls(model: BuildingModel): DeriveResult {
 const sources: ReadonlySet<Sort> = new Set(["space", "wall", "mass", "roof"]);
 
 /**
- * The consistency findings about the walls of a model, or none where a space, free-standing wall,
- * mass or roof did not resolve: the walls are derived from those, and would be wrong without them.
+ * The walls of a model, or `undefined` where a space, free-standing wall, mass or roof did not
+ * resolve: the walls are derived from those, and would be wrong without them.
  */
-export function checkWalls(model: BuildingModel): Finding[] {
+export function deriveResolvedWalls(
+  model: BuildingModel,
+): DeriveResult | undefined {
   for (const entry of model.features.values()) {
-    if (sources.has(entry.sort) && !entry.resolved) return [];
+    if (sources.has(entry.sort) && !entry.resolved) return undefined;
   }
-  return deriveWalls(model).findings;
+  return deriveWalls(model);
+}
+
+/** How far apart the points joined into one node may lie before the graph reports it. */
+const SPREAD = 0.01;
+
+/**
+ * Reports each node whose points lie further apart than `SPREAD`, which points each within a
+ * millimetre of the next can do through a chain of others, naming the centrelines that meet there.
+ */
+function checkSpreadNodes(plan: Plan, graph: Graph, report: Report): void {
+  for (const [node, span] of graph.spans.entries()) {
+    if (span <= SPREAD) continue;
+    const owners = new Map<string, Owner>();
+    for (const stretch of graph.stretches) {
+      if (stretch.start !== node && stretch.end !== node) continue;
+      for (const { owner } of stretch.pieces) {
+        owners.set(`${owner.sort}:${owner.id}`, owner);
+      }
+    }
+    const sorted = [...owners.values()].sort((a, b) =>
+      a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+    );
+    const [first] = sorted;
+    if (first === undefined) continue;
+    const path =
+      first.sort === "space"
+        ? `${plan.spaceById.get(first.id)?.space.path ?? ""}/outline`
+        : `${plan.walls.find((w) => w.id === first.id)?.wall.path ?? ""}/path`;
+    const names = sorted.map((o) => `"${o.id}"`).join(", ");
+    report(
+      first.id,
+      path,
+      `the centrelines of ${names} are joined at one point, but the points joined lie ${Math.round(span * 1000)} mm apart`,
+    );
+  }
+}
+
+/** The consistency findings about the walls of a model, or none where they cannot be derived. */
+export function checkWalls(model: BuildingModel): Finding[] {
+  return deriveResolvedWalls(model)?.findings ?? [];
 }
 
 /** For each piece, its number along its owner's edge, counted from the edge's start, and how many there are. */
@@ -194,12 +258,13 @@ function deriveStretch(
   const piece = stretch.pieces.find((p) => p.owner.sort === "wall");
   const wall = piece && plan.walls.find((w) => w.id === piece.owner.id);
   if (piece !== undefined && wall !== undefined) {
+    const lead = piece.owner.lead ?? 0;
     result.freeWall = {
       wall: wall.id,
       edge: piece.owner.edge,
       reversed: piece.reversed,
-      from: piece.from,
-      to: piece.to,
+      from: piece.from - lead,
+      to: piece.to - lead,
     };
     for (const space of spaces) {
       const entry = space.space.space.edges[space.edge.edge];
@@ -279,9 +344,13 @@ function freeWallBands(
 ): Band[] {
   const { length } = around;
   const offset = wall.offsets[piece.owner.edge] ?? 0;
+  // A continuation of the path takes the heights of the path's end.
+  const lead = piece.owner.lead ?? 0;
+  const onPath = (d: number) =>
+    Math.max(0, Math.min(wall.length, offset + d - lead));
   const [startAt, endAt] = piece.reversed
-    ? [offset + piece.to, offset + piece.from]
-    : [offset + piece.from, offset + piece.to];
+    ? [onPath(piece.to), onPath(piece.from)]
+    : [onPath(piece.from), onPath(piece.to)];
   const along = (span: { start: number; end: number }): Profile => {
     const at = (s: number) =>
       wall.datum + span.start + ((span.end - span.start) * s) / wall.length;

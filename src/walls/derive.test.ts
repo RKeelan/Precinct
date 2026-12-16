@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { BuildingEntry } from "../format/building.ts";
+import type { BuildingEntry, FreeWall } from "../format/building.ts";
 import { changed } from "../model/test-file.ts";
 import { heightAt } from "./profiles.ts";
 import {
@@ -766,5 +766,39 @@ describe("what lies along a stretch", () => {
     expect(round(place?.at ?? 0)).toBe(4);
     const band = stretch?.bands[place?.band ?? -1];
     expect(band && stretch && bandHeights(stretch, band)).toEqual([-0.3, 3]);
+  });
+});
+
+describe("centrelines that meet near one point", () => {
+  test("are reported where the points joined at one node lie more than 10 mm apart", () => {
+    // Each wall crosses the first half a millimetre from the one before, so the crossings form a
+    // chain 11 mm long, while the walls' ends lie 2 mm or more apart.
+    const walls: Record<string, FreeWall> = {
+      across: {
+        path: [
+          [-5, 0],
+          [5, 0],
+        ],
+        construction: "masonry",
+        thickness: 0.1,
+        top: 2,
+      },
+    };
+    for (let k = 0; k <= 22; k++) {
+      walls[`w${k}`] = {
+        path: [
+          [(-2 * k) / 1000, -3],
+          [(3 * k) / 1000, 3],
+        ],
+        construction: "masonry",
+        thickness: 0.1,
+        top: 2,
+      };
+    }
+    const findings = wallFindings(fileWith({}, { walls }));
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatch(
+      /^\/plot\/walls\/across\/path: the centrelines of "across", "w0", .* are joined at one point, but the points joined lie 11 mm apart \(across\)$/,
+    );
   });
 });

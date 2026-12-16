@@ -12,21 +12,19 @@
  * that reaches below a roof, a space or mass on the ground outside the plot, and an opening above
  * its wall's top or below its foot.
  *
- * These rules need the wall bodies, junctions and clear interiors the layout works out, and are
- * checked there:
+ * The rules that need the bodies of the walls, the fills of their junctions and the clear
+ * interiors of spaces are checked as those are worked out, in `src/bodies`: two spaces that
+ * overlap, a clear interior that overlaps a derived wall, an inWall space whose clear interior
+ * overlaps another's, two walls whose bodies overlap other than at a junction, an arcade opening
+ * with no span, an opening off its wall, two openings whose cuts meet, an opening that overlaps an
+ * attached support, an inset or recess depth against a thickness the edge entry does not state,
+ * an entrance whose inward or outward side is wrong, a precinct with no entrance, a course above
+ * the top or below the base of its wall, and a support or fixture whose footprint lies outside
+ * the space that contains it.
  *
- * - two spaces that overlap, a clear interior that overlaps a derived wall, and an inWall space
- *   whose clear interior overlaps another's;
- * - two walls whose bodies overlap other than at a junction;
+ * These rules of building.md's Consistency section are not checked:
+ *
  * - a space over an oculus;
- * - an arcade opening with no span;
- * - an opening off its wall (beyond the ends of the wall, crossed by a roof or a floor, cutting
- *   an arcade's openings, or on an open edge with no masonry behind it), two openings whose cuts
- *   meet, an opening that overlaps an attached support, and an inset or recess depth against a
- *   thickness the edge entry does not state;
- * - an entrance whose inward or outward side is wrong, and a precinct with no entrance;
- * - a course above the top or below the base of its wall;
- * - a support or fixture whose footprint lies outside the space that contains it;
  * - a dormer beyond its slope;
  * - a shaft that passes through a vault;
  * - a stair that does not arrive at each height it serves, and a floor that is not open over
@@ -74,7 +72,7 @@ export function checkModel(
   }
 }
 
-type Report = (feature: Id, path: string, message: string) => void;
+export type Report = (feature: Id, path: string, message: string) => void;
 
 function checkHolder(
   holder: Holder,
@@ -186,7 +184,7 @@ function checkAreas(space: Space, report: Report): void {
  * The footprint of a fixture placed by position: a circle of its diameter, or a rectangle whose
  * width runs across its front and whose depth runs back from it. `undefined` without a depth.
  */
-function footprintOf(
+export function footprintOf(
   fixture: Fixture,
   position: Point,
   rotation: number,
@@ -216,8 +214,6 @@ function checkOpening(
   report: Report,
 ): void {
   const written = opening.copyOf ?? opening.id;
-  const at = (member: string) =>
-    `${opening.path}${opening.type === undefined ? `/${member}` : "/type"}`;
   if (opening.type === undefined) {
     checkHole(opening, riseWritten(file, opening.path), (member, message) =>
       report(written, opening.path + member, message),
@@ -232,11 +228,24 @@ function checkOpening(
   }
   const thickness = statedThickness(holder, opening);
   if (thickness === undefined) return;
+  checkThickness(opening, thickness, report);
+}
+
+/** Reports a recess as deep as its wall or deeper, and an inset the wall's thickness does not allow. */
+export function checkThickness(
+  opening: Opening,
+  thickness: number,
+  report: Report,
+): void {
+  const written = opening.copyOf ?? opening.id;
+  const at = (member: string) =>
+    `${opening.path}${opening.type === undefined ? `/${member}` : "/type"}`;
+  const shown = round(thickness);
   if (opening.depth !== undefined && opening.depth >= thickness - TOLERANCE) {
     report(
       written,
       at("depth"),
-      `the recess is ${opening.depth} deep, which is not less than the wall's thickness of ${thickness}`,
+      `the recess is ${opening.depth} deep, which is not less than the wall's thickness of ${shown}`,
     );
   }
   if (opening.inset !== undefined) {
@@ -244,7 +253,7 @@ function checkOpening(
       report(
         written,
         at("inset"),
-        `the inset is greater than the wall's thickness of ${thickness}`,
+        `the inset is greater than the wall's thickness of ${shown}`,
       );
     } else if (opening.back !== undefined && near(opening.inset, thickness)) {
       report(
@@ -257,7 +266,10 @@ function checkOpening(
 }
 
 /** The thickness of the wall an opening is in, where its edge entry or its free-standing wall states it. */
-function statedThickness(holder: Holder, opening: Opening): number | undefined {
+export function statedThickness(
+  holder: Holder,
+  opening: Opening,
+): number | undefined {
   const wall = holder.walls.get(opening.on);
   if (wall !== undefined) return wall.wall.thickness;
   const entry = holder.spaces.get(opening.on)?.edges[opening.edge];

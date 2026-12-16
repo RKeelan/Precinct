@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { crossing, fitPattern } from "./divisions.ts";
-import { partlyOverlap, placePoint, within } from "./region.ts";
+import { partlyOverlap, placePoint, within, withinUnion } from "./region.ts";
 import {
   type Arc,
   bulgedArc,
@@ -424,5 +424,27 @@ describe("regions", () => {
       false,
     );
     expect(partlyOverlap(square, apse)).toBe(false);
+  });
+
+  test("containment in a union of outlines", () => {
+    const left = outlineEdges({ rect: [0, 0, 2, 2] });
+    const right = outlineEdges({ rect: [2, 0, 2, 2] });
+    const apart = outlineEdges({ rect: [2.01, 0, 2, 2] });
+    const across = outlineEdges({ rect: [1, 0.5, 2, 1] });
+    expect(withinUnion(across, [left, right])).toBe(true);
+    expect(withinUnion(across, [left, apart])).toBe(false);
+    expect(
+      withinUnion(outlineEdges({ rect: [3, 0.5, 2, 1] }), [left, right]),
+    ).toBe(false);
+    // A frame round a hole covers every edge of an outline over the hole, but not the hole.
+    const frame = [
+      outlineEdges({ rect: [0, 0, 4, 1] }),
+      outlineEdges({ rect: [0, 3, 4, 1] }),
+      outlineEdges({ rect: [0, 1, 1, 2] }),
+      outlineEdges({ rect: [3, 1, 1, 2] }),
+    ];
+    expect(withinUnion(outlineEdges({ rect: [0.5, 0.5, 3, 3] }), frame)).toBe(
+      false,
+    );
   });
 });

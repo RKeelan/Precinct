@@ -1,6 +1,11 @@
 /** The derived walls of a building model, and the roof surfaces they rise to. */
 
-export { checkWalls, type DeriveResult, deriveWalls } from "./derive.ts";
+export {
+  checkWalls,
+  type DeriveResult,
+  deriveResolvedWalls,
+  deriveWalls,
+} from "./derive.ts";
 export {
   heightAt,
   highest,

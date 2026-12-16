@@ -83,10 +83,15 @@ export function distanceAlong(edge: Edge, p: Point): number {
  * wherever they meet the other's.
  */
 function placePieces(edges: Edge[], other: Edge[]): Set<Placing> {
-  const placings = new Set<Placing>();
+  return new Set(pieceMiddles(edges, other).map((p) => placePoint(p, other)));
+}
+
+/** The middle of each piece of the edges, the edges being cut wherever they meet `cutters`. */
+function pieceMiddles(edges: Edge[], cutters: Edge[]): Point[] {
+  const middles: Point[] = [];
   for (const edge of edges) {
     const cuts = [0, edge.length];
-    for (const against of other) {
+    for (const against of cutters) {
       for (const p of meetings(edge, against))
         cuts.push(distanceAlong(edge, p));
     }
@@ -95,15 +100,34 @@ function placePieces(edges: Edge[], other: Edge[]): Set<Placing> {
       const from = cuts[i - 1] ?? 0;
       const to = cuts[i] ?? 0;
       if (to - from <= TOLERANCE) continue;
-      placings.add(placePoint(stationAt(edge, (from + to) / 2).point, other));
+      middles.push(stationAt(edge, (from + to) / 2).point);
     }
   }
-  return placings;
+  return middles;
 }
 
 /** Whether outline `a` lies within outline `b`, touching its edges or not. */
 export function within(a: Edge[], b: Edge[]): boolean {
   return !placePieces(a, b).has("outside");
+}
+
+/**
+ * Whether outline `a` lies within the union of the outlines `regions`, touching their edges or not:
+ * its edges lie within the union, and no edge of the union lies inside it.
+ */
+export function withinUnion(a: Edge[], regions: Edge[][]): boolean {
+  const covered = (p: Point, among: Edge[][]) =>
+    among.some((r) => placePoint(p, r) !== "outside");
+  if (!pieceMiddles(a, regions.flat()).every((p) => covered(p, regions))) {
+    return false;
+  }
+  for (const [k, region] of regions.entries()) {
+    const others = regions.filter((_, j) => j !== k);
+    for (const p of pieceMiddles(region, [...a, ...others.flat()])) {
+      if (placePoint(p, a) === "inside" && !covered(p, others)) return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -115,4 +139,15 @@ export function partlyOverlap(a: Edge[], b: Edge[]): boolean {
   const bInA = placePieces(b, a);
   if (!aInB.has("outside") || !bInA.has("outside")) return false;
   return aInB.has("inside") || bInA.has("inside");
+}
+
+/**
+ * Whether two outlines share some area: one lies within the other, they partly overlap, or they
+ * are the same outline. Outlines that only touch share no area.
+ */
+export function overlap(a: Edge[], b: Edge[]): boolean {
+  const aInB = placePieces(a, b);
+  const bInA = placePieces(b, a);
+  if (aInB.has("inside") || bInA.has("inside")) return true;
+  return aInB.size === 1 && aInB.has("on") && bInA.size === 1 && bInA.has("on");
 }

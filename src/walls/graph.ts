@@ -12,12 +12,13 @@
  */
 
 import type { Arc, Edge } from "../model/edges.ts";
-import { segment, stationAt } from "../model/edges.ts";
+import { bulgedArc, segment, stationAt } from "../model/edges.ts";
 import { distanceAlong } from "../model/region.ts";
 import { meetings } from "../model/shape.ts";
 import { coincide, TOLERANCE } from "../model/tolerance.ts";
 import type { Id } from "../model/types.ts";
 import { distance, dot, type Point, scale } from "../model/vector.ts";
+import { boxesMeet, boxOf } from "./box.ts";
 import type { NodeEnd } from "./types.ts";
 
 /** The edge of a space's outline, or the segment of a free-standing wall's path, a centreline is. */
@@ -25,6 +26,11 @@ export interface Owner {
   sort: "space" | "wall";
   id: Id;
   edge: number;
+  /**
+   * How far the centreline starts before the start of the owner's edge, where a free-standing
+   * wall's path is continued back to the centreline of a wall it starts in.
+   */
+  lead?: number;
 }
 
 export interface Centreline {
@@ -53,25 +59,40 @@ export interface GraphStretch {
 
 export interface Graph {
   nodes: Point[];
+  /** How far apart the points joined into each node lie: the greatest distance between two. */
+  spans: number[];
   stretches: GraphStretch[];
 }
 
 /**
  * Points joined into nodes. Points within the tolerance of each other, directly or through a chain
- * of others, are one node, at the first of them added.
+ * of others, are one node, at the first of them added, whatever order they are added in.
  */
-class Nodes {
+export class Nodes {
   private readonly points: Point[] = [];
   private readonly parent: number[] = [];
+  /** The points added, by the cell of a grid of the tolerance's size that each lies in. */
+  private readonly cells = new Map<string, number[]>();
 
   /** Adds a point, returning its index. */
   add(p: Point): number {
     const index = this.points.length;
     this.points.push(p);
     this.parent.push(index);
-    for (const [other, q] of this.points.entries()) {
-      if (other !== index && coincide(p, q)) this.join(other, index);
+    const cx = Math.floor(p[0] / TOLERANCE);
+    const cy = Math.floor(p[1] / TOLERANCE);
+    // Points within the tolerance lie in the same cell or a neighbouring one.
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (const other of this.cells.get(`${cx + dx}:${cy + dy}`) ?? []) {
+          if (coincide(p, this.points[other] as Point)) this.join(other, index);
+        }
+      }
     }
+    const key = `${cx}:${cy}`;
+    const cell = this.cells.get(key);
+    if (cell === undefined) this.cells.set(key, [index]);
+    else cell.push(index);
     return index;
   }
 
@@ -90,10 +111,14 @@ class Nodes {
     else if (rb < ra) this.parent[ra] = rb;
   }
 
-  /** The nodes' points, and the node each added point belongs to. */
-  resolve(): { points: Point[]; nodeOf: number[] } {
+  /**
+   * The nodes' points, the node each added point belongs to, and how far apart each node's points
+   * lie: the greatest distance between two of them.
+   */
+  resolve(): { points: Point[]; nodeOf: number[]; spans: number[] } {
     const numbers = new Map<number, number>();
     const points: Point[] = [];
+    const groups: Point[][] = [];
     const nodeOf = this.points.map((p, i) => {
       const r = this.root(i);
       let n = numbers.get(r);
@@ -101,10 +126,20 @@ class Nodes {
         n = points.length;
         numbers.set(r, n);
         points.push(this.points[r] ?? p);
+        groups.push([]);
       }
+      (groups[n] as Point[]).push(p);
       return n;
     });
-    return { points, nodeOf };
+    const spans = groups.map((group) => {
+      let span = 0;
+      for (const [k, p] of group.entries()) {
+        for (const q of group.slice(k + 1))
+          span = Math.max(span, distance(p, q));
+      }
+      return span;
+    });
+    return { points, nodeOf, spans };
   }
 }
 
@@ -131,7 +166,9 @@ function along(edge: Edge, p: Point): number {
 
 /**
  * The part of an edge between distances `from` and `to`, running from `start` to `end`, which are
- * the nodes the cuts there were taken as. An arc keeps its centre and radius.
+ * the nodes the cuts there were taken as. An arc keeps its centre and radius where both nodes lie
+ * on its circle. Where a node was snapped off the circle, the arc is refitted through the two
+ * nodes with the same sweep, so its ends lie on it and it turns through the same angle.
  */
 export function partOf(
   edge: Edge,
@@ -143,6 +180,20 @@ export function partOf(
   if (edge.shape === "segment") return segment(start, end);
   const direction = Math.sign(edge.sweep);
   const sweep = (direction * (to - from)) / edge.radius;
+  const offCircle = (p: Point) =>
+    Math.abs(distance(p, edge.centre) - edge.radius) > 1e-9;
+  if (
+    (offCircle(start) || offCircle(end)) &&
+    Math.abs(sweep) < 2 * Math.PI - 1e-9 &&
+    distance(start, end) > 0
+  ) {
+    const half = distance(start, end) / 2;
+    return bulgedArc(
+      start,
+      end,
+      Math.sign(sweep) * half * Math.tan(Math.abs(sweep) / 4),
+    );
+  }
   const arc: Arc = {
     shape: "arc",
     start,
@@ -180,24 +231,29 @@ export function buildGraph(centrelines: Centreline[], cutters: Edge[]): Graph {
     if (line === undefined) return;
     cuts[i]?.push({ at: along(line.edge, p), point, end: false });
   };
+  // Edges whose boxes lie apart cannot meet.
+  const lineBoxes = centrelines.map(({ edge }) => boxOf([edge]));
+  const cutterBoxes = cutters.map((edge) => boxOf([edge]));
   for (let i = 0; i < centrelines.length; i++) {
     const a = centrelines[i];
-    if (a === undefined) continue;
+    const box = lineBoxes[i];
+    if (a === undefined || box === undefined) continue;
     for (let j = i + 1; j < centrelines.length; j++) {
       const b = centrelines[j];
-      if (b === undefined) continue;
+      if (b === undefined || !boxesMeet(box, lineBoxes[j] ?? box)) continue;
       for (const p of meetings(a.edge, b.edge)) {
         const point = nodes.add(p);
         cutAt(i, p, point);
         cutAt(j, p, point);
       }
     }
-    for (const cutter of cutters) {
+    for (const [k, cutter] of cutters.entries()) {
+      if (!boxesMeet(box, cutterBoxes[k] ?? box)) continue;
       for (const p of meetings(a.edge, cutter)) cutAt(i, p, nodes.add(p));
     }
   }
   const kept = centrelines.map((_, i) => keptCuts(cuts[i] ?? [], nodes));
-  const { points, nodeOf } = nodes.resolve();
+  const { points, nodeOf, spans } = nodes.resolve();
 
   const pieces: { piece: Piece; start: number; end: number; edge: Edge }[] = [];
   for (const [i, line] of centrelines.entries()) {
@@ -220,7 +276,7 @@ export function buildGraph(centrelines: Centreline[], cutters: Edge[]): Graph {
       });
     }
   }
-  return { nodes: points, stretches: groupPieces(pieces) };
+  return { nodes: points, spans, stretches: groupPieces(pieces) };
 }
 
 /**
@@ -314,10 +370,22 @@ export function adjacency(graph: Graph): NodeEnd[][] {
       tangent: scale(stationAt(s.edge, s.edge.length).tangent, -1),
     });
   }
+  // Directions just below the x axis are taken as at it, so that they tie with it.
   const angle = (end: NodeEnd) => {
     const a = Math.atan2(end.tangent[1], end.tangent[0]);
-    return a < 0 ? a + 2 * Math.PI : a;
+    return a < -1e-9 ? a + 2 * Math.PI : Math.max(0, a);
   };
-  for (const list of ends) list.sort((a, b) => angle(a) - angle(b));
+  // Of stretches that leave in one direction, the one that turns further right comes first.
+  const turning = (end: NodeEnd) => {
+    const edge = graph.stretches[end.stretch]?.edge;
+    if (edge?.shape !== "arc") return 0;
+    return (Math.sign(edge.sweep) * (end.outgoing ? 1 : -1)) / edge.radius;
+  };
+  for (const list of ends) {
+    list.sort((a, b) => {
+      const by = angle(a) - angle(b);
+      return Math.abs(by) > 1e-9 ? by : turning(a) - turning(b);
+    });
+  }
   return ends;
 }

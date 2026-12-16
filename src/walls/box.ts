@@ -17,6 +17,16 @@ export function boxOf(edges: Edge[]): Box {
   return { min: [minX, minY], max: [maxX, maxY] };
 }
 
+/** Whether two boxes meet, within the tolerance. */
+export function boxesMeet(a: Box, b: Box): boolean {
+  return (
+    a.min[0] <= b.max[0] + TOLERANCE &&
+    b.min[0] <= a.max[0] + TOLERANCE &&
+    a.min[1] <= b.max[1] + TOLERANCE &&
+    b.min[1] <= a.max[1] + TOLERANCE
+  );
+}
+
 /** Whether a point lies in a box, or within the tolerance of it. */
 export function inBox(box: Box, p: Point): boolean {
   return (

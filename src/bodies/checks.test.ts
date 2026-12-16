@@ -1,0 +1,790 @@
+import { describe, expect, test } from "bun:test";
+import type { BuildingEntry, Plot } from "../format/building.ts";
+import { resolve } from "../model/resolve.ts";
+import { fileWith } from "../walls/test-walls.ts";
+import { checkBodies } from "./derive.ts";
+import { bodiesFrom, bodyFindings, wall } from "./test-bodies.ts";
+
+/** A room of 6 m by 4 m with a door in its south edge, and what the test adds to it. */
+function room(house: Partial<BuildingEntry> = {}, plot: Partial<Plot> = {}) {
+  return fileWith(
+    {
+      ...house,
+      spaces: {
+        room: {
+          level: "ground",
+          outline: { rect: [0, 0, 6, 4] },
+          ceiling: { kind: "flat", top: 3 },
+        },
+        ...house.spaces,
+      },
+      roofs: {
+        roof: { kind: "flat", over: "room", eaves: 3.5 },
+        ...house.roofs,
+      },
+      openings: {
+        door: {
+          on: "room",
+          edge: 0,
+          at: 2,
+          width: 0.9,
+          height: 2,
+          entrance: true,
+        },
+        ...house.openings,
+      },
+    },
+    plot,
+  );
+}
+
+describe("the checks that need the bodies", () => {
+  test("a room with a door has no findings", () => {
+    expect(bodyFindings(room())).toEqual([]);
+  });
+
+  test("the door's cut is given with the bodies", () => {
+    const { bodies } = bodiesFrom(room());
+    expect(bodies.openings).toEqual([
+      {
+        opening: "door",
+        stretch: expect.any(Number),
+        at: 2,
+        half: 0.45,
+        low: 0,
+        high: 2,
+        front: expect.stringMatching(/left|right/),
+        depths: [0, 0.5],
+        thickness: 0.5,
+        masonry: false,
+      },
+    ]);
+  });
+
+  test("two spaces overlap", () => {
+    expect(
+      bodyFindings(
+        room({
+          spaces: {
+            store: {
+              level: "ground",
+              outline: { rect: [5, 1, 3, 2] },
+              ceiling: { kind: "flat", top: 3 },
+            },
+          },
+          roofs: { over: { kind: "flat", over: "store", eaves: 3.5 } },
+        }),
+      ),
+    ).toContain(
+      '/buildings/house/spaces/store/outline: the space overlaps space "room" (store)',
+    );
+  });
+
+  test("a free-standing wall of the plot runs through a building's room", () => {
+    const garden = wall(
+      [
+        [-2, 2],
+        [8, 2],
+      ],
+      0.3,
+      2,
+    );
+    expect(bodyFindings(room({}, { walls: { garden } }))).toContain(
+      '/buildings/house/spaces/room/outline: the space\'s clear interior overlaps wall "garden" (room)',
+    );
+  });
+
+  test("a building's screen may stand inside its room", () => {
+    const screen = wall(
+      [
+        [2, 1],
+        [4, 1],
+      ],
+      0.1,
+      2,
+    );
+    expect(bodyFindings(room({ walls: { screen } }))).toEqual([]);
+  });
+
+  test("an opening that does not resolve leaves the overlap of spaces checked", () => {
+    const result = resolve(
+      room({
+        spaces: {
+          store: {
+            level: "ground",
+            outline: { rect: [5, 1, 3, 2] },
+            ceiling: { kind: "flat", top: 3 },
+          },
+        },
+        roofs: { over: { kind: "flat", over: "store", eaves: 3.5 } },
+        openings: {
+          lost: { on: "nowhere", edge: 0, at: 1, width: 1, height: 1 },
+        },
+      }),
+    );
+    expect(result.ok).toBe(false);
+    expect(checkBodies(result.building).map((f) => f.message)).toContain(
+      'the space overlaps space "room"',
+    );
+  });
+
+  test("a clear interior overlaps a wall", () => {
+    // The store's west wall, 1 m thick on x = 6.1, reaches into the room's clear interior.
+    const findings = bodyFindings(
+      room({
+        spaces: {
+          store: {
+            level: "ground",
+            outline: { rect: [6.1, 0, 3, 4] },
+            ceiling: { kind: "flat", top: 3 },
+            edges: [
+              "stone",
+              "stone",
+              "stone",
+              { wall: { construction: "masonry", thickness: 1 } },
+            ],
+          },
+        },
+        roofs: { over: { kind: "flat", over: "store", eaves: 3.5 } },
+      }),
+    );
+    expect(findings).toContain(
+      '/buildings/house/spaces/room/outline: the space\'s clear interior overlaps wall "store:3" (room)',
+    );
+  });
+
+  test("a space in a wall overlaps another's clear interior", () => {
+    expect(
+      bodyFindings(
+        room({
+          spaces: {
+            stair: {
+              level: "ground",
+              outline: { rect: [2, -0.2, 1, 0.6] },
+              ceiling: { kind: "flat", top: 3 },
+              inWall: true,
+              edges: "open",
+            },
+          },
+          openings: {
+            door: {
+              on: "room",
+              edge: 0,
+              at: 4.5,
+              width: 0.9,
+              height: 2,
+              entrance: true,
+            },
+          },
+        }),
+      ),
+    ).toContain(
+      '/buildings/house/spaces/stair/outline: the space\'s clear interior overlaps the clear interior of space "room" (stair)',
+    );
+  });
+
+  test("two walls' bodies overlap away from a junction", () => {
+    expect(
+      bodyFindings(
+        room(
+          {},
+          {
+            walls: {
+              a: wall(
+                [
+                  [10, 0],
+                  [14, 0],
+                ],
+                0.4,
+                2,
+              ),
+              b: wall(
+                [
+                  [12, 0.1],
+                  [16, 0.1],
+                ],
+                0.4,
+                2,
+              ),
+            },
+          },
+        ),
+      ),
+    ).toContain(
+      '/plot/walls/b: the wall\'s body overlaps the body of wall "a" (b)',
+    );
+  });
+
+  test("a wall's body overlaps the fill of a junction it does not reach", () => {
+    expect(
+      bodyFindings(
+        room(
+          {},
+          {
+            walls: {
+              a: wall(
+                [
+                  [20, 0],
+                  [24, 0],
+                ],
+                0.6,
+                2,
+              ),
+              b: wall(
+                [
+                  [20, 0],
+                  [19.306, 3.939],
+                ],
+                0.6,
+                2,
+              ),
+              c: wall(
+                [
+                  [19.8, -0.25],
+                  [18, -2],
+                ],
+                0.1,
+                2,
+              ),
+            },
+          },
+        ),
+      ),
+    ).toEqual([
+      '/plot/walls/c: the wall\'s body overlaps the fill between walls "b" and "a" (c)',
+    ]);
+  });
+
+  test("a wall that folds back alongside itself overlaps itself", () => {
+    expect(
+      bodyFindings(
+        room(
+          {},
+          {
+            walls: {
+              a: wall(
+                [
+                  [10, 0],
+                  [14, 0],
+                  [14, 0.5],
+                  [10, 0.5],
+                ],
+                0.6,
+                2,
+              ),
+            },
+          },
+        ),
+      ),
+    ).toContain(
+      '/plot/walls/a: the wall\'s body overlaps the body of wall "a" (a)',
+    );
+  });
+
+  test("a third wall's run-back is among the ends that two walls are compared with", () => {
+    expect(
+      bodyFindings(
+        room(
+          {},
+          {
+            walls: {
+              a: wall(
+                [
+                  [20, 0],
+                  [24, 0],
+                ],
+                0.15,
+                2,
+              ),
+              b: wall(
+                [
+                  [20, 0],
+                  [16, 0.2],
+                ],
+                0.6,
+                2,
+              ),
+              c: wall(
+                [
+                  [20, 0],
+                  [20, -3],
+                ],
+                0.2,
+                2,
+              ),
+            },
+          },
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  test("an arcade's opening has no span", () => {
+    const findings = bodyFindings(
+      room({
+        spaces: {
+          room: {
+            level: "ground",
+            outline: { rect: [0, 0, 6, 4] },
+            ceiling: { kind: "flat", top: 3 },
+            edges: [
+              "stone",
+              "stone",
+              {
+                arcade: {
+                  kind: "arcade",
+                  support: { kind: "pier", width: 1.5, depth: 0.5 },
+                  height: 2.5,
+                  pattern: [1, 1, 1, 1, 1, 1],
+                },
+              },
+              "stone",
+            ],
+          },
+        },
+      }),
+    );
+    expect(findings).toContain(
+      "/buildings/house/spaces/room/edges/2/arcade: the arcade's opening has no span (room:2:bay-0)",
+    );
+  });
+
+  test("an opening runs beyond the end of its edge", () => {
+    expect(
+      bodyFindings(
+        room({
+          openings: {
+            window: {
+              on: "room",
+              edge: 1,
+              at: 3.8,
+              width: 1,
+              height: 1,
+              sill: 1,
+            },
+          },
+        }),
+      ),
+    ).toContain(
+      "/buildings/house/openings/window: the opening runs beyond the end of its edge (window)",
+    );
+  });
+
+  test("an opening is not clear of the end of its wall", () => {
+    expect(
+      bodyFindings(
+        room({
+          openings: {
+            window: {
+              on: "room",
+              edge: 1,
+              at: 0.4,
+              width: 0.6,
+              height: 1,
+              sill: 1,
+            },
+          },
+        }),
+      ),
+    ).toContain(
+      "/buildings/house/openings/window: the opening is not clear of the end of its wall (window)",
+    );
+  });
+
+  test("a wall built against the face behind a door blocks it", () => {
+    const screen = wall(
+      [
+        [2, 0.25],
+        [2, 3],
+      ],
+      0.1,
+      2,
+    );
+    expect(bodyFindings(room({ walls: { screen } }))).toContain(
+      "/buildings/house/openings/door: the opening is not clear of the end of its wall (door)",
+    );
+  });
+
+  test("a floor crosses an opening", () => {
+    expect(
+      bodyFindings(
+        room({
+          levels: { ground: 0, upper: 3 },
+          spaces: {
+            chamber: {
+              level: "upper",
+              outline: { rect: [0, 0, 6, 4] },
+              ceiling: { kind: "flat", top: 5.5 },
+            },
+          },
+          roofs: { roof: { kind: "flat", over: "chamber", eaves: 6 } },
+          openings: {
+            window: {
+              on: "room",
+              edge: 1,
+              at: 2,
+              width: 1,
+              height: 2,
+              sill: 2,
+            },
+          },
+        }),
+      ),
+    ).toContain(
+      "/buildings/house/openings/window: a floor or a roof crosses the opening (window)",
+    );
+  });
+
+  test("an opening cuts an arcade's openings", () => {
+    const findings = bodyFindings(
+      room({
+        spaces: {
+          room: {
+            level: "ground",
+            outline: { rect: [0, 0, 6, 4] },
+            ceiling: { kind: "flat", top: 5 },
+            edges: [
+              "stone",
+              "stone",
+              {
+                arcade: {
+                  kind: "arcade",
+                  support: { kind: "column", diameter: 0.4 },
+                  height: 2.5,
+                  pattern: [3, 3],
+                  wall: "stone",
+                },
+              },
+              "stone",
+            ],
+          },
+        },
+        roofs: { roof: { kind: "flat", over: "room", eaves: 5.5 } },
+        openings: {
+          window: {
+            on: "room",
+            edge: 2,
+            at: 1.5,
+            width: 1,
+            height: 1,
+            sill: 2,
+          },
+        },
+      }),
+    );
+    expect(findings).toContain(
+      "/buildings/house/openings/window: the opening cuts the openings of the arcade on its edge (window)",
+    );
+  });
+
+  test("an opening on an open edge has no masonry behind it", () => {
+    const findings = bodyFindings(
+      room({
+        spaces: {
+          niche: {
+            level: "ground",
+            outline: { rect: [2, 4, 1, 0.3] },
+            ceiling: { kind: "flat", top: 2 },
+            inWall: true,
+            edges: ["open", "open", "open", "open"],
+          },
+        },
+        openings: {
+          hatch: {
+            on: "niche",
+            edge: 2,
+            at: 0.5,
+            width: 0.6,
+            height: 1,
+            sill: 0.5,
+          },
+        },
+      }),
+    );
+    expect(findings).toContain(
+      "/buildings/house/openings/hatch: the opening is on an open edge with no masonry behind the whole of it (hatch)",
+    );
+  });
+
+  test("two openings' cuts meet", () => {
+    expect(
+      bodyFindings(
+        room({
+          openings: {
+            a: { on: "room", edge: 1, at: 2, width: 1, height: 1, sill: 1 },
+            b: { on: "room", edge: 1, at: 2.6, width: 1, height: 1, sill: 1.5 },
+          },
+        }),
+      ),
+    ).toContain(
+      '/buildings/house/openings/b: the opening\'s cut meets the cut of opening "a" (b)',
+    );
+  });
+
+  test("a recess on one face does not meet a recess behind it on the other", () => {
+    const findings = bodyFindings(
+      room({
+        openings: {
+          a: {
+            on: "room",
+            edge: 1,
+            at: 2,
+            width: 1,
+            height: 1,
+            sill: 1,
+            depth: 0.2,
+            face: "inside",
+          },
+          b: {
+            on: "room",
+            edge: 1,
+            at: 2,
+            width: 1,
+            height: 1,
+            sill: 1,
+            depth: 0.2,
+            face: "outside",
+          },
+        },
+      }),
+    );
+    expect(findings.filter((f) => f.includes("cut"))).toEqual([]);
+  });
+
+  test("an opening overlaps an attached support", () => {
+    expect(
+      bodyFindings(
+        room({
+          supports: {
+            pilaster: {
+              kind: "pilaster",
+              on: "room",
+              edge: 1,
+              at: 2,
+              width: 0.4,
+              height: 3,
+              projection: 0.1,
+            },
+          },
+          openings: {
+            window: {
+              on: "room",
+              edge: 1,
+              at: 2.3,
+              width: 1,
+              height: 1,
+              sill: 1,
+            },
+          },
+        }),
+      ),
+    ).toContain(
+      '/buildings/house/openings/window: the opening overlaps attached support "pilaster" (window)',
+    );
+  });
+
+  test("a recess as deep as a wall whose thickness its edge does not state", () => {
+    const findings = bodyFindings(
+      fileWith(
+        {
+          spaces: {
+            room: {
+              level: "ground",
+              outline: { rect: [0, 0, 6, 4] },
+              ceiling: { kind: "flat", top: 3 },
+              edges: "open",
+            },
+          },
+          roofs: { roof: { kind: "flat", over: "room", eaves: 3.5 } },
+          openings: {
+            door: {
+              on: "room",
+              edge: 0,
+              at: 2,
+              width: 0.9,
+              height: 2,
+              entrance: true,
+            },
+            niche: {
+              on: "room",
+              edge: 1,
+              at: 2,
+              width: 0.5,
+              height: 1,
+              sill: 1,
+              depth: 0.5,
+            },
+          },
+        },
+        {
+          walls: {
+            shell: {
+              path: [
+                [-0.25, -0.25],
+                [6.25, -0.25],
+                [6.25, 4.25],
+                [-0.25, 4.25],
+              ],
+              closed: true,
+              construction: "masonry",
+              thickness: 0.5,
+              top: 3.5,
+            },
+          },
+        },
+      ),
+    );
+    expect(findings).toContain(
+      "/buildings/house/openings/niche/depth: the recess is 0.5 deep, which is not less than the wall's thickness of 0.5 (niche)",
+    );
+  });
+
+  test("an entrance faces into its building", () => {
+    expect(
+      bodyFindings(
+        room({
+          openings: {
+            door: {
+              on: "room",
+              edge: 0,
+              at: 2,
+              width: 0.9,
+              height: 2,
+              entrance: true,
+              face: "inside",
+            },
+          },
+        }),
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        '/buildings/house/openings/door/entrance: the entrance\'s inward side is not a space of building "house" (door)',
+        '/buildings/house/openings/door/entrance: the entrance\'s outward side is a space of building "house" (door)',
+      ]),
+    );
+  });
+
+  test("a precinct has no entrance", () => {
+    expect(
+      bodyFindings(
+        room({
+          openings: {
+            door: { on: "room", edge: 0, at: 2, width: 0.9, height: 2 },
+          },
+        }),
+      ),
+    ).toContain("/plot: the precinct has no entrance (test)");
+  });
+
+  test("a course lies above its wall", () => {
+    expect(
+      bodyFindings(
+        room({
+          courses: { cornice: { kind: "cornice", on: "room", height: 4 } },
+        }),
+      ),
+    ).toContain(
+      "/buildings/house/courses/cornice/height: the course is above the top of its wall (cornice)",
+    );
+  });
+
+  test("a course lies below its wall", () => {
+    expect(
+      bodyFindings(
+        room({
+          courses: { plinth: { kind: "plinth", on: "room", height: -1 } },
+        }),
+      ),
+    ).toContain(
+      "/buildings/house/courses/plinth/height: the course is below the base of its wall (plinth)",
+    );
+  });
+
+  test("a support's footprint runs into a wall", () => {
+    expect(
+      bodyFindings(
+        room({
+          supports: {
+            post: {
+              kind: "column",
+              position: [0.3, 2],
+              in: "room",
+              diameter: 0.3,
+              height: 3,
+            },
+          },
+        }),
+      ),
+    ).toContain(
+      '/buildings/house/supports/post/position: the footprint lies outside space "room" (post)',
+    );
+  });
+
+  test("a fixture set back into a recess lies within its space", () => {
+    const findings = bodyFindings(
+      room({
+        openings: {
+          niche: {
+            on: "room",
+            edge: 1,
+            at: 2,
+            width: 0.8,
+            height: 1,
+            sill: 0,
+            depth: 0.3,
+            face: "inside",
+          },
+        },
+        fixtures: {
+          press: {
+            kind: "cupboard",
+            in: "room",
+            on: "room",
+            edge: 1,
+            at: 2,
+            face: "inside",
+            width: 0.6,
+            depth: 0.4,
+            height: 1,
+          },
+        },
+      }),
+    );
+    expect(findings).toEqual([]);
+  });
+
+  test("a fixture wider than the recess it stands in runs into the wall", () => {
+    const findings = bodyFindings(
+      room({
+        openings: {
+          niche: {
+            on: "room",
+            edge: 1,
+            at: 2,
+            width: 0.4,
+            height: 1,
+            sill: 0,
+            depth: 0.3,
+            face: "inside",
+          },
+        },
+        fixtures: {
+          press: {
+            kind: "cupboard",
+            in: "room",
+            on: "room",
+            edge: 1,
+            at: 2,
+            face: "inside",
+            width: 0.6,
+            depth: 0.4,
+            height: 1,
+          },
+        },
+      }),
+    );
+    expect(findings).toEqual([
+      '/buildings/house/fixtures/press: the footprint lies outside space "room" (press)',
+    ]);
+  });
+});

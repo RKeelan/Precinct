@@ -208,3 +208,57 @@ export function extentAlong(
 export function turnsLeft(a: Point, b: Point, tolerance = 1e-9): boolean {
   return cross(a, b) >= -tolerance;
 }
+
+/** The edge run the other way: from its end to its start. */
+export function reversed(edge: Edge): Edge {
+  if (edge.shape === "segment") return segment(edge.end, edge.start);
+  return {
+    ...edge,
+    start: edge.end,
+    end: edge.start,
+    startAngle: edge.startAngle + edge.sweep,
+    sweep: -edge.sweep,
+  };
+}
+
+/**
+ * The edge moved sideways by `offset`, to the left of its direction where `offset` is positive.
+ * An arc keeps its centre and sweep, and its radius shrinks or grows. A radius that would reach
+ * zero or less is kept just above zero.
+ */
+export function offsetEdge(edge: Edge, offset: number): Edge {
+  if (edge.shape === "segment") {
+    const side = scale(left(normalise(sub(edge.end, edge.start))), offset);
+    return segment(add(edge.start, side), add(edge.end, side));
+  }
+  const radius = Math.max(
+    1e-6,
+    edge.sweep > 0 ? edge.radius - offset : edge.radius + offset,
+  );
+  return {
+    ...edge,
+    start: add(edge.centre, scale(polar(edge.startAngle), radius)),
+    end: add(edge.centre, scale(polar(edge.startAngle + edge.sweep), radius)),
+    radius,
+    length: radius * Math.abs(edge.sweep),
+  };
+}
+
+/**
+ * The part of an edge between distances `from` and `to` along it, `from` ≤ `to`. An arc keeps its
+ * centre and radius.
+ */
+export function partBetween(edge: Edge, from: number, to: number): Edge {
+  const start = stationAt(edge, from).point;
+  const end = stationAt(edge, to).point;
+  if (edge.shape === "segment") return segment(start, end);
+  const sweep = (Math.sign(edge.sweep) * (to - from)) / edge.radius;
+  return {
+    ...edge,
+    start,
+    end,
+    startAngle: edge.startAngle + (Math.sign(edge.sweep) * from) / edge.radius,
+    sweep,
+    length: edge.radius * Math.abs(sweep),
+  };
+}

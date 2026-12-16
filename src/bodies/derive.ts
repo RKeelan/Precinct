@@ -1,0 +1,118 @@
+/**
+ * Working out the bodies of a model's walls, the fills of their junctions, the clear interiors of
+ * its spaces and the bays of its arcades, with the consistency findings that these make possible.
+ */
+
+import type { Finding } from "../findings.ts";
+import type { BuildingModel, Sort } from "../model/types.ts";
+import { boxOf } from "../walls/box.ts";
+import { deriveWalls } from "../walls/derive.ts";
+import { planOf } from "../walls/plan.ts";
+import type { Report } from "../walls/report.ts";
+import type { Walls } from "../walls/types.ts";
+import { arcadeBays } from "./arcades.ts";
+import { checkEntrances } from "./entrance-checks.ts";
+import { clearInterior, lengthsBySpace } from "./interiors.ts";
+import { bodiesOf, joinBodies } from "./junctions.ts";
+import type { Layout } from "./layout.ts";
+import { checkOpenings, cutOf, placeAll } from "./opening-checks.ts";
+import { bodyPieces } from "./outlines.ts";
+import { checkCourses, checkFootprints } from "./placement-checks.ts";
+import { checkInteriorsClear, checkSpaceOverlaps } from "./space-checks.ts";
+import type { Bodies } from "./types.ts";
+import { checkBodyOverlaps, checkSpans } from "./wall-checks.ts";
+
+export interface BodiesResult {
+  walls: Walls;
+  bodies: Bodies;
+  /** The consistency findings the bodies, junctions and clear interiors make possible. */
+  findings: Finding[];
+}
+
+/** What to leave out of the checks: those that need a feature of a sort that did not resolve. */
+export interface Skipping {
+  unresolved: ReadonlySet<Sort>;
+}
+
+/**
+ * Works out the bodies of a model's walls and the clear interiors of its spaces, from the walls
+ * derived from it, where they have been already.
+ */
+export function deriveBodies(
+  model: BuildingModel,
+  derived: Walls = deriveWalls(model).walls,
+  skipping: Skipping = { unresolved: new Set() },
+): BodiesResult {
+  const walls = derived;
+  const plan = planOf(model);
+  const findings: Finding[] = [];
+  const seen = new Set<string>();
+  const report: Report = (feature, path, message) => {
+    const key = `${feature}\u0000${path}\u0000${message}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    findings.push({ category: "consistency", message, feature, path });
+  };
+  const bodies = bodiesOf(walls);
+  const { slices, fills } = joinBodies(walls, bodies);
+  const lengths = lengthsBySpace(walls);
+  const interiors = plan.spaces.map((space) =>
+    clearInterior(plan, walls, space, lengths.get(space.id)),
+  );
+  const { arcades, spanless } = arcadeBays(plan, walls, bodies, slices);
+  const layout: Layout = {
+    model,
+    plan,
+    walls,
+    bodies,
+    pieces: bodies.map((body) => bodyPieces(walls, body)),
+    fills: fills.map((fill) => ({ ...fill, box: boxOf(fill.outline) })),
+    interiors: new Map(interiors.map((i) => [i.space, i])),
+    arcades,
+    slices,
+    report,
+  };
+  const { unresolved } = skipping;
+  const all = (...sorts: Sort[]) => sorts.every((s) => !unresolved.has(s));
+  checkSpaceOverlaps(layout);
+  checkInteriorsClear(layout);
+  checkBodyOverlaps(layout);
+  checkSpans(layout, spanless);
+  const placed = all("opening") ? placeAll(layout) : [];
+  if (all("opening")) {
+    checkOpenings(layout, placed, all("support"));
+    checkEntrances(layout, placed);
+  }
+  if (all("course")) checkCourses(layout);
+  if (all("opening", "support", "fixture")) checkFootprints(layout, placed);
+  return {
+    walls,
+    bodies: {
+      bodies,
+      fills: fills.map(({ stretches: _, ...fill }) => fill),
+      interiors,
+      arcades,
+      openings: placed.map(cutOf),
+    },
+    findings,
+  };
+}
+
+/**
+ * The consistency findings that need the bodies of the walls, from the walls derived from the
+ * model where they have been already. There are none where a space, free-standing wall, mass or
+ * roof did not resolve; the checks that need an opening, course, support or fixture are left out
+ * where one of that sort did not resolve.
+ */
+export function checkBodies(model: BuildingModel, derived?: Walls): Finding[] {
+  const unresolved = new Set<Sort>();
+  for (const entry of model.features.values()) {
+    if (!entry.resolved) unresolved.add(entry.sort);
+  }
+  for (const sort of ["space", "wall", "mass", "roof"] as const) {
+    if (unresolved.has(sort)) return [];
+  }
+  return deriveBodies(model, derived ?? deriveWalls(model).walls, {
+    unresolved,
+  }).findings;
+}
