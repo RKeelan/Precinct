@@ -1,0 +1,114 @@
+/** The plain look's fixture kinds: boxes and cylinders that fill their bounds. */
+
+import type { FixtureBaseKind } from "../../format/building.ts";
+import type { FixturePlacement, Kind } from "../../look.ts";
+import {
+  all,
+  box,
+  into,
+  loop,
+  material,
+  plan,
+  prism,
+  regular,
+  size,
+  band,
+} from "./geometry.ts";
+
+/** The material of each fixture kind. */
+const materials: Record<FixtureBaseKind, string> = {
+  hearth: "dressed-stone",
+  fire: "fire",
+  oven: "dressed-stone",
+  brazier: "fire",
+  lamp: "fire",
+  altar: "dressed-stone",
+  basin: "dressed-stone",
+  tomb: "dressed-stone",
+  monument: "dressed-stone",
+  bell: "iron",
+  latrine: "furniture",
+  well: "dressed-stone",
+  tank: "dressed-stone",
+  channel: "dressed-stone",
+  "stable-stall": "furniture",
+  barrier: "furniture",
+  target: "furniture",
+  hanging: "fabric",
+  pulpit: "furniture",
+  bench: "furniture",
+  stall: "furniture",
+  seat: "furniture",
+  table: "furniture",
+  bed: "furniture",
+  chest: "furniture",
+  cupboard: "furniture",
+  shelf: "furniture",
+  lectern: "furniture",
+  cask: "furniture",
+  rack: "furniture",
+  mat: "fabric",
+  chimney: "masonry",
+  "smoke-louvre": "timber",
+  "bell-turret": "masonry",
+  finial: "dressed-stone",
+};
+
+/** Kinds that give light from a flame, made as a small box at the centre of their bounds. */
+const flames = new Set<string>(["fire", "brazier", "lamp"]);
+
+/** Kinds that close nothing and are left out at reduced detail. */
+const small = new Set<string>([...flames, "finial"]);
+
+/**
+ * A fixture: a box, or a cylinder for one with a `diameter`, or a band for one on a path, filling
+ * its bounds. Its foot is left out. A flame is a small box at the centre of its bounds.
+ */
+const fixture: Kind<FixturePlacement> = {
+  make(p, context, buffers) {
+    if (context.lod === "reduced" && small.has(p.kind)) return;
+    const sink = into(material(buffers, materials[p.kind]));
+    const height = size(p, "height");
+    if (flames.has(p.kind)) {
+      const { min, max } = p.bounds;
+      const corner = (sign: number, k: 0 | 1 | 2) =>
+        (min[k] + max[k]) / 2 + sign * Math.min(0.1, (max[k] - min[k]) / 4);
+      box(
+        sink,
+        [corner(-1, 0), corner(-1, 1), corner(-1, 2)],
+        [corner(1, 0), corner(1, 1), corner(1, 2)],
+      );
+      return;
+    }
+    if (p.path) {
+      const w = size(p, "width") / 2;
+      const { points, closed } = loop(p.path);
+      const feet = points.map((q) => q[2]);
+      band(
+        all(sink),
+        points.map(plan),
+        -w,
+        w,
+        feet,
+        feet.map((z) => z + height),
+        { closed, omit: ["bottom"] },
+      );
+      return;
+    }
+    const diameter = p.dimensions.diameter;
+    if (diameter !== undefined) {
+      const circle = regular(diameter / 2, context.lod === "full" ? 16 : 6);
+      prism(sink, circle, (q, z) => [q[0], q[1], z], 0, height, {
+        start: true,
+      });
+      return;
+    }
+    const w = size(p, "width") / 2;
+    const d = size(p, "depth") / 2;
+    box(sink, [-w, -d, 0], [w, d, height], ["-z"]);
+  },
+};
+
+export const fixtures = Object.fromEntries(
+  Object.keys(materials).map((kind) => [kind, fixture]),
+) as Record<FixtureBaseKind, Kind<FixturePlacement>>;

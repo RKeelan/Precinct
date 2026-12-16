@@ -1,6 +1,6 @@
 /**
- * Builds the package: the library as one ES module for browsers and workers, the `precinct`
- * command for Bun, and the declarations of the library's public API. It writes them to `dist/`,
+ * Builds the package: the library, and the plain look as a module of its own, as ES modules for
+ * browsers and workers, the `precinct` command for Bun, and the declarations of the public API. It writes them to `dist/`,
  * or to the directory given as its argument, which it empties first.
  *
  * The library is bundled with everything it uses except its dependencies and peer dependencies,
@@ -31,11 +31,12 @@ await rm(outdir, { recursive: true, force: true });
 
 for (const { entry, target } of [
   { entry: "index.ts", target: "browser" },
+  { entry: "looks/plain/index.ts", target: "browser" },
   { entry: "cli.ts", target: "bun" },
 ] as const) {
   const result = await Bun.build({
     entrypoints: [`${root}/src/${entry}`],
-    outdir,
+    outdir: resolve(outdir, entry, ".."),
     target,
     format: "esm",
     minify: true,

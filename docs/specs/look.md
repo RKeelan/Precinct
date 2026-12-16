@@ -287,7 +287,7 @@ The height of the eaves is that of the facet's points, so a slope with eaves of 
 
 The kind makes the covering on every facet, and dresses each edge as its type requires. Under a facet whose `below` is not `null`, it makes the underside, and may make the roof's timbers. A facet's upper side is marked `outside`.
 
-The covering and the timbers keep within the bounds the building format gives a roof kind. The covering extends beyond the outline only at an `eaves` edge.
+The covering and the timbers keep within the bounds the building format gives a roof kind. Beyond the outline, the covering lies only in a strip along an `eaves` edge: within `overhang` of the edge, measured square to it, and between the lines square to the edge at its two ends. Where two `eaves` edges meet, of one facet or of two, their strips are mitred, each running to the line that bisects the corner between them.
 
 A dormer has a frame of its own, with its origin at the middle of the foot of its front.
 
@@ -343,7 +343,7 @@ The filling of a shaft is made in its holder's frame.
 - `outline`: the shaft's outline, as a polygon in plan.
 - `top`: the height of the floor it closes.
 
-The bounds are the outline, through the thickness of that floor.
+The bounds are the outline, through the thickness of that floor. `side` is the mark of what lies above the filling, and `back` of what lies below it.
 
 ### Railings
 
@@ -439,7 +439,8 @@ The builder marks the shell by that rule:
 
 The builder marks a placement from what it faces:
 
-- A fixture, a free-standing support, a stair, a ceiling or a shaft's filling takes the mark of the space it is in, and `outside` when it is in none. The face a vault makes over an open edge takes that edge's `side`.
+- A fixture, a free-standing support, a stair or a ceiling takes the mark of the space it is in, and `outside` when it is in none. The face a vault makes over an open edge takes that edge's `side`.
+- A shaft's filling has `side` for its upper face, the mark of what lies above it, and `back` for its underside, the mark of what lies below it.
 - An attached support and a course take the mark of the wall's face they are on.
 - An opening has `side` for its front and `back` for its back. A recess has `side` alone.
 - The dressing of an arcade's bay and a railing have `side` and `back`, as their sections say.

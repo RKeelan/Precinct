@@ -15,6 +15,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./looks/plain": {
+      "types": "./dist/looks/plain/index.d.ts",
+      "default": "./dist/looks/plain/index.js"
+    },
     "./schema/*": "./schema/*",
     "./package.json": "./package.json"
   },
