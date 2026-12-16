@@ -169,7 +169,7 @@ A kind is named by a base name, optionally followed by a full stop and a variant
 - The base name is one of those listed under [The kinds](#the-kinds), which gives the dimensions each takes. A base name that is not listed for the place it is used is a schema error.
 - The variant is any name. It carries no dimensions. It tells the look which form of the base kind to make: an order of column, a filling of a window, a pattern of masonry, a covering of a roof.
 
-When a look does not have a variant, the builder asks it for the base kind. When a look does not have the base kind, the builder fills the kind's bounds with a plain block, attributes the block to the feature, and reports the kind as missing. A build does not fail for a missing kind. Constructions and surfaces have no bounds: for a missing one, the builder uses `masonry` or `earth`, which every look supplies.
+When a look does not have a variant, the builder asks it for the base kind. When a look does not have the base kind, the builder makes a fallback in its place, attributes it to the feature, and reports the kind as missing: a plain block that fills the kind's bounds, except where the [look interface](look.md#kinds) gives another. A build does not fail for a missing kind. Constructions and surfaces have no bounds: for a missing one, the builder uses `masonry` or `earth`, which every look supplies.
 
 A kind's bounds are the volume a look keeps within when it makes the kind. They follow from the kind's dimensions and its place, and are given with each group of kinds.
 
