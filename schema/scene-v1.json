@@ -1,0 +1,209 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/RKeelan/Precinct/main/schema/scene-v1.json",
+  "title": "Precinct scene file, version 1",
+  "description": "Figures and saved cameras placed in a building file's precinct. See docs/specs/scene.md.",
+  "type": "object",
+  "required": ["version", "id", "building"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "id": { "$ref": "#/$defs/id" },
+    "name": { "type": "string" },
+    "building": {
+      "description": "The path of the building file, relative to the scene file's folder, with / between its parts.",
+      "type": "string",
+      "pattern": "^[^/\\\\:][^\\\\:]*\\.building\\.json$"
+    },
+    "figures": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": { "$ref": "#/$defs/figure" }
+    },
+    "cameras": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": { "$ref": "#/$defs/camera" }
+    },
+    "light": { "$ref": "#/$defs/light" }
+  },
+  "$defs": {
+    "id": {
+      "description": "An identifier: lower-case kebab-case, and not the word open.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "not": { "const": "open" }
+    },
+    "length": {
+      "description": "A length in metres, greater than zero.",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "point": {
+      "description": "A plan position, [x, y].",
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "height": {
+      "description": "A height: a number, a level's name, or a level and an offset.",
+      "oneOf": [
+        { "type": "number" },
+        { "$ref": "#/$defs/id" },
+        {
+          "type": "object",
+          "required": ["level"],
+          "additionalProperties": false,
+          "properties": {
+            "level": { "$ref": "#/$defs/id" },
+            "offset": { "type": "number" }
+          }
+        }
+      ]
+    },
+    "fov": {
+      "description": "A vertical field of view in degrees.",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "exclusiveMaximum": 180
+    },
+    "downwardPitch": {
+      "description": "The pitch in degrees of a camera that looks down.",
+      "type": "number",
+      "exclusiveMinimum": -90,
+      "exclusiveMaximum": 0
+    },
+    "place": {
+      "description": "The members that place a figure or a camera at eye height.",
+      "properties": {
+        "in": { "$ref": "#/$defs/id" },
+        "frame": { "$ref": "#/$defs/id" },
+        "position": { "$ref": "#/$defs/point" },
+        "base": { "$ref": "#/$defs/height" }
+      },
+      "anyOf": [{ "required": ["in"] }, { "required": ["position"] }],
+      "dependentSchemas": {
+        "in": { "properties": { "frame": false } }
+      }
+    },
+    "figure": {
+      "type": "object",
+      "$ref": "#/$defs/place",
+      "unevaluatedProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "height": { "$ref": "#/$defs/length" },
+        "facing": { "type": "number" }
+      }
+    },
+    "camera": {
+      "type": "object",
+      "required": ["view"],
+      "properties": {
+        "view": {
+          "enum": ["eye", "cutaway", "three-quarters", "whole", "free"]
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "view": { "const": "eye" } } },
+          "then": { "$ref": "#/$defs/eyeCamera" }
+        },
+        {
+          "if": { "properties": { "view": { "const": "cutaway" } } },
+          "then": { "$ref": "#/$defs/cutawayCamera" }
+        },
+        {
+          "if": { "properties": { "view": { "const": "three-quarters" } } },
+          "then": { "$ref": "#/$defs/threeQuartersCamera" }
+        },
+        {
+          "if": { "properties": { "view": { "const": "whole" } } },
+          "then": { "$ref": "#/$defs/wholeCamera" }
+        },
+        {
+          "if": { "properties": { "view": { "const": "free" } } },
+          "then": { "$ref": "#/$defs/freeCamera" }
+        }
+      ]
+    },
+    "eyeCamera": {
+      "$ref": "#/$defs/place",
+      "unevaluatedProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "view": true,
+        "eyeHeight": { "$ref": "#/$defs/length" },
+        "facing": { "type": "number" },
+        "pitch": {
+          "type": "number",
+          "exclusiveMinimum": -90,
+          "exclusiveMaximum": 90
+        },
+        "fov": { "$ref": "#/$defs/fov" }
+      }
+    },
+    "cutawayCamera": {
+      "required": ["level"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "view": true,
+        "of": { "$ref": "#/$defs/id" },
+        "level": { "$ref": "#/$defs/id" },
+        "cut": { "$ref": "#/$defs/length" },
+        "facing": { "type": "number" }
+      }
+    },
+    "threeQuartersCamera": {
+      "additionalProperties": false,
+      "dependentRequired": { "cut": ["level"] },
+      "properties": {
+        "name": { "type": "string" },
+        "view": true,
+        "of": { "$ref": "#/$defs/id" },
+        "level": { "$ref": "#/$defs/id" },
+        "cut": { "$ref": "#/$defs/length" },
+        "facing": { "type": "number" },
+        "pitch": { "$ref": "#/$defs/downwardPitch" }
+      }
+    },
+    "wholeCamera": {
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "view": true,
+        "of": { "$ref": "#/$defs/id" },
+        "facing": { "type": "number" },
+        "pitch": { "$ref": "#/$defs/downwardPitch" }
+      }
+    },
+    "freeCamera": {
+      "required": ["position", "height", "target", "targetHeight"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "view": true,
+        "frame": { "$ref": "#/$defs/id" },
+        "position": { "$ref": "#/$defs/point" },
+        "height": { "$ref": "#/$defs/height" },
+        "target": { "$ref": "#/$defs/point" },
+        "targetHeight": { "$ref": "#/$defs/height" },
+        "fov": { "$ref": "#/$defs/fov" }
+      }
+    },
+    "light": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "time": {
+          "description": "The time of day in local solar time, HH:MM on a 24-hour clock.",
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        }
+      }
+    }
+  }
+}
