@@ -993,7 +993,7 @@ A vault's bounds are the space's clear interior from `springing` to `top`.
 
 ### Roof kinds
 
-- `pitched`, `flat`, `pyramid`, `cone`, `spire`, `dome`: see [Roofs](#roofs). Variants name the covering: `pitched.tile`, `flat.lead`. The covering lies on the roof's surface or within 0.5 m above it, and extends beyond the outline only by `overhang`. Timbers lie below the surface, within the outline, and no lower than the lowest eaves.
+- `pitched`, `flat`, `pyramid`, `cone`, `spire`, `dome`: see [Roofs](#roofs). Variants name the covering: `pitched.tile`, `flat.lead`. The covering lies on the roof's surface or within 0.5 m above it. Beyond the outline it lies only in a strip along an edge at the foot of a slope: within `overhang` of the edge, measured square to it, and between the lines square to the edge at its two ends. Where two such edges meet, their strips are mitred, each running to the line that bisects the corner between them. Timbers lie below the surface, within the outline, and no lower than the lowest eaves.
 - `dormer`: a dormer. `width`, `height`. Its bounds run back from its front to the roof's surface.
 - `parapet`: a parapet on a roof or a wall. `height`, `thickness`. Its bounds are a strip of its thickness inward from the face it is flush with, from its foot up by `height`.
 

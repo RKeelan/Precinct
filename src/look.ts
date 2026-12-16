@@ -253,6 +253,8 @@ export interface ShaftPlacement extends PlacementBase {
   outline: Vec2[];
   /** The height of the floor the filling closes. */
   top: number;
+  /** The mark of what lies below the filling. `side` is the mark of what lies above it. */
+  back: Side;
 }
 
 export interface FixturePlacement extends PlacementBase {

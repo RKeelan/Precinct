@@ -44,13 +44,16 @@ test(
     await Bun.write(
       join(consumer, "consumer.ts"),
       `import { type BuildingFile, type ParseResult, parseBuilding, version } from "precinct";
+import plain from "precinct/looks/plain";
 const house: unknown = ${JSON.stringify(house)};
 const valid: ParseResult<BuildingFile> = parseBuilding(house);
 const invalid = parseBuilding("{}");
+const look: { name: string; interface: number } = plain;
 console.log(JSON.stringify({
   version,
   id: valid.ok ? valid.file.id : undefined,
   findings: invalid.ok ? [] : invalid.findings.map((f) => f.message),
+  look: [look.name, look.interface],
 }));
 `,
     );
@@ -91,6 +94,7 @@ console.log(JSON.stringify({
         'missing required member "id"',
         'missing required member "plot"',
       ],
+      look: ["Plain", 1],
     });
   },
   timeout,
@@ -99,17 +103,21 @@ console.log(JSON.stringify({
 test(
   "the packed library has nothing that a browser or worker lacks, and compiles no code",
   async () => {
-    const code = await Bun.file(
-      join(consumer, "node_modules", "precinct", "dist", "index.js"),
-    ).text();
-    expect(new Bun.Transpiler({ loader: "js" }).scanImports(code)).toEqual([]);
-    expect(code).not.toMatch(/["'](?:node:|bun:?)[^"']*["']/);
-    // A Content-Security-Policy without 'unsafe-eval' blocks code compiled at run time.
-    expect(code).not.toMatch(/\bnew Function\b/);
-    expect(code).not.toMatch(/\beval\(/);
-    // A page or worker that loads ES modules has no `require`.
-    expect(code).not.toMatch(/\brequire\(/);
-    expect(code).not.toContain("__require");
+    for (const module of ["index.js", "looks/plain/index.js"]) {
+      const code = await Bun.file(
+        join(consumer, "node_modules", "precinct", "dist", module),
+      ).text();
+      expect(new Bun.Transpiler({ loader: "js" }).scanImports(code)).toEqual(
+        [],
+      );
+      expect(code).not.toMatch(/["'](?:node:|bun:?)[^"']*["']/);
+      // A Content-Security-Policy without 'unsafe-eval' blocks code compiled at run time.
+      expect(code).not.toMatch(/\bnew Function\b/);
+      expect(code).not.toMatch(/\beval\(/);
+      // A page or worker that loads ES modules has no `require`.
+      expect(code).not.toMatch(/\brequire\(/);
+      expect(code).not.toContain("__require");
+    }
   },
   timeout,
 );

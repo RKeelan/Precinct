@@ -5,6 +5,7 @@ export type * from "./format/scene.ts";
 export { encodePng, type GltfOptions, writeGltf } from "./gltf/index.ts";
 export type * from "./look.ts";
 export * from "./mesh/index.ts";
+export { default as plainLook } from "./looks/plain/index.ts";
 export * as model from "./model/index.ts";
 export { type ResolveResult, resolve } from "./model/resolve.ts";
 export { version } from "./version.ts";
