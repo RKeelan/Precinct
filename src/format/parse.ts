@@ -1,13 +1,10 @@
 /**
  * Parsing of building and scene files against their JSON Schemas, with Ajv's errors turned into
- * findings a person can act on.
+ * findings a person can act on. The validators are generated from the schemas ahead of time, by
+ * `scripts/generate-validators.ts`.
  */
 
-import Ajv2020, {
-  type AnySchema,
-  type ErrorObject,
-  type ValidateFunction,
-} from "ajv/dist/2020.js";
+import type { ErrorObject, ValidateFunction } from "ajv/dist/2020.js";
 import {
   type ParseError,
   parse as parseJsonc,
@@ -18,6 +15,11 @@ import sceneSchema from "../../schema/scene-v1.json" with { type: "json" };
 import type { Finding } from "../findings.ts";
 import type { BuildingFile } from "./building.ts";
 import type { SceneFile } from "./scene.ts";
+import {
+  building as buildingValidators,
+  scene as sceneValidators,
+  type Validators,
+} from "./validators.generated.js";
 
 /** The typed file, or the findings that stop it being read. */
 export type ParseResult<T> =
@@ -34,17 +36,22 @@ export function parseScene(input: unknown): ParseResult<SceneFile> {
 }
 
 interface Format<T> {
-  schema: AnySchema & { $id: string };
   /** The members whose values are objects keyed by a feature's identifier. */
   keyed: ReadonlySet<string>;
-  /** The JSON Pointer of every object in the schema. */
+  /**
+   * The JSON Pointer of every object in the schema. The generated validators' errors refer to
+   * these same objects.
+   */
   pointers: WeakMap<object, string>;
-  root?: ValidateFunction<T>;
-  branches: Map<string, ValidateFunction>;
+  /** The validator that decides whether a file is valid. */
+  root: ValidateFunction<T>;
+  /** The validators for the subschemas used to explain the errors of a choice, by pointer. */
+  branches: Validators["branches"];
 }
 
 function format<T>(
-  schema: AnySchema & { $id: string },
+  schema: object,
+  validators: Validators,
   keyed: string[],
 ): Format<T> {
   const pointers = new WeakMap<object, string>();
@@ -56,10 +63,15 @@ function format<T>(
     }
   };
   index(schema, "");
-  return { schema, keyed: new Set(keyed), pointers, branches: new Map() };
+  return {
+    keyed: new Set(keyed),
+    pointers,
+    root: validators.root as ValidateFunction<T>,
+    branches: validators.branches,
+  };
 }
 
-const building = format<BuildingFile>(buildingSchema, [
+const building = format<BuildingFile>(buildingSchema, buildingValidators, [
   "buildings",
   "wings",
   "divisions",
@@ -77,52 +89,15 @@ const building = format<BuildingFile>(buildingSchema, [
   "fixtures",
 ]);
 
-const scene = format<SceneFile>(sceneSchema, ["figures", "cameras"]);
+const scene = format<SceneFile>(sceneSchema, sceneValidators, [
+  "figures",
+  "cameras",
+]);
 
-let validating: Ajv2020 | undefined;
-let explaining: Ajv2020 | undefined;
-
-/**
- * The validator that decides whether a file is valid, in strict mode. `strictRequired` is off:
- * the schemas require, in a `then` or a branch of a `oneOf`, members that an enclosing schema
- * defines.
- */
-function rootValidator<T>(fmt: Format<T>): ValidateFunction<T> {
-  validating ??= new Ajv2020({
-    allErrors: true,
-    verbose: true,
-    strict: true,
-    strictRequired: false,
-  });
-  fmt.root ??= validating.compile<T>(fmt.schema);
-  return fmt.root;
-}
-
-/**
- * A validator for the subschema at `pointer`, used to explain the errors of a choice. It has its
- * own Ajv, without `strictTypes`, because a subschema compiled alone, such as `{ "required":
- * ["at"] }`, no longer has the type that the schema around it states.
- */
+/** The validator for the subschema at `pointer`, used to explain the errors of a choice. */
 function branchValidator<T>(fmt: Format<T>, pointer: string): ValidateFunction {
-  let validate = fmt.branches.get(pointer);
-  if (validate === undefined) {
-    explaining ??= new Ajv2020({
-      allErrors: true,
-      verbose: true,
-      strict: true,
-      strictRequired: false,
-      strictTypes: false,
-    });
-    if (explaining.getSchema(fmt.schema.$id) === undefined) {
-      explaining.addSchema(fmt.schema);
-    }
-    const found = explaining.getSchema(`${fmt.schema.$id}#${pointer}`);
-    if (found === undefined || "$async" in found) {
-      throw new Error(`No subschema at ${pointer}`);
-    }
-    validate = found;
-    fmt.branches.set(pointer, validate);
-  }
+  const validate = fmt.branches[pointer];
+  if (validate === undefined) throw new Error(`No subschema at ${pointer}`);
   return validate;
 }
 
@@ -139,7 +114,7 @@ function parse<T>(fmt: Format<T>, input: unknown): ParseResult<T> {
       };
     }
   }
-  const validate = rootValidator(fmt);
+  const validate = fmt.root;
   if (validate(data)) return { ok: true, file: data };
   const problems = collapse(fmt, [...(validate.errors ?? [])], data, "");
   return {

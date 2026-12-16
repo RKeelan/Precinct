@@ -1,23 +1,48 @@
 {
   "name": "precinct",
   "version": "0.1.0",
+  "description": "Builds a Three.js model of one building, inside and out, from a file that describes it",
   "private": true,
   "license": "UNLICENSED",
-  "type": "module",
-  "bin": {
-    "precinct": "src/cli.ts"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RKeelan/Precinct.git"
   },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./schema/*": "./schema/*",
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "precinct": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "schema",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
+    "generate": "bun scripts/generate-validators.ts",
+    "build": "bun scripts/build.ts",
+    "check": "bun run generate && bun check --no-script",
+    "prepack": "bun run build",
     "lint": "biome lint .",
     "lint:pkg": "npmPkgJsonLint ."
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
     "@types/bun": "1.4.5",
-    "npm-package-json-lint": "11.6.0"
-  },
-  "dependencies": {
     "ajv": "8.20.0",
-    "jsonc-parser": "3.3.1"
+    "fast-deep-equal": "3.1.3",
+    "jsonc-parser": "3.3.1",
+    "npm-package-json-lint": "11.6.0",
+    "typescript": "7.0.2"
   }
 }

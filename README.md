@@ -13,3 +13,6 @@ See [docs/Design.md](docs/Design.md) for the design.
 - `bun fmt`—format; `bun fmt --check` checks without writing
 - `bun check`—type check
 - `bun test`—run the tests, failing below 75% coverage
+- `bun run build`—build the package into `dist/`
+
+See [docs/releasing.md](docs/releasing.md) for how to cut a release and how to depend on one.

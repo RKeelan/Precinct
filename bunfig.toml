@@ -2,6 +2,8 @@
 exact = true
 
 [test]
+preload = ["./scripts/generate-validators.ts"]
+coveragePathIgnorePatterns = ["scripts/**", "**/*.generated.js"]
 coverage = true
 coverageThreshold = 0.75
 

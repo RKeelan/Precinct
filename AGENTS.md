@@ -22,6 +22,8 @@ Treat everything in this repository as public: files, commit messages, branch an
 - `bun check`—type check
 - `bun test`—run the tests, failing below 75% coverage
 
+`scripts/generate-validators.ts` generates `src/format/validators.generated.js` from the schemas. It is git-ignored; `bun check`, `bun test` and `bun run build` generate it first.
+
 ## Dependency Policy
 
 All dependencies are pinned to exact versions, with no `^` or `~`. `bunfig.toml` makes `bun add` write exact versions, and `npm-package-json-lint` enforces it in CI. Dependabot handles upgrades.
