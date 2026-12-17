@@ -14,6 +14,7 @@
       <label>
         View
         <select id="view-select">
+          <option value="walk">Walk</option>
           <option value="whole">Whole</option>
           <option value="cutaway">Cutaway</option>
           <option value="three-quarters">Three-quarters</option>
@@ -34,6 +35,10 @@
       </label>
     </form>
     <canvas id="view"></canvas>
+    <p id="walk-hint" hidden>
+      Click to look around. Move with WASD or the arrow keys. Press Esc to
+      release the mouse.
+    </p>
     <aside id="findings" aria-live="polite">
       <details open>
         <summary id="findings-title">Loading…</summary>

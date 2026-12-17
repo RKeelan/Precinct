@@ -1,11 +1,11 @@
 /**
  * What the page needs of a building model to show a subject cut and with its nearest walls hidden:
- * the subject's levels, the walls a three-quarters view may hide and the tops of the slabs over
- * ceilings. See "Cameras" in `docs/specs/scene.md`.
+ * the subject's levels, the walls a three-quarters view may hide, the tops of the slabs over
+ * ceilings, and the entrances a walk starts at. See "Cameras" in `docs/specs/scene.md`.
  */
 
 import { model as m, type Piece, walls as w } from "precinct";
-import type { HideableEdge, Level, Subject } from "./report.ts";
+import type { Entrance, HideableEdge, Level, Subject } from "./report.ts";
 
 type Model = m.BuildingModel;
 type Point = [number, number];
@@ -33,6 +33,7 @@ export function subjectOf(
         : [building, ...building.wings.values()],
     ),
     edges: hideableEdges(model, walls),
+    entrances: entrancesOf(model, building),
     slabTops: slabTopsOf(model),
   };
   if (building !== undefined && pieces === undefined) subject.plot = model.id;
@@ -64,6 +65,52 @@ function levelsOf(holders: m.Holder[]): Level[] {
     }
   }
   return levels.sort((a, b) => a.height - b.height);
+}
+
+/**
+ * The entrances of a building and its wings, or for the whole precinct those the plot holds or,
+ * where it holds none, those of its buildings. An entrance on a curved edge is taken at its point
+ * on the arc, facing along the arc's normal there.
+ */
+function entrancesOf(
+  model: Model,
+  building: m.Building | undefined,
+): Entrance[] {
+  const of = (holders: m.Holder[]) => holders.flatMap(holderEntrances);
+  if (building !== undefined) {
+    return of([building, ...building.wings.values()]);
+  }
+  const own = of([model.plot]);
+  if (own.length > 0) return own;
+  return of(m.allHolders(model).filter((h) => h.sort !== "plot"));
+}
+
+/** The entrances a plot, building or wing holds. */
+function holderEntrances(holder: m.Holder): Entrance[] {
+  const entrances: Entrance[] = [];
+  for (const opening of holder.openings.values()) {
+    if (!opening.entrance) continue;
+    const space = holder.spaces.get(opening.on);
+    const wall = holder.walls.get(opening.on);
+    const edges =
+      space !== undefined
+        ? m.outlineToPlot(holder.frame, space.outline).edges
+        : wall?.centreline.edges.map((e) => m.edgeToPlot(holder.frame, e));
+    const edge = edges?.[opening.edge];
+    if (edges === undefined || edge === undefined) continue;
+    const { point, tangent } = m.stationAt(edge, opening.at);
+    // On a space's edge, the front is outside or inside the space; on a path, left or right of it.
+    // Out of an anticlockwise outline is to the right of each edge.
+    const turn = space === undefined || m.signedArea(edges) > 0 ? 1 : -1;
+    const right: Point = [turn * tangent[1], -turn * tangent[0]];
+    const flip = opening.face === "inside" || opening.face === "left" ? -1 : 1;
+    entrances.push({
+      opening: opening.id,
+      at: [point[0], point[1], m.heightToPlot(holder, opening.sill ?? 0)],
+      out: [flip * right[0] + 0, flip * right[1] + 0],
+    });
+  }
+  return entrances;
 }
 
 /**

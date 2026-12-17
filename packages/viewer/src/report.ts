@@ -43,6 +43,8 @@ export interface Subject {
   levels: Level[];
   /** The walls a three-quarters view may hide. */
   edges: HideableEdge[];
+  /** The entrances a walk starts at: the building's and its wings', or the precinct's. */
+  entrances: Entrance[];
   /**
    * For each space with a ceiling, the height in the plot's z of the top of the floor slab over
    * it, where a floor lies over it, or of its ceiling, where none does. A cut at or below that
@@ -61,6 +63,16 @@ export interface Subject {
    * the building's own.
    */
   plot?: string;
+}
+
+/** An entrance, where a walk starts in front of it, looking in. */
+export interface Entrance {
+  /** The opening's identifier. */
+  opening: string;
+  /** The centre of the hole at its sill, in the plot's frame. */
+  at: [number, number, number];
+  /** The unit direction in plan, in the plot's frame, out through the entrance's front. */
+  out: [number, number];
 }
 
 export interface Level {

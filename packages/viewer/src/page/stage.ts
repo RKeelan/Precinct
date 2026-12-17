@@ -28,8 +28,11 @@ export function litScene(): Scene {
   return scene;
 }
 
-/** The facing and pitch each view takes until the user moves the camera. */
-export const VIEW_CAMERAS: Record<View, { facing: number; pitch: number }> = {
+/** The facing and pitch each view from above takes until the user moves the camera. */
+export const VIEW_CAMERAS: Record<
+  Exclude<View, "walk">,
+  { facing: number; pitch: number }
+> = {
   whole: { facing: 45, pitch: -30 },
   cutaway: { facing: 90, pitch: -90 },
   "three-quarters": { facing: 45, pitch: -45 },

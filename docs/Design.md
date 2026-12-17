@@ -160,7 +160,7 @@ The viewer is a served web page that draws the builder's output with Three.js, s
 
 The viewer draws a scene's figures and can take up its saved cameras. It reloads when the building file or the scene file changes.
 
-The viewer's server builds the building file with the plain look when it starts and each time the file changes, once for the whole precinct and once for each building built without the rest of the precinct. It sends the page the findings and, for each of these subjects, its model and what the page needs of the building model to cut it and hide its walls: its levels and the walls a three-quarters view may hide. The page puts each new model in place of the last without reloading. When the file does not build, the page lists why and keeps the last model that did.
+The viewer's server builds the building file with the plain look when it starts and each time the file changes, once for the whole precinct and once for each building built without the rest of the precinct. It sends the page the findings and, for each of these subjects, its model and what the page needs of the building model to cut it and hide its walls: its levels, the walls a three-quarters view may hide, and the entrances a walk starts in front of. The page puts each new model in place of the last without reloading. When the file does not build, the page lists why and keeps the last model that did.
 
 The stills command renders each of a scene's saved cameras to an image file, so a scene can be read without opening the viewer.
 

@@ -89,6 +89,36 @@ describe("subjectOf", () => {
   });
 });
 
+describe("the entrances a walk starts at", () => {
+  test("are a building's own, at the centre of the hole's sill, facing out through the front", () => {
+    // The front door is 2 m along the hall's front edge, from the building's origin at
+    // (0.25, 0.25), and the hall's floor is at the ground level of 0.2.
+    expect(alone.entrances).toHaveLength(1);
+    const [door] = alone.entrances;
+    expect(door?.opening).toBe("front-door");
+    expect(door?.at[0]).toBeCloseTo(2.25);
+    expect(door?.at[1]).toBeCloseTo(0.25);
+    expect(door?.at[2]).toBeCloseTo(0.2);
+    expect(door?.out).toEqual([0, -1]);
+  });
+
+  test("are the buildings' for a precinct whose plot holds none", () => {
+    expect(precinct.entrances.map((e) => e.opening)).toEqual(["front-door"]);
+  });
+
+  test("are the plot's for a precinct whose plot holds one, on a path facing its front", () => {
+    const subject = subjectOf(church, null, walls.deriveWalls(church).walls);
+    expect(subject.entrances.map((e) => e.opening)).toEqual([
+      "churchyard-gate",
+    ]);
+    // The gate is on the west side of the churchyard wall, with its front, on the right of the
+    // wall's path, to the west.
+    const [gate] = subject.entrances;
+    expect(gate?.out[0]).toBeCloseTo(-1);
+    expect(gate?.out[1]).toBeCloseTo(0);
+  });
+});
+
 describe("the walls a subject may hide", () => {
   test("hide an outer wall with what stands on it, and never a wall between two rooms", () => {
     const front = hidden([0, -1]).features;
