@@ -14,13 +14,14 @@ A building file is JSON. It passes through these stages:
 
 A scene file is a second input, which the builder and the export do not use. It places figures and saved cameras in a building and may set the time of day, for the viewer and the stills command to draw.
 
-Five commands run the pipeline:
+Six commands run the pipeline:
 
 - `precinct validate` reports a file's findings.
 - `precinct build` writes the exported model.
 - `precinct plan` writes a plan of each level.
 - `precinct serve` serves the viewer.
 - `precinct render` writes a scene's stills.
+- `precinct bake` bakes a building's light.
 
 ## The building model
 
@@ -172,6 +173,7 @@ A plan is drawn from the building model and the bodies of its walls, without the
 A room is lit mostly by light that has bounced off its walls and floor. Precinct works that light out ahead of time, by baking, and not as each frame is drawn. Baking suits a building because the building and its furniture never move.
 
 * The bake is a stage after the builder. It takes the builder's output and the light sources, and its result is stored beside the geometry it was made from.
+* Blender does the baking. `precinct bake` writes the builder's output and the light sources for Blender, runs Blender without a window to bake each layer with its Cycles renderer, and stores the layers it returns.
 * Each source is baked as a layer of its own. The sky and a fire each have a fixed position, so each is one layer. The sun moves, so it is baked at several positions.
 * Whatever draws the building mixes the layers. Changing the time of day, or lighting or putting out a fire, changes the weights of the layers and needs no new bake.
 * Direct light, such as a patch of sun through a window, is drawn as each frame is drawn and is not baked.
@@ -185,3 +187,5 @@ The core library holds parsing, validation, the builder, the look interface, the
 * It loads in a browser page and in a worker as well as under Bun, so it does not rely on a file system. Reading and writing files is the commands' work.
 
 The viewer uses Three.js and depends on the library. The library does not depend on the viewer.
+
+The bake command runs Blender as a separate program. Neither the library nor the viewer needs Blender; without a bake, the viewer uses the flat fill light.
