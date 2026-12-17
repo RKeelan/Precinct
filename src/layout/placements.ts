@@ -31,7 +31,6 @@ import { sliceAt } from "../bodies/layout.ts";
 import {
   across,
   covers,
-  masonryAt,
   sideOf,
   spotOf,
   thicknessAt,
@@ -81,6 +80,7 @@ import {
   holderFor,
   markBeyond,
   markOf,
+  masonryAt,
 } from "./context.ts";
 import { outlinePoints, pathPoints } from "./facet.ts";
 import { cutsFloor, type PlanShaft } from "./floors.ts";
@@ -1055,7 +1055,7 @@ function ceilingPlacement(
     if (length <= 1e-9) return;
     const outward: Point = [(b[1] - a[1]) / length, -(b[0] - a[0]) / length];
     const probe = add(scale(add(a, b), 0.5), scale(outward, 0.01));
-    const masonry = masonryAt(context.bodies, probe);
+    const masonry = masonryAt(context, probe);
     if (covers(masonry, springing, top)) return;
     open.push({
       edge: i,

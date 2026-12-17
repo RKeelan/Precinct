@@ -163,7 +163,7 @@ const jettied = {
 
 /**
  * A room over a cellar under a flat roof, on a plot with the given outline, with any walls of the
- * plot's and any more of the cellar's and the room's entries.
+ * plot's, any more of the cellar's and the room's entries, and any more spaces.
  */
 function overCellar(
   outline: unknown,
@@ -172,6 +172,7 @@ function overCellar(
     walls?: Record<string, unknown>;
     cellar?: Record<string, unknown>;
     room?: Record<string, unknown>;
+    spaces?: Record<string, unknown>;
   } = {},
 ) {
   return {
@@ -204,6 +205,7 @@ function overCellar(
             ceiling: { kind: "flat", top: { level: "eaves", offset: -0.3 } },
             ...more.room,
           },
+          ...more.spaces,
         },
         openings: {
           d: {
@@ -835,6 +837,182 @@ describe("floor areas", () => {
     // The west side stands only where the hall is, 1.5 m of its 2 m.
     const west = sides.filter((f) => f.normal[0] < -0.99);
     expect(total(west)).toBeCloseTo(1.5 * 0.4, 4);
+  });
+
+  describe("sunk below the feet of the walls", () => {
+    const sump = {
+      areas: { sump: { outline: { rect: [0, 0, 1.5, 4] }, rise: -0.6 } },
+    };
+
+    test("close against the walls, inside the plot and on its edge", () => {
+      for (const origin of [
+        [3, 3],
+        [0, 3],
+      ] as [number, number][]) {
+        const model = modelOf(
+          overCellar({ rect: [0, 0, 12, 12] }, origin, { cellar: sump }),
+        );
+        for (const lod of ["full", "reduced"] as const) {
+          const { layout } = layOutAsFarAsBuilt(model, lod);
+          expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
+        }
+      }
+    });
+
+    test("have sides up to the walls' feet, facing into the sump", () => {
+      const layout = layOut(
+        modelOf(overCellar({ rect: [0, 0, 12, 12] }, [3, 3], { cellar: sump })),
+        "full",
+      );
+      // The sump's floor is 0.3 m below the cellar walls' feet, which stand under the cellar's
+      // slab. Its west side runs along the clear interior's 3.5 m, and its north and south
+      // sides 1.25 m each, to where the sump's own east side rises to the cellar's floor.
+      const sides = faces(
+        layout,
+        (p) => p.feature === "sump" && p.part === "area",
+      );
+      const west = sides.filter((f) => f.normal[0] > 0.99);
+      expect(total(west)).toBeCloseTo(3.5 * 0.3, 4);
+      const across = sides.filter((f) => Math.abs(f.normal[1]) > 0.99);
+      expect(total(across)).toBeCloseTo(2 * 1.25 * 0.3, 4);
+      const east = sides.filter((f) => f.normal[0] < -0.99);
+      expect(total(east)).toBeCloseTo(3.5 * 0.6, 4);
+    });
+
+    const square = { rect: [0, 0, 12, 12] };
+    const closed = (model: BuildingModel) => {
+      for (const lod of ["full", "reduced"] as const) {
+        const { layout } = layOutAsFarAsBuilt(model, lod);
+        expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
+      }
+    };
+
+    test("leave a sump that runs to an open edge on the plot's outline to the earth", () => {
+      const model = modelOf(
+        overCellar(square, [0, 3], {
+          cellar: {
+            edges: [null, null, null, "open"],
+            areas: { sump: { outline: { rect: [0, 1, 1.5, 2] }, rise: -0.6 } },
+          },
+        }),
+      );
+      closed(model);
+      // The earth's face along the open edge closes the sump, with no side of the sump's own on it.
+      const { layout } = layOutAsFarAsBuilt(model, "full");
+      const onEdge = faces(
+        layout,
+        (p) => p.feature === "sump" && p.part === "area",
+      ).filter((f) => f.corners.every((c) => Math.abs(c[0]) < 1e-6));
+      expect(onEdge).toEqual([]);
+    });
+
+    test("close a sump that runs to an open edge between two cellars", () => {
+      const model = modelOf(
+        overCellar(square, [3, 3], {
+          cellar: {
+            edges: [null, "open", null, null],
+            areas: {
+              sump: { outline: { rect: [3.5, 1, 1.5, 2] }, rise: -0.6 },
+            },
+          },
+          room: { outline: { rect: [0, 0, 8, 4] } },
+          spaces: {
+            cellar2: {
+              level: "cellar",
+              surface: "earth",
+              outline: { rect: [5, 0, 3, 4] },
+              edges: [null, null, null, "open"],
+              ceiling: { kind: "flat", top: { level: "ground", offset: -0.3 } },
+            },
+          },
+        }),
+      );
+      closed(model);
+      // The side on the open edge stands under the neighbouring cellar's floor, 2 m by 0.6 m.
+      const { layout } = layOutAsFarAsBuilt(model, "full");
+      const onEdge = faces(
+        layout,
+        (p) => p.feature === "sump" && p.part === "area",
+      ).filter((f) => f.corners.every((c) => Math.abs(c[0] - 8) < 1e-6));
+      expect(total(onEdge)).toBeCloseTo(2 * 0.6, 4);
+    });
+
+    test("close when round, at both levels of detail", () => {
+      closed(
+        modelOf(
+          overCellar(square, [3, 3], {
+            cellar: {
+              areas: { sump: { outline: { circle: [1, 2, 1] }, rise: -0.6 } },
+            },
+          }),
+        ),
+      );
+    });
+  });
+
+  test("close a round dais at both levels of detail", () => {
+    const model = modelOf(
+      overCellar({ rect: [0, 0, 12, 12] }, [3, 3], {
+        room: {
+          surface: "timber",
+          areas: {
+            dais: {
+              outline: { circle: [2.5, 3, 1] },
+              rise: 0.4,
+              surface: "stone",
+            },
+          },
+        },
+      }),
+    );
+    for (const lod of ["full", "reduced"] as const) {
+      const { layout } = layOutAsFarAsBuilt(model, lod);
+      expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
+    }
+  });
+});
+
+describe("a round room over a round cellar", () => {
+  const round = (origin: [number, number]) =>
+    modelOf(
+      overCellar({ rect: [0, 0, 12, 12] }, origin, {
+        cellar: { outline: { circle: [3, 3, 3] } },
+        room: { outline: { circle: [3, 3, 3] } },
+      }),
+    );
+
+  test("is closed at both levels of detail, inside the plot and tangent to its edge", () => {
+    for (const origin of [
+      [3, 3],
+      [0, 3],
+    ] as [number, number][]) {
+      for (const lod of ["full", "reduced"] as const) {
+        // The door is a hole in a curved wall, which is not built; the wall stands whole. Nor are
+        // the caps of the reduced level of detail.
+        const { layout, unbuilt } = layOutAsFarAsBuilt(round(origin), lod);
+        expect(unbuilt.map((u) => u.feature)).toEqual(
+          lod === "full" ? ["d"] : ["over-cellar", "d"],
+        );
+        expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
+      }
+    }
+  });
+
+  test("has the outer faces of its curved walls", () => {
+    const { layout } = layOutAsFarAsBuilt(round([3, 3]), "full");
+    // Each facet of the room's wall faces away from the centre, at (6, 6) in the plot.
+    const outer = faces(
+      layout,
+      (p) => p.feature.startsWith("room:") && p.side === "outside",
+    ).filter((f) => {
+      const [x, y] = f.corners[0];
+      const out = (x - 6) * f.normal[0] + (y - 6) * f.normal[1];
+      return Math.abs(f.normal[2]) < 1e-6 && out > 3;
+    });
+    // The outer face stands from the ground to the eaves, all round a circle 3.25 m across.
+    const height = 3;
+    expect(total(outer)).toBeGreaterThan(0.99 * 2 * Math.PI * 3.25 * height);
+    expect(total(outer)).toBeLessThan(2 * Math.PI * 3.25 * height);
   });
 });
 

@@ -9,15 +9,15 @@ import { layoutOf } from "../bodies/derive.ts";
 import type { Layout as Bodies } from "../bodies/layout.ts";
 import { type Placed, placeAll } from "../bodies/opening-checks.ts";
 import { topAt } from "../bodies/interiors.ts";
-import { masonryAt } from "../bodies/spots.ts";
 import { highest, lowest } from "../walls/profiles.ts";
-import { overlap, placePoint } from "../model/region.ts";
+import { overlap } from "../model/region.ts";
+import { TOLERANCE } from "../model/tolerance.ts";
 import { type Edge, stationAt } from "../model/edges.ts";
 import { edgeToPlot } from "../model/frames.ts";
 import { holderById } from "../model/queries.ts";
 import type { BuildingModel, Holder, Id } from "../model/types.ts";
 import { add, left, type Point, scale } from "../model/vector.ts";
-import { boxesMeet, holds } from "../walls/box.ts";
+import { boxesMeet } from "../walls/box.ts";
 import { deriveWalls } from "../walls/derive.ts";
 import type { PlanSpace } from "../walls/plan.ts";
 import { ceilingBeneath } from "../walls/slabs.ts";
@@ -270,28 +270,36 @@ export function beyond(
   from?: Point,
 ): Beyond {
   const { plan } = context.bodies;
-  for (const range of masonryAt(context.bodies, p)) {
+  for (const range of masonryAt(context, p)) {
     if (range[0] < z - 1e-6 && z < range[1] - 1e-6) return { is: "hidden" };
   }
   let open: PlanSpace | undefined;
   for (const space of plan.spaces) {
-    if (!holds(space.outline, space.box, p)) continue;
+    if (!holdsAt(context, space.outline, p)) continue;
     if (space.ofPlot) {
       open ??= space;
       continue;
     }
     const underside = context.undersides.get(space.id) ?? space.floor;
-    const floor = floorAt(space, p);
+    const floor = floorAt(context, space, p);
     const lowest = Math.min(space.floor, floor);
     if (z >= Math.min(underside, lowest) - 1e-6 && z < floor) {
       return { is: "hidden" };
+    }
+    // An area sunk below the space's floor reaches only under its clear floor, not under the walls.
+    if (
+      z >= lowest &&
+      z < space.floor - 1e-6 &&
+      inSolid(context, p, space.floor + 1e-4)
+    ) {
+      continue;
     }
     if (z >= lowest && z <= topAt(plan, space, p) + 1e-6) {
       return { is: "space", space, side: markOf(context, space.id) };
     }
   }
   if (open !== undefined) {
-    return z < floorAt(open, p)
+    return z < floorAt(context, open, p)
       ? { is: "hidden" }
       : { is: "space", space: open, side: markOf(context, open.id) };
   }
@@ -344,14 +352,106 @@ function acrossOpenSpan(
 
 /** Whether a point lies in masonry: the body of a wall, the fill of a junction or a mass. */
 function inSolid(context: Context, p: Point, z: number): boolean {
-  const { bodies } = context;
-  const solid = masonryAt(bodies, p);
-  for (const fill of bodies.fills) {
-    if (holds(fill.outline, fill.box, p)) {
-      solid.push([fill.base, fill.top ?? Number.POSITIVE_INFINITY]);
+  return solidAt(context, p).some(([a, b]) => a <= z + 1e-6 && z <= b + 1e-6);
+}
+
+/** An outline as the shell facets it, with its bounding box. */
+interface Faceted {
+  ring: Ring;
+  min: Point;
+  max: Point;
+}
+
+const faceted: Record<Lod, WeakMap<readonly Edge[], Faceted>> = {
+  full: new WeakMap(),
+  reduced: new WeakMap(),
+};
+
+/**
+ * Whether an outline holds a point, inside it or within the tolerance of its edge, as the shell
+ * facets it at the context's level of detail. The faces of a curved wall are its facets, so what
+ * lies beyond one is found against the facets, not the true curve, which lies outside them.
+ */
+export function holdsAt(
+  context: Context,
+  outline: readonly Edge[],
+  p: Point,
+): boolean {
+  const cache = faceted[context.lod];
+  let found = cache.get(outline);
+  if (found === undefined) {
+    const ring = outlinePoints(outline, context.lod);
+    const xs = ring.map((q) => q[0]);
+    const ys = ring.map((q) => q[1]);
+    found = {
+      ring,
+      min: [Math.min(...xs), Math.min(...ys)],
+      max: [Math.max(...xs), Math.max(...ys)],
+    };
+    cache.set(outline, found);
+  }
+  const { ring, min, max } = found;
+  if (
+    p[0] < min[0] - TOLERANCE ||
+    p[0] > max[0] + TOLERANCE ||
+    p[1] < min[1] - TOLERANCE ||
+    p[1] > max[1] + TOLERANCE
+  ) {
+    return false;
+  }
+  return inRing(p, ring) || onRing(ring, p);
+}
+
+/** Whether a point lies within the tolerance of a ring's edge. */
+function onRing(ring: Ring, p: Point): boolean {
+  return ring.some((a, i) => {
+    const b = ring[(i + 1) % ring.length] as Point;
+    const d: Point = [b[0] - a[0], b[1] - a[1]];
+    const length2 = d[0] * d[0] + d[1] * d[1];
+    const t =
+      length2 <= 0
+        ? 0
+        : Math.max(
+            0,
+            Math.min(
+              1,
+              ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / length2,
+            ),
+          );
+    return (
+      Math.hypot(p[0] - a[0] - d[0] * t, p[1] - a[1] - d[1] * t) <= TOLERANCE
+    );
+  });
+}
+
+/**
+ * The heights through which masonry stands at a point, as the shell facets it: the bodies of walls
+ * and masses, without the fills of junctions.
+ */
+export function masonryAt(context: Context, p: Point): [number, number][] {
+  const ranges: [number, number][] = [];
+  for (const pieces of context.bodies.pieces) {
+    for (const piece of pieces) {
+      if (holdsAt(context, piece.outline, p)) {
+        ranges.push([piece.base, piece.top]);
+      }
     }
   }
-  return solid.some(([a, b]) => a <= z + 1e-6 && z <= b + 1e-6);
+  for (const mass of context.bodies.plan.masses) {
+    if (holdsAt(context, mass.outline, p)) ranges.push([mass.bottom, mass.top]);
+  }
+  return ranges;
+}
+
+/** The heights through which masonry stands at a point: the bodies of walls, junction fills and masses. */
+export function solidAt(context: Context, p: Point): [number, number][] {
+  const ranges = masonryAt(context, p);
+  for (const fill of context.bodies.fills) {
+    if (holdsAt(context, fill.outline, p)) {
+      ranges.push([fill.base, fill.top ?? Number.POSITIVE_INFINITY]);
+    }
+  }
+  return ranges;
 }
 
 /** Whether a space has a floor of its own, rather than the plot's floor running on under it. */
@@ -386,7 +486,9 @@ export function earthBottom(context: Context): number {
   for (const mass of plan.masses) lowest = Math.min(lowest, mass.bottom);
   for (const space of plan.spaces) {
     lowest = Math.min(lowest, space.floor);
-    for (const area of areasIn(space)) lowest = Math.min(lowest, area.floor);
+    for (const area of areasIn(space, context.lod)) {
+      lowest = Math.min(lowest, area.floor);
+    }
   }
   for (const underside of context.undersides.values()) {
     lowest = Math.min(lowest, underside);
@@ -402,17 +504,21 @@ interface AreaOutline {
   size: number;
 }
 
-const areaOutlines = new WeakMap<PlanSpace, AreaOutline[]>();
+const areaOutlines: Record<Lod, WeakMap<PlanSpace, AreaOutline[]>> = {
+  full: new WeakMap(),
+  reduced: new WeakMap(),
+};
 
-/** The floor areas of a space, in the plot's frame and z. */
-export function areasIn(space: PlanSpace): AreaOutline[] {
-  let areas = areaOutlines.get(space);
+/** The floor areas of a space, in the plot's frame and z, faceted at a level of detail. */
+export function areasIn(space: PlanSpace, lod: Lod): AreaOutline[] {
+  const cache = areaOutlines[lod];
+  let areas = cache.get(space);
   if (areas === undefined) {
     areas = [...space.space.areas.values()].map((area) => {
       const outline = area.outline.edges.map((e) =>
         edgeToPlot(space.holder.frame, e),
       );
-      const ring = outlinePoints(outline, "full");
+      const ring = outlinePoints(outline, lod);
       return {
         outline,
         ring,
@@ -420,16 +526,19 @@ export function areasIn(space: PlanSpace): AreaOutline[] {
         size: Math.abs(ringArea(ring)),
       };
     });
-    areaOutlines.set(space, areas);
+    cache.set(space, areas);
   }
   return areas;
 }
 
-/** The floor of a space at a point: that of the smallest of its areas there, or its own. */
-export function floorAt(space: PlanSpace, p: Point): number {
+/**
+ * The floor of a space at a point: that of the smallest of its areas there, as the shell facets
+ * them at the context's level of detail, or its own.
+ */
+export function floorAt(context: Context, space: PlanSpace, p: Point): number {
   let found: AreaOutline | undefined;
-  for (const area of areasIn(space)) {
-    if (placePoint(p, area.outline) !== "inside") continue;
+  for (const area of areasIn(space, context.lod)) {
+    if (!inRing(p, area.ring) || onRing(area.ring, p)) continue;
     if (found === undefined || area.size < found.size) found = area;
   }
   return found?.floor ?? space.floor;
@@ -452,7 +561,7 @@ export function heightsOfChange(context: Context): number[] {
   const heights = new Set<number>([0]);
   for (const space of context.bodies.plan.spaces) {
     heights.add(space.floor);
-    for (const area of areasIn(space)) heights.add(area.floor);
+    for (const area of areasIn(space, context.lod)) heights.add(area.floor);
     if (space.ceilingTop !== undefined) heights.add(space.ceilingTop);
     const underside = context.undersides.get(space.id);
     if (underside !== undefined) heights.add(underside);

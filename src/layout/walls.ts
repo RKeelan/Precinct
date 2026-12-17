@@ -17,7 +17,6 @@ import { newell } from "../mesh/vec3.ts";
 import type { Body } from "../bodies/types.ts";
 import type { Edge, Segment } from "../model/edges.ts";
 import { distanceAlong } from "../model/region.ts";
-import { holds } from "../walls/box.ts";
 import { heightAt, highest, lowest, type Profile } from "../walls/profiles.ts";
 import type { Id } from "../model/types.ts";
 import { dot, left, normalise, type Point, sub } from "../model/vector.ts";
@@ -27,6 +26,7 @@ import {
   beyond,
   type Context,
   heightsOfChange,
+  holdsAt,
   inEarth,
   markBeyond,
 } from "./context.ts";
@@ -702,7 +702,7 @@ function writePlane(context: Context, shell: Shell, plane: Plane): void {
   };
   // The face divides where a floor area meets it, since what lies beyond changes there.
   for (const space of context.bodies.plan.spaces) {
-    for (const { ring } of areasIn(space)) divide(ring);
+    for (const { ring } of areasIn(space, context.lod)) divide(ring);
   }
   // Below the ground, it divides at the plot's outline, where the earth gives way to the open air.
   if (zMin < -1e-6) divide(context.plot, Math.min(zMax, 0));
@@ -833,10 +833,10 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
           (s) =>
             s.ceilingTop !== undefined &&
             Math.abs(s.ceilingTop - z) <= 1e-6 &&
-            holds(s.outline, s.box, p),
+            holdsAt(context, s.outline, p),
         ) ||
         plan.masses.some(
-          (m) => Math.abs(m.top - z) <= 1e-6 && holds(m.outline, m.box, p),
+          (m) => Math.abs(m.top - z) <= 1e-6 && holdsAt(context, m.outline, p),
         );
       if (resting) continue;
       const mark = markBeyond(context, p, z - 0.005);
