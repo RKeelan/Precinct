@@ -700,8 +700,12 @@ function writePlane(context: Context, shell: Shell, plane: Plane): void {
       ]);
     }
   };
-  // The face divides where a floor area meets it, since what lies beyond changes there.
+  // The face divides where a space's clear interior or a floor area meets it, since what lies
+  // beyond changes there, as where a curved open edge between two floors meets a wall's face.
   for (const space of context.bodies.plan.spaces) {
+    for (const slice of context.bodies.interiors.get(space.id)?.slices ?? []) {
+      divide(outlinePoints(slice.outline, context.lod));
+    }
     for (const { ring } of areasIn(space, context.lod)) divide(ring);
   }
   // Below the ground, it divides at the plot's outline, where the earth gives way to the open air.
@@ -717,7 +721,11 @@ function writePlane(context: Context, shell: Shell, plane: Plane): void {
     }
   }
   for (const face of arrange(segments)) {
-    const [u, z] = face.sample;
+    const [, z] = face.sample;
+    // What lies beyond is probed from the middle of the face across, at the sample's height: a
+    // sample near one end of a narrow face, such as a short facet of a curved wall, would probe
+    // past that end, into whatever meets the face there.
+    const u = middleAcross(face.triangles, face.sample);
     const holding = plane.faces.filter((f) => inRing(face.sample, f.ring));
     // A face of masonry stands for the side of the earth that lies in it.
     const first = holding.find((f) => f.maker.part !== "earth") ?? holding[0];
@@ -981,4 +989,38 @@ function frameConstruction(frame: HoleFrame): string {
       (b.top === undefined || sill < heightAt(b.top, spot.at) - 1e-6),
   );
   return band?.stands.is === "wall" ? band.stands.wall.construction : "masonry";
+}
+
+/**
+ * The middle of the span of a face, given as triangles in a plane's (u, z), along the line through
+ * a point inside it at the point's height: the middle of the run of the face that holds the point.
+ */
+function middleAcross(triangles: [Point, Point, Point][], p: Point): number {
+  const [u, z] = p;
+  const spans: [number, number][] = [];
+  for (const t of triangles) {
+    const cuts: number[] = [];
+    for (let k = 0; k < 3; k++) {
+      const a = t[k] as Point;
+      const b = t[(k + 1) % 3] as Point;
+      if ((a[1] - z) * (b[1] - z) > 0 || a[1] === b[1]) continue;
+      cuts.push(a[0] + ((b[0] - a[0]) * (z - a[1])) / (b[1] - a[1]));
+    }
+    if (cuts.length >= 2) spans.push([Math.min(...cuts), Math.max(...cuts)]);
+  }
+  spans.sort((x, y) => x[0] - y[0]);
+  let from = u;
+  let to = u;
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [lo, hi] of spans) {
+      if (lo <= to + 1e-9 && hi >= from - 1e-9 && (lo < from || hi > to)) {
+        from = Math.min(from, lo);
+        to = Math.max(to, hi);
+        grew = true;
+      }
+    }
+  }
+  return (from + to) / 2;
 }

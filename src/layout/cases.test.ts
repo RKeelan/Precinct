@@ -163,7 +163,7 @@ const jettied = {
 
 /**
  * A room over a cellar under a flat roof, on a plot with the given outline, with any walls of the
- * plot's, any more of the cellar's and the room's entries, and any more spaces.
+ * plot's, any more of the cellar's and the room's entries, and any more spaces and roofs.
  */
 function overCellar(
   outline: unknown,
@@ -173,6 +173,7 @@ function overCellar(
     cellar?: Record<string, unknown>;
     room?: Record<string, unknown>;
     spaces?: Record<string, unknown>;
+    roofs?: Record<string, unknown>;
   } = {},
 ) {
   return {
@@ -219,7 +220,10 @@ function overCellar(
             entrance: true,
           },
         },
-        roofs: { r: { kind: "flat", over: "room", eaves: "eaves" } },
+        roofs: {
+          r: { kind: "flat", over: "room", eaves: "eaves" },
+          ...more.roofs,
+        },
       },
     },
   };
@@ -996,6 +1000,119 @@ describe("floor areas", () => {
             },
           },
         },
+      }),
+    );
+    for (const lod of ["full", "reduced"] as const) {
+      const { layout } = layOutAsFarAsBuilt(model, lod);
+      expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
+    }
+  });
+});
+
+describe("a curved open edge between two floors", () => {
+  const model = (bulge: number) =>
+    modelOf(
+      overCellar({ rect: [0, 0, 12, 12] }, [3, 3], {
+        cellar: {
+          outline: {
+            points: [
+              [0, 0],
+              [5, 0, bulge],
+              [5, 4],
+              [0, 4],
+            ],
+          },
+          edges: [null, "open", null, null],
+        },
+        room: { outline: { rect: [0, 0, 8, 4] } },
+        spaces: {
+          cellar2: {
+            level: "cellar",
+            surface: "earth",
+            outline: {
+              points: [
+                [5, 0],
+                [8, 0],
+                [8, 4],
+                [5, 4, -bulge],
+              ],
+            },
+            edges: [null, null, null, "open"],
+            ceiling: { kind: "flat", top: { level: "ground", offset: -0.3 } },
+            floor: -2.2,
+          },
+        },
+      }),
+    );
+
+  test("is closed where it meets the walls, curving either way, at both levels of detail", () => {
+    for (const bulge of [0.4, -0.4, 1]) {
+      for (const lod of ["full", "reduced"] as const) {
+        const { layout } = layOutAsFarAsBuilt(model(bulge), lod);
+        expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
+      }
+    }
+  });
+
+  test("gives each facet of its riser the normal square to it, towards the lower floor", () => {
+    const { layout } = layOutAsFarAsBuilt(model(1), "full");
+    const risers = layout.pieces.filter((p) => p.part === "riser");
+    expect(risers.length).toBeGreaterThan(0);
+    let checked = 0;
+    for (const piece of risers) {
+      const buffer = layout.buffers[piece.material];
+      if (buffer === undefined) continue;
+      const at = (v: number, of: ArrayLike<number>): Vec3 => [
+        of[3 * v] as number,
+        of[3 * v + 1] as number,
+        of[3 * v + 2] as number,
+      ];
+      for (let i = piece.start; i < piece.start + piece.count; i += 3) {
+        const ids = [0, 1, 2].map((k) => buffer.indices[i + k] as number);
+        const [a, b, c] = ids.map((v) => at(v, buffer.positions)) as [
+          Vec3,
+          Vec3,
+          Vec3,
+        ];
+        // The triangle's own normal, from its winding.
+        const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        const w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        const n = [
+          (u[1] ?? 0) * (w[2] ?? 0) - (u[2] ?? 0) * (w[1] ?? 0),
+          (u[2] ?? 0) * (w[0] ?? 0) - (u[0] ?? 0) * (w[2] ?? 0),
+          (u[0] ?? 0) * (w[1] ?? 0) - (u[1] ?? 0) * (w[0] ?? 0),
+        ];
+        const size = Math.hypot(...n);
+        for (const v of ids) {
+          const normal = at(v, buffer.normals);
+          const along =
+            (normal[0] * (n[0] ?? 0) +
+              normal[1] * (n[1] ?? 0) +
+              normal[2] * (n[2] ?? 0)) /
+            size;
+          expect(along).toBeGreaterThan(1 - 1e-6);
+          // The lower cellar lies to the west of the edge.
+          expect(normal[0]).toBeLessThan(0);
+          checked++;
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+});
+
+describe("a round tower that touches a straight wall", () => {
+  test("is closed where its face meets the wall's, at both levels of detail", () => {
+    const model = modelOf(
+      overCellar({ rect: [0, 0, 12, 12] }, [1, 3], {
+        spaces: {
+          tower: {
+            level: "ground",
+            outline: { circle: [6.5, 2, 1.5] },
+            ceiling: { kind: "flat", top: { level: "eaves", offset: -0.3 } },
+          },
+        },
+        roofs: { r2: { kind: "flat", over: "tower", eaves: "eaves" } },
       }),
     );
     for (const lod of ["full", "reduced"] as const) {

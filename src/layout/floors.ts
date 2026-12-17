@@ -9,12 +9,20 @@ import { sliceAt } from "../bodies/layout.ts";
 import { across } from "../bodies/spots.ts";
 import { stationAt } from "../model/edges.ts";
 import { edgeToPlot, heightOut } from "../model/frames.ts";
-import { distanceTo, overlap } from "../model/region.ts";
+import { distanceAlong, distanceTo, overlap } from "../model/region.ts";
 import type { Area, Shaft } from "../model/types.ts";
 import { allHolders } from "../model/queries.ts";
-import { add, distance, dot, type Point, scale, sub } from "../model/vector.ts";
+import {
+  add,
+  distance,
+  dot,
+  left,
+  normalise,
+  type Point,
+  scale,
+  sub,
+} from "../model/vector.ts";
 import type { PlanSpace } from "../walls/plan.ts";
-import type { Side as StretchSide } from "../walls/types.ts";
 import {
   arrange,
   inRing,
@@ -644,19 +652,15 @@ function makeRisers(context: Context, shell: Shell): void {
       const slice = sliceAt(interiors.get(high.id), high.floor + 1e-4);
       if (slice === undefined) continue;
       const ring = outlinePoints(slice.outline, context.lod);
-      const middle = stretch.edge.length / 2;
-      const toward = {
-        left: across(stretch, middle, "left"),
-        right: across(stretch, middle, "right"),
-      };
-      // The floor on one side of the edge at a point on it: that of an area there, or the space's.
+      // The floor on one side of the edge at a point on it, `toward` that side: that of an area
+      // there, or the space's.
       const floorBeside = (
         space: PlanSpace,
         areas: PlanArea[],
-        side: StretchSide,
+        toward: Point,
         p: Point,
       ) => {
-        const area = areaAt(areas, add(p, scale(toward[side], 0.005)));
+        const area = areaAt(areas, add(p, scale(toward, 0.005)));
         return {
           floor: area?.floor ?? space.floor,
           area,
@@ -672,8 +676,17 @@ function makeRisers(context: Context, shell: Shell): void {
           distanceTo(stretch.edge, b) > 1e-4
         )
           continue;
-        const along = stationAt(stretch.edge, middle).tangent;
-        if (Math.abs(dot(sub(b, a), along)) <= 1e-9) continue;
+        // Each facet of the ring along the edge faces square to itself, on the side the edge's
+        // left lies at that point along it.
+        const at = distanceAlong(stretch.edge, scale(add(a, b), 0.5));
+        const { tangent } = stationAt(stretch.edge, at);
+        if (Math.abs(dot(sub(b, a), tangent)) <= 1e-9) continue;
+        const square = left(normalise(sub(b, a)));
+        const toLeft =
+          dot(square, across(stretch, at, "left")) >= 0
+            ? square
+            : scale(square, -1);
+        const toward = { left: toLeft, right: scale(toLeft, -1) };
         // The edge divides wherever an area's outline on either side meets it.
         const length = distance(a, b);
         const unit = scale(sub(b, a), 1 / length);
@@ -687,8 +700,8 @@ function makeRisers(context: Context, shell: Shell): void {
           const t1 = stops[k + 1] as number;
           if (t1 - t0 <= 1e-9) continue;
           const p = add(a, scale(unit, (t0 + t1) / 2));
-          const left = floorBeside(l, lAreas, "left", p);
-          const right = floorBeside(r, rAreas, "right", p);
+          const left = floorBeside(l, lAreas, toward.left, p);
+          const right = floorBeside(r, rAreas, toward.right, p);
           if (Math.abs(left.floor - right.floor) <= 1e-6) continue;
           const [upper, lower, lowerSide] =
             left.floor > right.floor
