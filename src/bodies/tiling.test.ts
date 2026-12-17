@@ -1239,3 +1239,163 @@ describe("bodies of unequal thickness tile their junctions", () => {
     expectJunctions(file);
   });
 });
+
+/**
+ * The straight edges of a file's bodies that join two points of the circle of a curved face of the
+ * same outline: a curved face cut short and ended with chords.
+ */
+function chords(file: BuildingFile): string[] {
+  const { walls, bodies } = bodiesFrom(file);
+  const found: string[] = [];
+  for (const body of bodies.bodies) {
+    for (const { outline } of bodyPieces(walls, body)) {
+      for (const edge of outline) {
+        if (edge.shape !== "segment") continue;
+        for (const arc of outline) {
+          if (arc.shape !== "arc") continue;
+          const on = (p: Point) =>
+            Math.abs(distance(p, arc.centre) - arc.radius) < 1e-6;
+          if (on(edge.start) && on(edge.end)) {
+            found.push(`${body.name}: ${edge.start} to ${edge.end}`);
+          }
+        }
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * A round room about the origin with walls of the thickness given, its seam on the +x side, and
+ * any free-standing walls given, with an entrance through a wall of the plot's away from it.
+ */
+function roundRoom(
+  radius: number,
+  thickness: number,
+  walls: Record<string, FreeWall> = {},
+): BuildingFile {
+  const file = fileWith(
+    {
+      spaces: {
+        room: {
+          level: "ground",
+          outline: { circle: [0, 0, radius] },
+          edges: ["round"],
+          ceiling: { kind: "flat", top: 3 },
+        },
+      },
+    },
+    {
+      walls: {
+        entry: along(
+          [
+            [20, 0],
+            [30, 0],
+          ],
+          0.3,
+        ),
+        ...walls,
+      },
+      openings: {
+        gate: {
+          on: "entry",
+          edge: 0,
+          at: 5,
+          width: 0.2,
+          height: 0.5,
+          sill: 0,
+          entrance: true,
+        },
+      },
+    },
+  );
+  const types = file.types as { walls: Record<string, unknown> };
+  types.walls.round = { construction: "masonry", thickness };
+  return file;
+}
+
+describe("the seam of a tight, thick circle", () => {
+  const cases: [string, BuildingFile][] = [
+    ["a circle 1 m across, 0.8 m thick", roundRoom(1, 0.8)],
+    ["a circle 0.6 m across, 0.5 m thick", roundRoom(0.6, 0.5)],
+    [
+      "a circle 1 m across, 0.6 m thick, with a straight wall leaving its seam",
+      roundRoom(1, 0.6, {
+        b: along(
+          [
+            [1, 0],
+            [4, 0],
+          ],
+          0.3,
+        ),
+      }),
+    ],
+    [
+      "a circle 1 m across, 0.6 m thick, with two straight walls leaving its seam",
+      roundRoom(1, 0.6, {
+        b: along(
+          [
+            [1, 0],
+            [4, 2],
+          ],
+          0.2,
+        ),
+        c: along(
+          [
+            [1, 0],
+            [4, -2],
+          ],
+          0.4,
+        ),
+      }),
+    ],
+  ];
+  for (const [name, file] of cases) {
+    test(`${name} tiles its junctions`, () => {
+      expectJunctions(file);
+    });
+
+    test(`${name} keeps its curved faces arcs up to their corners`, () => {
+      expect(chords(file)).toEqual([]);
+    });
+  }
+});
+
+describe("tight and thick curves at a point", () => {
+  const cases: [string, Record<string, FreeWall>][] = [
+    [
+      "a tight arc between two straight walls of other thicknesses",
+      {
+        a: spoke(0, 0.6),
+        b: spoke(120, 0.2),
+        c: spoke(240, 0.8, 0.7, 1.5),
+      },
+    ],
+    [
+      "a tight arc leaving the point the other way round",
+      {
+        a: spoke(0, 0.3),
+        b: spoke(150, 0.5),
+        c: spoke(250, 0.6, -0.7, 1.5),
+      },
+    ],
+    [
+      "two tight arcs and two straight walls of four thicknesses",
+      {
+        a: spoke(0, 0.4),
+        b: spoke(120, 0.8, 0.5, 1.5),
+        c: spoke(180, 0.2),
+        d: spoke(250, 0.6, -0.5, 1.5),
+      },
+    ],
+  ];
+  for (const [name, list] of cases) {
+    test(`${name} tile their junctions`, () => {
+      expectJunctions(wallsAt(list));
+    });
+
+    test(`${name} keep their curved faces arcs up to their corners`, () => {
+      expect(chords(wallsAt(list))).toEqual([]);
+    });
+  }
+});

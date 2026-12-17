@@ -12,7 +12,7 @@ import { edgeToPlot, heightOut } from "../model/frames.ts";
 import { distanceTo, overlap } from "../model/region.ts";
 import type { Area, Shaft } from "../model/types.ts";
 import { allHolders } from "../model/queries.ts";
-import { add, dot, type Point, scale, sub } from "../model/vector.ts";
+import { add, distance, dot, type Point, scale, sub } from "../model/vector.ts";
 import type { PlanSpace } from "../walls/plan.ts";
 import type { Side as StretchSide } from "../walls/types.ts";
 import {
@@ -26,6 +26,7 @@ import {
   beyond,
   type Context,
   hasFloor,
+  holdsAt,
   markBeyond,
   markOf,
   solidAt,
@@ -420,10 +421,13 @@ function makeSunkSides(
         )
         .map(([base]) => base);
       // With no masonry beside, the side stands where a slab or the earth lies beyond the edge.
-      // Across an open span on the plot's outline, the earth's own faces close the area.
-      const hidden =
-        beyond(context, beside, (area.floor + space.floor) / 2).is === "hidden";
-      if (feet.length === 0 && !hidden) continue;
+      // Across an open span on the plot's outline, the earth's own faces close the area, and
+      // across one to a neighbouring space, the risers between their floors do.
+      if (feet.length === 0) {
+        const z = (area.floor + space.floor) / 2;
+        if (beyond(context, beside, z).is !== "hidden") continue;
+        if (opensOnto(context, space, beside, area.floor)) continue;
+      }
       const foot = feet.length > 0 ? Math.min(...feet) : space.floor;
       if (!(foot > area.floor + 1e-6)) continue;
       writeUpright(
@@ -442,6 +446,29 @@ function makeSunkSides(
       );
     }
   }
+}
+
+/**
+ * Whether a point beside a space's clear floor, where no masonry stands, lies in a neighbouring
+ * space of a building whose height overlaps the space's from `low` up: across an open span between
+ * the two, where the risers between their floors stand.
+ */
+function opensOnto(
+  context: Context,
+  space: PlanSpace,
+  p: Point,
+  low: number,
+): boolean {
+  const top = space.ceilingTop ?? Number.POSITIVE_INFINITY;
+  return context.bodies.plan.spaces.some(
+    (s) =>
+      s !== space &&
+      !s.ofPlot &&
+      holdsAt(context, s.outline, p) &&
+      (s.ceilingTop ?? Number.POSITIVE_INFINITY) > low + 1e-6 &&
+      Math.min(s.floor, ...areasOf(s, context.lod).map((a) => a.floor)) <
+        top - 1e-6,
+  );
 }
 
 /** The distances along a segment, from `a` in direction `along`, at which a ring meets it. */
@@ -586,7 +613,10 @@ function boxesOverlap(
   );
 }
 
-/** The riser on each open edge between two floors at different heights. */
+/**
+ * The riser on each open edge between two floors at different heights, divided where the floor
+ * areas either side meet the edge, each part running between the floors beside it there.
+ */
 function makeRisers(context: Context, shell: Shell): void {
   const { plan, walls, interiors } = context.bodies;
   for (const stretch of walls.stretches) {
@@ -601,13 +631,39 @@ function makeRisers(context: Context, shell: Shell): void {
       const l = plan.spaceById.get(band.left);
       const r = plan.spaceById.get(band.right);
       if (l === undefined || r === undefined) continue;
-      if (Math.abs(l.floor - r.floor) <= 1e-6) continue;
-      const [high, low, lowSide]: [PlanSpace, PlanSpace, StretchSide] =
-        l.floor > r.floor ? [l, r, "right"] : [r, l, "left"];
+      const lAreas = areasOf(l, context.lod);
+      const rAreas = areasOf(r, context.lod);
+      if (
+        Math.abs(l.floor - r.floor) <= 1e-6 &&
+        lAreas.length === 0 &&
+        rAreas.length === 0
+      ) {
+        continue;
+      }
+      const high = l.floor >= r.floor ? l : r;
       const slice = sliceAt(interiors.get(high.id), high.floor + 1e-4);
       if (slice === undefined) continue;
       const ring = outlinePoints(slice.outline, context.lod);
-      const towards = across(stretch, stretch.edge.length / 2, lowSide);
+      const middle = stretch.edge.length / 2;
+      const toward = {
+        left: across(stretch, middle, "left"),
+        right: across(stretch, middle, "right"),
+      };
+      // The floor on one side of the edge at a point on it: that of an area there, or the space's.
+      const floorBeside = (
+        space: PlanSpace,
+        areas: PlanArea[],
+        side: StretchSide,
+        p: Point,
+      ) => {
+        const area = areaAt(areas, add(p, scale(toward[side], 0.005)));
+        return {
+          floor: area?.floor ?? space.floor,
+          area,
+          surface: area?.area.surface ?? surfaceOf(space),
+          space,
+        };
+      };
       for (let i = 0; i < ring.length; i++) {
         const a = ring[i] as Point;
         const b = ring[(i + 1) % ring.length] as Point;
@@ -616,22 +672,49 @@ function makeRisers(context: Context, shell: Shell): void {
           distanceTo(stretch.edge, b) > 1e-4
         )
           continue;
-        const along = stationAt(stretch.edge, stretch.edge.length / 2).tangent;
+        const along = stationAt(stretch.edge, middle).tangent;
         if (Math.abs(dot(sub(b, a), along)) <= 1e-9) continue;
-        writeUpright(
-          shell,
-          {
-            buffer: `surface:${surfaceOf(high)}`,
-            feature: high.id,
-            part: "riser",
-            side: markOf(context, low.id),
-          },
-          a,
-          b,
-          low.floor,
-          high.floor,
-          towards,
-        );
+        // The edge divides wherever an area's outline on either side meets it.
+        const length = distance(a, b);
+        const unit = scale(sub(b, a), 1 / length);
+        const stops = [0, length];
+        for (const area of [...lAreas, ...rAreas]) {
+          stops.push(...crossings(a, unit, length, area.ring));
+        }
+        stops.sort((x, y) => x - y);
+        for (let k = 0; k + 1 < stops.length; k++) {
+          const t0 = stops[k] as number;
+          const t1 = stops[k + 1] as number;
+          if (t1 - t0 <= 1e-9) continue;
+          const p = add(a, scale(unit, (t0 + t1) / 2));
+          const left = floorBeside(l, lAreas, "left", p);
+          const right = floorBeside(r, rAreas, "right", p);
+          if (Math.abs(left.floor - right.floor) <= 1e-6) continue;
+          const [upper, lower, lowerSide] =
+            left.floor > right.floor
+              ? [left, right, "right" as const]
+              : [right, left, "left" as const];
+          // A riser takes the surface of the higher floor. Where an area sinks below the lower floor
+          // beside it, the face is that area's side, as a sump's is.
+          const sunk =
+            lower.area !== undefined && lower.floor < lower.space.floor - 1e-6;
+          writeUpright(
+            shell,
+            {
+              buffer: `surface:${upper.surface}`,
+              feature: sunk
+                ? (lower.area as PlanArea).area.id
+                : (upper.area?.area.id ?? upper.space.id),
+              part: sunk || upper.area !== undefined ? "area" : "riser",
+              side: markOf(context, lower.space.id),
+            },
+            add(a, scale(unit, t0)),
+            add(a, scale(unit, t1)),
+            lower.floor,
+            upper.floor,
+            toward[lowerSide],
+          );
+        }
       }
     }
   }

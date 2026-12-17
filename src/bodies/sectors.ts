@@ -8,9 +8,10 @@
  *
  * Every strip and every running back is convex with the point on its boundary, so along each ray
  * from the point they cover one length, from the point out. A wall's end runs through the outer
- * ends of those lengths across its sector. A strip runs no further than the end of its stretch, and
- * a running back no further than where it is cut off. A curved strip is taken as a run of short four-sided
- * pieces with their corners on its faces, among them each point where a divider meets a face.
+ * ends of those lengths across its sector. A strip runs no further than the end of its stretch, a
+ * curved one no further than half a turn about its centre, and a running back no further than
+ * where it is cut off. A curved strip is taken as a run of short four-sided pieces with their
+ * corners on its faces, among them each point where a divider meets a face.
  */
 
 import { type Edge, stationAt } from "../model/edges.ts";
@@ -117,7 +118,14 @@ function stripPieces(
     ];
   }
   const longest = Math.max(left.length, right.length);
-  const span = Math.min(1, reach / Math.min(left.length, right.length));
+  // A curved strip runs no further than half a turn about its centre. Further round, it comes
+  // back past the point, over the strip of the wall that leaves the point the other way, as where
+  // a tight circle closes on itself.
+  const span = Math.min(
+    1,
+    reach / Math.min(left.length, right.length),
+    Math.PI / Math.abs(left.sweep),
+  );
   const steps = Math.min(
     MAX_STEPS,
     Math.max(1, Math.ceil((span * longest) / ARC_STEP)),

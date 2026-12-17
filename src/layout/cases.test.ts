@@ -184,6 +184,7 @@ function overCellar(
         w: { construction: "masonry.rubble", thickness: 0.5 },
         "frame-3": { construction: "timber-frame", thickness: 0.03 },
         "frame-5": { construction: "timber-frame", thickness: 0.05 },
+        thick: { construction: "masonry.rubble", thickness: 0.8 },
       },
     },
     buildings: {
@@ -906,35 +907,67 @@ describe("floor areas", () => {
       expect(onEdge).toEqual([]);
     });
 
-    test("close a sump that runs to an open edge between two cellars", () => {
-      const model = modelOf(
-        overCellar(square, [3, 3], {
-          cellar: {
-            edges: [null, "open", null, null],
-            areas: {
-              sump: { outline: { rect: [3.5, 1, 1.5, 2] }, rise: -0.6 },
+    describe("running to an open edge between two cellars", () => {
+      const model = (floor?: number) =>
+        modelOf(
+          overCellar(square, [3, 3], {
+            cellar: {
+              edges: [null, "open", null, null],
+              areas: {
+                sump: { outline: { rect: [3.5, 1, 1.5, 2] }, rise: -0.6 },
+              },
             },
-          },
-          room: { outline: { rect: [0, 0, 8, 4] } },
-          spaces: {
-            cellar2: {
-              level: "cellar",
-              surface: "earth",
-              outline: { rect: [5, 0, 3, 4] },
-              edges: [null, null, null, "open"],
-              ceiling: { kind: "flat", top: { level: "ground", offset: -0.3 } },
+            room: { outline: { rect: [0, 0, 8, 4] } },
+            spaces: {
+              cellar2: {
+                level: "cellar",
+                surface: "earth",
+                outline: { rect: [5, 0, 3, 4] },
+                edges: [null, null, null, "open"],
+                ceiling: {
+                  kind: "flat",
+                  top: { level: "ground", offset: -0.3 },
+                },
+                floor,
+              },
             },
-          },
-        }),
-      );
-      closed(model);
-      // The side on the open edge stands under the neighbouring cellar's floor, 2 m by 0.6 m.
-      const { layout } = layOutAsFarAsBuilt(model, "full");
-      const onEdge = faces(
-        layout,
-        (p) => p.feature === "sump" && p.part === "area",
-      ).filter((f) => f.corners.every((c) => Math.abs(c[0] - 8) < 1e-6));
-      expect(total(onEdge)).toBeCloseTo(2 * 0.6, 4);
+          }),
+        );
+      /** The faces on the open edge, between the cellars. */
+      const onEdge = (floor?: number) =>
+        faces(
+          layOutAsFarAsBuilt(model(floor), "full").layout,
+          (p) => p.part === "area" || p.part === "riser",
+        ).filter((f) => f.corners.every((c) => Math.abs(c[0] - 8) < 1e-6));
+
+      test("close whatever the neighbouring cellar's floor", () => {
+        for (const floor of [undefined, -2.8, -3.5]) closed(model(floor));
+      });
+
+      test("have the sump's side under a neighbouring floor as low as the cellar's", () => {
+        // The sump's side stands under the neighbour's floor along the sump's 2 m, 0.6 m deep.
+        const edge = onEdge();
+        expect(total(edge)).toBeCloseTo(2 * 0.6, 4);
+        expect(edge.every((f) => f.normal[0] < -0.99)).toBe(true);
+      });
+
+      test("have the sump's side and a riser above a neighbouring floor between the two", () => {
+        // The neighbour's floor is at -2.8: the sump's side runs 0.3 m up to it along the sump's
+        // 2 m, and the riser 0.3 m from it to the cellar's floor along the rest of the 3.5 m.
+        const edge = onEdge(-2.8);
+        const sump = edge.filter((f) => f.normal[0] < -0.99);
+        const riser = edge.filter((f) => f.normal[0] > 0.99);
+        expect(total(sump)).toBeCloseTo(2 * 0.3, 4);
+        expect(total(riser)).toBeCloseTo(1.5 * 0.3, 4);
+      });
+
+      test("have risers up to the sump's floor and the cellar's over a lower neighbouring floor", () => {
+        // The neighbour's floor is at -3.5: the riser runs 0.4 m up to the sump's floor along the
+        // sump's 2 m, and 1 m up to the cellar's floor along the rest of the 3.5 m.
+        const edge = onEdge(-3.5);
+        expect(edge.every((f) => f.normal[0] > 0.99)).toBe(true);
+        expect(total(edge)).toBeCloseTo(2 * 0.4 + 1.5 * 1, 4);
+      });
     });
 
     test("close when round, at both levels of detail", () => {
@@ -995,6 +1028,20 @@ describe("a round room over a round cellar", () => {
         );
         expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
       }
+    }
+  });
+
+  test("is closed at its seam when small and thick-walled", () => {
+    const tight = { outline: { circle: [2, 2, 1] }, edges: ["thick"] };
+    const model = modelOf(
+      overCellar({ rect: [0, 0, 12, 12] }, [3, 3], {
+        cellar: tight,
+        room: tight,
+      }),
+    );
+    for (const lod of ["full", "reduced"] as const) {
+      const { layout } = layOutAsFarAsBuilt(model, lod);
+      expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
     }
   });
 
