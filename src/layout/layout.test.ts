@@ -256,6 +256,206 @@ describe("the house's shell", () => {
     expect(faces).toBeGreaterThan(0);
   });
 
+  describe("takes the corners at each end of a party wall into its far face", () => {
+    // Where a party wall meets a wall that turns away from it, the faces in the corner beyond the
+    // party wall's own face are written as its far face and belong to it, so that a view that hides
+    // the other wall leaves them. `on` picks the faces in and beside the far face, and `party`
+    // the party walls.
+    const expectFarFaces = (
+      layout: Layout,
+      party: (feature: string) => boolean,
+      on: (normal: Vec3, corners: [Vec3, Vec3, Vec3]) => boolean,
+    ) => {
+      const far = (piece: Piece) =>
+        piece.part === "party" && party(piece.feature);
+      const others = area(
+        layout,
+        (piece, normal, corners) =>
+          piece.part !== "earth" && !far(piece) && on(normal, corners),
+      );
+      expect(others).toBe(0);
+      expect(
+        area(
+          layout,
+          (piece, normal, corners) => far(piece) && on(normal, corners),
+        ),
+      ).toBeGreaterThan(0);
+    };
+    const onSides = (normal: Vec3, corners: [Vec3, Vec3, Vec3]) =>
+      (facing(normal, [-1, 0, 0]) || facing(normal, [1, 0, 0])) &&
+      corners.every((c) => near(c[0], 0) || near(c[0], 6));
+    const housePartyWalls = (feature: string) =>
+      /^(cellar|hall|kitchen|front-chamber|back-chamber):[13]\b/.test(feature);
+
+    test("in the house", () => {
+      expectFarFaces(houseLayout, housePartyWalls, onSides);
+    });
+
+    test("where the house's cellar runs under the kitchen alone", () => {
+      // The cellar's front wall meets the party walls below the hall, so its corners there lie
+      // between the hall's earth and the party walls' far faces.
+      const halfCellar = structuredClone(house);
+      halfCellar.buildings.house.spaces.cellar.outline.rect = [0, 5, 5.5, 3.5];
+      expectFarFaces(
+        layOut(modelOf(halfCellar), "full"),
+        housePartyWalls,
+        onSides,
+      );
+    });
+
+    test("below an ordinary wall that carries the party wall's line on above ground", () => {
+      // A cellar rises through the ground floor, with a party wall at x = 6, and a ground-floor room
+      // in front of it has an ordinary wall there, under a first floor with a party wall along both.
+      // Below ground, the cellar's front wall turns away from the party wall, and nothing carries it
+      // on.
+      const file = {
+        version: 1,
+        id: "tall-front",
+        types: {
+          walls: {
+            brick: { construction: "masonry.brick", thickness: 0.5 },
+            party: {
+              construction: "masonry.brick",
+              thickness: 0.5,
+              party: true,
+            },
+          },
+        },
+        defaults: { wall: "brick", partition: "brick", surface: "timber" },
+        plot: {
+          outline: { rect: [0, 0, 6, 16] },
+          frontage: [0],
+          surface: "earth",
+          levels: { street: 0 },
+        },
+        buildings: {
+          house: {
+            origin: [0.25, 0.25],
+            levels: { basement: -2.3, ground: 0.2, first: 3.0, eaves: 5.4 },
+            spaces: {
+              tall: {
+                level: "basement",
+                outline: { rect: [0, 3.5, 5.5, 5] },
+                edges: [null, "party", null, null],
+                ceiling: {
+                  kind: "flat",
+                  top: { level: "first", offset: -0.25 },
+                },
+                surface: "earth",
+              },
+              front: {
+                level: "ground",
+                outline: { rect: [0, 0, 5.5, 3.5] },
+                ceiling: {
+                  kind: "flat",
+                  top: { level: "first", offset: -0.25 },
+                },
+              },
+              upper: {
+                level: "first",
+                outline: { rect: [0, 0, 5.5, 8.5] },
+                edges: [null, "party", null, null],
+                ceiling: "roof",
+              },
+            },
+            roofs: {
+              roof: {
+                kind: "flat.lead",
+                outline: { rect: [0, 0, 5.5, 8.5] },
+                eaves: "eaves",
+              },
+            },
+            openings: {
+              door: {
+                on: "front",
+                edge: 0,
+                at: 2,
+                width: 0.9,
+                height: 2,
+                kind: "door.plank",
+                entrance: true,
+              },
+            },
+          },
+        },
+      };
+      expectFarFaces(
+        layOut(modelOf(file), "full"),
+        (feature) => feature === "tall:1",
+        (normal, corners) =>
+          facing(normal, [1, 0, 0]) &&
+          corners.every((c) => near(c[0], 6) && c[2] < -0.1 + 1e-4),
+      );
+    });
+
+    test("at the ends of a curved party wall", () => {
+      // The party wall bows out to the east between straight front and back walls. Its far face and
+      // the corners at its ends are the only faces east of x = 5.4 that face east, other than the
+      // earth's.
+      const outline = {
+        points: [
+          [0, 0],
+          [5, 0, 0.6],
+          [5, 6],
+          [0, 6],
+        ],
+      };
+      const file = {
+        version: 1,
+        id: "curved",
+        types: {
+          walls: {
+            brick: { construction: "masonry.brick", thickness: 0.5 },
+            party: {
+              construction: "masonry.brick",
+              thickness: 0.5,
+              party: true,
+            },
+          },
+        },
+        defaults: { wall: "brick", surface: "timber" },
+        plot: {
+          outline: { rect: [0, 0, 8, 12] },
+          frontage: [0],
+          surface: "earth",
+          levels: { street: 0 },
+        },
+        buildings: {
+          a: {
+            origin: [0.25, 0.25],
+            levels: { ground: 0, eaves: 3 },
+            spaces: {
+              room: {
+                level: "ground",
+                outline,
+                edges: [null, "party", null, null],
+                ceiling: "roof",
+              },
+            },
+            roofs: { roof: { kind: "flat.lead", outline, eaves: "eaves" } },
+            openings: {
+              door: {
+                on: "room",
+                edge: 0,
+                at: 2.4,
+                width: 0.9,
+                height: 2,
+                kind: "door.plank",
+                entrance: true,
+              },
+            },
+          },
+        },
+      };
+      expectFarFaces(
+        layOut(modelOf(file), "full"),
+        (feature) => feature === "room:1",
+        (normal, corners) =>
+          normal[0] > 0.5 && corners.every((c) => c[0] > 5.4),
+      );
+    });
+  });
+
   test("leaves out the ground where masonry's top is at ground level", () => {
     // Where the yard wall meets the back wall, the junction's fill below ground level reaches up to
     // it beside the yard wall, from x 5.95 to 6 and y 8.75 to 9.
