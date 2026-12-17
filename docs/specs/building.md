@@ -1106,6 +1106,7 @@ Openings and placements:
 
 - An opening that is off its wall: beyond the ends of its edge, above the wall's top or below its foot, crossed by a roof or a floor, cutting an arcade's openings, or on an open edge with no masonry behind the whole of it.
 - Two openings whose cuts meet, from the same face or from opposite faces, or an opening that overlaps an attached support.
+- An opening whose hole meets a floor area whose floor stands above the hole's sill.
 - An `inset` greater than the wall's thickness, of 0 with a `front`, or of the whole thickness with a `back`.
 - An entrance that is a recess, or a building's entrance whose inward side is not a space of the building or whose outward side is.
 - A precinct with no entrance: the plot holds none, and no entrance of a building counts as one.

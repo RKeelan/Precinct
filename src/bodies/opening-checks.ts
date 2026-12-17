@@ -4,6 +4,7 @@
  * - an opening off its wall: beyond the ends of its edge, not clear of the wall's ends, crossed by
  *   a roof or a floor, cutting an arcade's openings, or on an open edge with no masonry behind the
  *   whole of it;
+ * - an opening whose hole meets a floor area whose floor stands above the hole's sill on that face;
  * - two openings whose cuts meet, from the same face or from opposite faces;
  * - an opening that overlaps an attached support;
  * - a recess depth or an inset against a thickness the edge entry does not state.
@@ -16,6 +17,7 @@
  */
 
 import { pathEdges, stationAt } from "../model/edges.ts";
+import { edgeToPlot } from "../model/frames.ts";
 import { checkThickness, statedThickness } from "../model/checks.ts";
 import { allHolders } from "../model/queries.ts";
 import { overlap } from "../model/region.ts";
@@ -224,6 +226,9 @@ function checkPlaced(layout: Layout, p: Placed): void {
   if (crossed(layout, p)) report("a floor or a roof crosses the opening");
   if (cutsArcade(layout, p))
     report("the opening cuts the openings of the arcade on its edge");
+  if (blockedByArea(layout, p)) {
+    report("a floor area stands above the opening's sill");
+  }
   if (statedThickness(p.holder, opening) === undefined && p.thickness > 0) {
     checkThickness(opening, p.thickness, layout.report);
   }
@@ -306,6 +311,56 @@ function crossed(layout: Layout, p: Placed): boolean {
           return true;
         }
       }
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether a face the hole opens on meets a floor area, just beyond the face, whose floor stands
+ * above the hole's sill on that face.
+ */
+function blockedByArea(layout: Layout, p: Placed): boolean {
+  if (p.masonry) return false;
+  const { opening } = p;
+  const { tangent } = stationAt(p.stretch.edge, p.spot.at);
+  const along = scale(tangent, Math.max(0, p.half - TOLERANCE));
+  const toLeft = left(tangent);
+  const [from, to] = depths(p);
+  const half = p.thickness / 2;
+  // Each face the hole opens on, as the side of the stretch it faces and that face's sill.
+  const faces: { side: Side; sill: number }[] = [
+    { side: p.front, sill: p.sill - (opening.front?.drop ?? 0) },
+  ];
+  if (from <= TOLERANCE && to >= p.thickness - TOLERANCE) {
+    faces.push({
+      side: opposite(p.front),
+      sill: p.sill - (opening.back?.drop ?? 0),
+    });
+  }
+  for (const face of faces) {
+    const sign = face.side === "left" ? 1 : -1;
+    const at = (o: number) => add(p.centre, scale(toLeft, sign * o));
+    const strip = pathEdges(
+      [
+        sub(at(half), along),
+        add(at(half), along),
+        add(at(half + BEYOND), along),
+        sub(at(half + BEYOND), along),
+      ],
+      true,
+    );
+    const id = standingAt(p.stretch, p.spot.at, face.sill + TOLERANCE)?.[
+      face.side
+    ];
+    const space = id === undefined ? undefined : layout.plan.spaceById.get(id);
+    if (space === undefined) continue;
+    for (const area of space.space.areas.values()) {
+      if (area.floor + space.datum <= face.sill + TOLERANCE) continue;
+      const outline = area.outline.edges.map((e) =>
+        edgeToPlot(space.holder.frame, e),
+      );
+      if (overlap(strip, outline)) return true;
     }
   }
   return false;

@@ -1,0 +1,509 @@
+import { describe, expect, test } from "bun:test";
+import { validateBytes } from "gltf-validator";
+import church from "../../examples/parish-church.building.json";
+import house from "../../examples/house.building.json";
+import { parseBuilding } from "../format/parse.ts";
+import { writeGltf } from "../gltf/index.ts";
+import type {
+  CoursePlacement,
+  Layout,
+  Look,
+  MeshData,
+  OpeningPlacement,
+  Piece,
+  Placement,
+  RailingPlacement,
+  Vec3,
+} from "../look.ts";
+import plain from "../looks/plain/index.ts";
+import { checkMesh, checkPieces } from "../mesh/data.ts";
+import { resolve } from "../model/resolve.ts";
+import type { BuildingModel } from "../model/types.ts";
+import { build, buildLayout } from "./build.ts";
+import { layOut, layOutAsFarAsBuilt, UnbuiltError } from "./index.ts";
+import { seedOf } from "./placements.ts";
+
+function modelOf(json: unknown): BuildingModel {
+  const parsed = parseBuilding(json);
+  if (!parsed.ok) throw new Error("the example does not parse");
+  const resolved = resolve(parsed.file);
+  if (!resolved.ok) throw new Error("the example does not resolve");
+  return resolved.building;
+}
+
+const houseModel = modelOf(house);
+const houseLayout = layOut(houseModel, "full");
+
+/** The triangles of a piece, as their corners and the normal of their first corner. */
+function trianglesOf(
+  buffers: Record<string, MeshData>,
+  piece: Piece,
+): { corners: [Vec3, Vec3, Vec3]; normal: Vec3 }[] {
+  const buffer = buffers[piece.material] as MeshData;
+  const vertex = (array: Float32Array, v: number): Vec3 => [
+    array[3 * v] as number,
+    array[3 * v + 1] as number,
+    array[3 * v + 2] as number,
+  ];
+  const triangles = [];
+  for (let i = piece.start; i < piece.start + piece.count; i += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => buffer.indices[i + k] as number) as [
+      number,
+      number,
+      number,
+    ];
+    triangles.push({
+      corners: [
+        vertex(buffer.positions, a),
+        vertex(buffer.positions, b),
+        vertex(buffer.positions, c),
+      ] as [Vec3, Vec3, Vec3],
+      normal: vertex(buffer.normals, a),
+    });
+  }
+  return triangles;
+}
+
+function areaOf([a, b, c]: [Vec3, Vec3, Vec3]): number {
+  const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+  return (
+    Math.hypot(
+      (u[1] as number) * (v[2] as number) - (u[2] as number) * (v[1] as number),
+      (u[2] as number) * (v[0] as number) - (u[0] as number) * (v[2] as number),
+      (u[0] as number) * (v[1] as number) - (u[1] as number) * (v[0] as number),
+    ) / 2
+  );
+}
+
+/** The area of the shell's faces that match a test, by piece and by the normal of each triangle. */
+function area(
+  layout: Pick<Layout, "buffers" | "pieces">,
+  matches: (piece: Piece, normal: Vec3, corners: [Vec3, Vec3, Vec3]) => boolean,
+): number {
+  let total = 0;
+  for (const piece of layout.pieces) {
+    for (const { corners, normal } of trianglesOf(layout.buffers, piece)) {
+      if (matches(piece, normal, corners)) total += areaOf(corners);
+    }
+  }
+  return total;
+}
+
+const near = (a: number, b: number) => Math.abs(a - b) < 1e-4;
+const facing = (n: Vec3, [x, y, z]: Vec3) =>
+  near(n[0], x) && near(n[1], y) && near(n[2], z);
+
+function placement<T extends Placement>(layout: Layout, feature: string): T {
+  const found = layout.placements.find((p) => p.feature === feature);
+  if (found === undefined) throw new Error(`no placement for ${feature}`);
+  return found as T;
+}
+
+describe("the house's shell", () => {
+  test("is built whole, with every triangle in exactly one piece", () => {
+    expect(checkPieces(houseLayout)).toEqual([]);
+    for (const buffer of Object.values(houseLayout.buffers)) {
+      expect(checkMesh(buffer)).toEqual([]);
+    }
+  });
+
+  test("names each buffer for what gives its faces their material", () => {
+    expect(Object.keys(houseLayout.buffers).sort()).toEqual([
+      "ceiling",
+      "construction:masonry.brick",
+      "construction:timber-frame",
+      "surface:earth",
+      "surface:stone.cobbles",
+      "surface:stone.flags",
+      "surface:timber",
+    ]);
+  });
+
+  test("cuts the front door and the hall window out of the front wall's face", () => {
+    // The face runs 6 m along the front and 2.75 m up to the first floor's band.
+    const face = area(
+      houseLayout,
+      (piece, normal) =>
+        piece.feature === "hall:0" &&
+        piece.part === "wall" &&
+        piece.side === "outside" &&
+        facing(normal, [0, -1, 0]),
+    );
+    expect(face).toBeCloseTo(6 * 2.75 - 0.9 * 2 - 1 * 1.2, 6);
+  });
+
+  test("lines each hole with reveals the size of its sides, marked by the side of the filling", () => {
+    const reveal = (side: string) =>
+      area(
+        houseLayout,
+        (piece) =>
+          piece.feature === "front-door" &&
+          piece.part === "reveal" &&
+          piece.side === side,
+      );
+    // Jambs, head and sill, through a wall 0.5 m thick with the filling half-way.
+    const half = (2 + 2 + 0.9 + 0.9) * 0.25;
+    expect(reveal("outside")).toBeCloseTo(half, 6);
+    expect(reveal("inside")).toBeCloseTo(half, 6);
+  });
+
+  test("lines a recess with its sides and back, all facing the room", () => {
+    const back = area(
+      houseLayout,
+      (piece, normal) =>
+        piece.feature === "kitchen-fireplace" && facing(normal, [-1, 0, 0]),
+    );
+    expect(back).toBeCloseTo(1.2 * 1.3, 6);
+    expect(
+      houseLayout.pieces
+        .filter((p) => p.feature === "kitchen-fireplace")
+        .every((p) => p.side === "inside"),
+    ).toBe(true);
+  });
+
+  test("lays floors and flat ceilings over the clear interiors, cut for the stairwell", () => {
+    const floor = (feature: string) =>
+      area(
+        houseLayout,
+        (piece, normal) =>
+          piece.feature === feature &&
+          piece.part === "floor" &&
+          facing(normal, [0, 0, 1]),
+      );
+    const ceiling = (feature: string) =>
+      area(
+        houseLayout,
+        (piece, normal) =>
+          piece.feature === feature &&
+          piece.part === "ceiling" &&
+          facing(normal, [0, 0, -1]),
+      );
+    const stairwell = 0.9 * 3;
+    expect(floor("cellar")).toBeCloseTo(5 * 8, 6);
+    expect(ceiling("cellar")).toBeCloseTo(5 * 8 - stairwell, 6);
+    expect(floor("hall")).toBeCloseTo(5 * 4.675 - stairwell, 5);
+    expect(ceiling("hall")).toBeCloseTo(5 * 4.675 - stairwell, 5);
+    expect(floor("front-chamber")).toBeCloseTo(5 * 4.675 - stairwell, 5);
+  });
+
+  test("lines the stairwell's cuts through the slabs, facing into the shaft", () => {
+    const cuts = houseLayout.pieces.filter(
+      (p) => p.feature === "stairwell" && p.part === "cut",
+    );
+    expect(cuts.length).toBeGreaterThan(0);
+    expect(cuts.every((p) => p.material === "ceiling")).toBe(true);
+  });
+
+  test("marks the faces of the enclosed rooms inside and the ground and outer faces outside", () => {
+    const sides = (part: string) =>
+      new Set(
+        houseLayout.pieces.filter((p) => p.part === part).map((p) => p.side),
+      );
+    expect(sides("ground")).toEqual(new Set(["outside"]));
+    expect(sides("ceiling")).toEqual(new Set(["inside"]));
+    const yard = houseLayout.pieces.filter((p) => p.feature === "yard");
+    expect(yard.every((p) => p.side === "outside")).toBe(true);
+    const chamber = houseLayout.pieces.filter(
+      (p) => p.feature === "front-chamber" && p.part === "floor",
+    );
+    expect(chamber.every((p) => p.side === "inside")).toBe(true);
+  });
+
+  test("lays the shell's texture coordinates out in metres", () => {
+    const ground = houseLayout.pieces.find((p) => p.part === "ground") as Piece;
+    const buffer = houseLayout.buffers[ground.material] as MeshData;
+    const v = buffer.indices[ground.start] as number;
+    expect(buffer.uvs[2 * v]).toBeCloseTo(buffer.positions[3 * v] as number, 5);
+    expect(buffer.uvs[2 * v + 1]).toBeCloseTo(
+      buffer.positions[3 * v + 1] as number,
+      5,
+    );
+  });
+});
+
+describe("the house's placements", () => {
+  test("place the front door on the wall's front face at the middle of its sill", () => {
+    const door = placement<OpeningPlacement>(houseLayout, "front-door");
+    expect(door).toMatchObject({
+      group: "opening",
+      kind: "door",
+      variant: "plank",
+      seed: seedOf("front-door"),
+      frame: { origin: [2.25, 0, 0.2], rotation: 0 },
+      dimensions: { width: 0.9, height: 2, leaves: 1 },
+      bounds: { min: [-0.45, 0, 0], max: [0.45, 0.5, 2] },
+      side: "outside",
+      back: "inside",
+    });
+    expect(door.hole).toMatchObject({
+      head: "flat",
+      inset: 0.25,
+      depth: 0.5,
+      through: true,
+    });
+  });
+
+  test("turn a recess to face its room and give it no back", () => {
+    const fireplace = placement<OpeningPlacement>(
+      houseLayout,
+      "kitchen-fireplace",
+    );
+    expect(fireplace.frame).toEqual({ origin: [5.5, 7, 0.2], rotation: 270 });
+    expect(fireplace.hole.through).toBe(false);
+    expect(fireplace.hole.back).toBeUndefined();
+    expect(fireplace.back).toBeUndefined();
+  });
+
+  test("set a fixture on the roof at the roof's surface", () => {
+    const chimney = placement(houseLayout, "chimney-stack");
+    expect(chimney.frame.origin[2]).toBeCloseTo(5.7, 6);
+    expect(chimney.side).toBe("outside");
+  });
+
+  test("give each floor the stairwell cuts a railing, with the shaft on the right of its runs", () => {
+    const railings = houseLayout.placements.filter(
+      (p): p is RailingPlacement => p.group === "construction",
+    );
+    expect(railings).toHaveLength(2);
+    const shaft = [...houseModel.buildings.values()]
+      .flatMap((b) => [...b.shafts.values()])
+      .find((s) => s.id === "stairwell");
+    const xs = shaft?.outline.edges.map((e) => e.start[0]) ?? [];
+    const ys = shaft?.outline.edges.map((e) => e.start[1]) ?? [];
+    const inShaft = (x: number, y: number) =>
+      x > Math.min(...xs) &&
+      x < Math.max(...xs) &&
+      y > Math.min(...ys) &&
+      y < Math.max(...ys);
+    for (const railing of railings) {
+      for (const run of railing.runs) {
+        for (let i = 0; i + 1 < run.foot.length; i++) {
+          const a = run.foot[i] as Vec3;
+          const b = run.foot[i + 1] as Vec3;
+          const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          const right = [(b[1] - a[1]) / length, -(b[0] - a[0]) / length] as [
+            number,
+            number,
+          ];
+          const x = (a[0] + b[0]) / 2 + right[0] * 0.1;
+          const y = (a[1] + b[1]) / 2 + right[1] * 0.1;
+          expect(inShaft(x, y)).toBe(true);
+        }
+      }
+    }
+  });
+
+  test("hold every kind the house uses", () => {
+    const groups = new Set(
+      houseLayout.placements.map((p) => `${p.group} ${p.kind}`),
+    );
+    expect([...groups].sort()).toEqual([
+      "ceiling flat",
+      "construction railing",
+      "fixture bed",
+      "fixture cask",
+      "fixture chimney",
+      "fixture fire",
+      "fixture table",
+      "fixture well",
+      "opening door",
+      "opening fireplace",
+      "opening window",
+      "roof pitched",
+      "stair flight",
+    ]);
+  });
+
+  test("cover the roof's outline with its facets", () => {
+    const roof = placement(houseLayout, "house-roof");
+    if (
+      roof.group !== "roof" ||
+      roof.kind === "dormer" ||
+      roof.kind === "parapet"
+    ) {
+      throw new Error("not a roof");
+    }
+    const planArea = (points: readonly (readonly number[])[]) => {
+      let sum = 0;
+      points.forEach((p, i) => {
+        const q = points[(i + 1) % points.length] as number[];
+        sum +=
+          (p[0] as number) * (q[1] as number) -
+          (q[0] as number) * (p[1] as number);
+      });
+      return sum / 2;
+    };
+    const covered = roof.facets.reduce((sum, f) => sum + planArea(f.points), 0);
+    expect(covered).toBeCloseTo(planArea(roof.outline), 6);
+    expect(roof.facets.flatMap((f) => f.edges)).toContain("ridge");
+  });
+});
+
+describe("seeds", () => {
+  test("are the 32-bit FNV-1a hash of the feature", () => {
+    expect(seedOf("")).toBe(0x811c9dc5);
+    expect(seedOf("a")).toBe(0xe40c292c);
+  });
+});
+
+describe("building the house with the plain look", () => {
+  const model = build(houseModel, plain, "full");
+
+  test("misses no kind and keeps every triangle in exactly one piece", () => {
+    expect(model.missing).toEqual([]);
+    expect(checkPieces(model)).toEqual([]);
+    for (const buffer of Object.values(model.buffers)) {
+      expect(checkMesh(buffer)).toEqual([]);
+    }
+    expect(Object.keys(model.materials).sort()).toEqual(
+      Object.keys(model.buffers).sort(),
+    );
+  });
+
+  test("writes a binary glTF file that the Khronos validator accepts", async () => {
+    const bytes = await writeGltf(model, {});
+    const report = await validateBytes(bytes, { format: "glb", maxIssues: 0 });
+    expect(report.issues.numErrors).toBe(0);
+    expect(report.issues.numWarnings).toBe(0);
+  });
+});
+
+describe("building with a look that lacks kinds and materials", () => {
+  const bare: Look = {
+    interface: 1,
+    name: "Bare",
+    materials: {
+      masonry: { colour: [0.5, 0.5, 0.5] },
+      earth: { colour: [0.3, 0.2, 0.1] },
+    },
+    kinds: {},
+  };
+  const model = buildLayout(houseLayout, bare);
+
+  test("makes a fallback for each placement and reports its kind as missing", () => {
+    expect(model.missing).toContainEqual({
+      feature: "front-door",
+      kind: "door.plank",
+    });
+    expect(model.missing).toContainEqual({
+      feature: "hall:0",
+      kind: "masonry.brick",
+    });
+    const fallbacks = model.pieces.filter((p) => p.fallback);
+    expect(fallbacks.some((p) => p.feature === "house-roof")).toBe(true);
+    expect(fallbacks.every((p) => p.material === "masonry")).toBe(true);
+    expect(checkPieces(model)).toEqual([]);
+    for (const buffer of Object.values(model.buffers)) {
+      expect(checkMesh(buffer)).toEqual([]);
+    }
+  });
+
+  test("makes nothing in place of a variant of a flat ceiling", () => {
+    expect(
+      model.pieces.some(
+        (p) => p.feature === "hall" && p.part === "ceiling" && p.fallback,
+      ),
+    ).toBe(false);
+  });
+
+  test("gives the shell masonry and earth where the look has no construction or surface", () => {
+    expect(Object.keys(model.buffers).sort()).toEqual(["earth", "masonry"]);
+  });
+});
+
+describe("a look's kind that fails", () => {
+  test("is replaced by the fallback", () => {
+    const look: Look = {
+      ...plain,
+      kinds: {
+        ...plain.kinds,
+        fixture: {
+          ...plain.kinds.fixture,
+          well: {
+            make() {
+              throw new Error("broken");
+            },
+          },
+          table: {
+            make(_, context) {
+              context.outside.masonry?.indices.push(0, 1, 2);
+            },
+          },
+        },
+      },
+    };
+    const model = buildLayout(houseLayout, look);
+    expect(model.missing).toEqual([
+      { feature: "yard-well", kind: "well" },
+      { feature: "kitchen-table", kind: "table" },
+    ]);
+  });
+});
+
+describe("the parish church", () => {
+  const churchModel = modelOf(church);
+
+  test("is not laid out whole, and the error names what is not built", () => {
+    expect(() => layOut(churchModel, "full")).toThrow(UnbuiltError);
+    try {
+      layOut(churchModel, "full");
+    } catch (error) {
+      expect((error as Error).message).toContain(
+        "nave:0: the openings of an arcade and the wall above them",
+      );
+    }
+  });
+
+  const { layout, unbuilt } = layOutAsFarAsBuilt(churchModel, "full");
+
+  test("lays out as far as is built", () => {
+    expect(unbuilt.map((u) => u.feature)).toContain("stair-turret");
+    expect(checkPieces(layout)).toEqual([]);
+    for (const buffer of Object.values(layout.buffers)) {
+      expect(checkMesh(buffer)).toEqual([]);
+    }
+  });
+
+  test("builds with the plain look, missing nothing", () => {
+    const model = buildLayout(layout, plain);
+    expect(model.missing).toEqual([]);
+    expect(checkPieces(model)).toEqual([]);
+  });
+
+  test("encloses the nave, reached only through its doors", () => {
+    const nave = placement(layout, "nave");
+    expect(nave.side).toBe("inside");
+  });
+
+  test("places the arcades' bays, supports and responds", () => {
+    const bay = placement(layout, "nave:0:bay-1");
+    expect(bay).toMatchObject({
+      group: "arcade",
+      kind: "arcade",
+      frame: { rotation: 0 },
+      side: "inside",
+      back: "inside",
+    });
+    expect(placement(layout, "nave:0:line-1")).toMatchObject({
+      group: "support",
+      kind: "column",
+    });
+    expect(placement(layout, "nave:0:line-0")).toMatchObject({
+      group: "support",
+      kind: "pilaster",
+      variant: "respond",
+    });
+  });
+
+  test("runs a course round the tower with the wall on its left", () => {
+    const course = placement<CoursePlacement>(layout, "belfry-string");
+    const [run] = course.runs;
+    let sum = 0;
+    (run as Vec3[]).forEach((p, i, all) => {
+      const q = all[(i + 1) % all.length] as Vec3;
+      sum += p[0] * q[1] - q[0] * p[1];
+    });
+    expect(sum).toBeGreaterThan(0);
+  });
+});

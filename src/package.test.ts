@@ -20,7 +20,13 @@ beforeAll(async () => {
   const stage = join(temp, "package");
   consumer = join(temp, "consumer");
   await mkdir(consumer, { recursive: true });
-  for (const entry of ["package.json", "README.md", "LICENSE", "schema"]) {
+  for (const entry of [
+    "package.json",
+    "README.md",
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.md",
+    "schema",
+  ]) {
     await cp(join(root, entry), join(stage, entry), { recursive: true });
   }
   await $`bun ${join(root, "scripts", "build.ts")} ${join(stage, "dist")}`.quiet();
@@ -147,3 +153,37 @@ test(
   },
   timeout,
 );
+
+test(
+  "the package ships the third-party notices",
+  async () => {
+    const listed = await $`tar -tzf precinct-${packageJson.version}.tgz`
+      .cwd(consumer)
+      .text();
+    expect(listed.split(/\r?\n/)).toContain("package/THIRD-PARTY-NOTICES.md");
+  },
+  timeout,
+);
+
+test("the third-party notices name every package bundled into dist, at its version", async () => {
+  const notices = await Bun.file(join(root, "THIRD-PARTY-NOTICES.md")).text();
+  const bundled = new Set<string>();
+  for (const entry of ["index.ts", "looks/plain/index.ts", "cli.ts"]) {
+    const result = await Bun.build({
+      entrypoints: [join(root, "src", entry)],
+      target: entry === "cli.ts" ? "bun" : "browser",
+      metafile: true,
+    });
+    for (const input of Object.keys(result.metafile?.inputs ?? {})) {
+      const [, after] = input.split("node_modules/");
+      if (after !== undefined) bundled.add(after.split("/")[0] as string);
+    }
+  }
+  expect(bundled.size).toBeGreaterThan(0);
+  for (const name of bundled) {
+    const manifest = await Bun.file(
+      join(root, "node_modules", name, "package.json"),
+    ).json();
+    expect(notices).toContain(`## ${name} ${manifest.version}`);
+  }
+});

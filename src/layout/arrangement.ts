@@ -1,0 +1,413 @@
+/**
+ * Planar arrangements: the faces into which a set of segments divides the plane. The shell's
+ * surfaces are found by dividing a plane along every outline that bears on it, then keeping or
+ * dropping each face by where a point inside it lies, which takes the place of the union,
+ * difference and intersection of polygons.
+ *
+ * Points within `SNAP` of each other are one point, and a point within `SNAP` of a segment lies
+ * on it, so outlines that share edges or touch, as the bodies of walls do, divide the plane
+ * cleanly.
+ */
+
+import type { Point } from "../model/vector.ts";
+import earcut from "earcut";
+
+/** The distance within which points are one. */
+export const SNAP = 1e-6;
+
+/** A polygon: its points in order, without the first repeated at the end. */
+export type Ring = Point[];
+
+/** One face of an arrangement: an outer ring, anticlockwise, and its holes, clockwise. */
+export interface Face {
+  outer: Ring;
+  holes: Ring[];
+  /** The face as triangles, each anticlockwise. */
+  triangles: [Point, Point, Point][];
+  /** A point inside the face, away from its edges. */
+  sample: Point;
+  /** The area within the outer ring, holes included. */
+  area: number;
+}
+
+/**
+ * Triangulates the polygon whose outer ring is `outer`, less `holes`, by ear clipping. The rings
+ * may run either way. Returns triangles as triples of indices into `[...outer, ...holes.flat()]`,
+ * each running anticlockwise.
+ */
+export function triangulate(outer: Point[], holes: Point[][] = []): number[] {
+  const points = [outer, ...holes].flat();
+  const starts: number[] = [];
+  let start = outer.length;
+  for (const hole of holes) {
+    starts.push(start);
+    start += hole.length;
+  }
+  const indices = earcut(points.flat(), starts);
+  for (let i = 0; i + 2 < indices.length; i += 3) {
+    const [a, b, c] = [0, 1, 2].map(
+      (k) => points[indices[i + k] as number] as Point,
+    );
+    if (ringArea([a as Point, b as Point, c as Point]) < 0) {
+      [indices[i + 1], indices[i + 2]] = [
+        indices[i + 2] as number,
+        indices[i + 1] as number,
+      ];
+    }
+  }
+  return indices;
+}
+
+/** Twice the signed area of a ring: positive where it runs anticlockwise. */
+export function ringArea(ring: readonly Point[]): number {
+  let sum = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[j] as Point;
+    const b = ring[i] as Point;
+    sum += a[0] * b[1] - b[0] * a[1];
+  }
+  return sum;
+}
+
+/** Whether a point lies inside a ring, by the crossing rule. A point on its edge may go either way. */
+export function inRing(p: Point, ring: readonly Point[]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i] as Point;
+    const b = ring[j] as Point;
+    if (
+      a[1] > p[1] !== b[1] > p[1] &&
+      p[0] < ((b[0] - a[0]) * (p[1] - a[1])) / (b[1] - a[1]) + a[0]
+    ) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/** Whether a point lies inside a face: in its outer ring and in none of its holes. */
+export function inFace(
+  p: Point,
+  face: { outer: Ring; holes: Ring[] },
+): boolean {
+  return inRing(p, face.outer) && !face.holes.some((h) => inRing(p, h));
+}
+
+/** The segments of the edges of rings. */
+export function ringSegments(rings: readonly Ring[]): [Point, Point][] {
+  const segments: [Point, Point][] = [];
+  for (const ring of rings) {
+    for (let i = 0; i < ring.length; i++) {
+      segments.push([ring[i] as Point, ring[(i + 1) % ring.length] as Point]);
+    }
+  }
+  return segments;
+}
+
+/** The pool of the arrangement's points, which merges points within `SNAP`. */
+class Points {
+  readonly list: Point[] = [];
+  private readonly cells = new Map<string, number[]>();
+  private static readonly CELL = 1e-4;
+
+  private key(x: number, y: number): string {
+    return `${x},${y}`;
+  }
+
+  /** The index of the point, or of a point already within `SNAP` of it. */
+  index(p: Point): number {
+    const cx = Math.floor(p[0] / Points.CELL);
+    const cy = Math.floor(p[1] / Points.CELL);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (const i of this.cells.get(this.key(cx + dx, cy + dy)) ?? []) {
+          const q = this.list[i] as Point;
+          if (Math.hypot(q[0] - p[0], q[1] - p[1]) <= SNAP) return i;
+        }
+      }
+    }
+    const i = this.list.length;
+    this.list.push([p[0], p[1]]);
+    const key = this.key(cx, cy);
+    const cell = this.cells.get(key);
+    if (cell === undefined) this.cells.set(key, [i]);
+    else cell.push(i);
+    return i;
+  }
+}
+
+/** The distance along `a`→`b` of the foot of `p`, and its distance from the line. */
+function project(
+  p: Point,
+  a: Point,
+  b: Point,
+): { along: number; off: number; length: number } {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const length = Math.hypot(dx, dy);
+  const ux = dx / length;
+  const uy = dy / length;
+  const px = p[0] - a[0];
+  const py = p[1] - a[1];
+  return { along: px * ux + py * uy, off: Math.abs(px * uy - py * ux), length };
+}
+
+/** The point where two segments cross away from their ends, if they do. */
+function crossing(a: Point, b: Point, c: Point, d: Point): Point | undefined {
+  const rx = b[0] - a[0];
+  const ry = b[1] - a[1];
+  const sx = d[0] - c[0];
+  const sy = d[1] - c[1];
+  const denominator = rx * sy - ry * sx;
+  const lengths = Math.hypot(rx, ry) * Math.hypot(sx, sy);
+  if (Math.abs(denominator) <= 1e-12 * lengths) return undefined;
+  const qx = c[0] - a[0];
+  const qy = c[1] - a[1];
+  const t = (qx * sy - qy * sx) / denominator;
+  const u = (qx * ry - qy * rx) / denominator;
+  const tEnd = SNAP / Math.hypot(rx, ry);
+  const uEnd = SNAP / Math.hypot(sx, sy);
+  if (t <= tEnd || t >= 1 - tEnd || u <= uEnd || u >= 1 - uEnd) {
+    return undefined;
+  }
+  return [a[0] + t * rx, a[1] + t * ry];
+}
+
+/**
+ * The segments, with every point where one meets another made a point of both, and those that
+ * coincide made one. Returns the pool of points and the segments as pairs of indices.
+ */
+function divide(input: [Point, Point][]): {
+  points: Point[];
+  edges: [number, number][];
+} {
+  const pool = new Points();
+  let edges: [number, number][] = [];
+  for (const [a, b] of input) {
+    const i = pool.index(a);
+    const j = pool.index(b);
+    if (i !== j) edges.push([i, j]);
+  }
+  for (let pass = 0; pass < 4; pass++) {
+    const points = pool.list;
+    const splits = edges.map(() => [] as Point[]);
+    const boxes = edges.map(([i, j]) => {
+      const a = points[i] as Point;
+      const b = points[j] as Point;
+      return [
+        Math.min(a[0], b[0]) - SNAP,
+        Math.min(a[1], b[1]) - SNAP,
+        Math.max(a[0], b[0]) + SNAP,
+        Math.max(a[1], b[1]) + SNAP,
+      ];
+    });
+    const order = edges.map((_, k) => k);
+    order.sort(
+      (x, y) =>
+        ((boxes[x] as number[])[0] as number) -
+        ((boxes[y] as number[])[0] as number),
+    );
+    let changed = false;
+    for (let m = 0; m < order.length; m++) {
+      const e = order[m] as number;
+      const be = boxes[e] as number[];
+      for (let n = m + 1; n < order.length; n++) {
+        const f = order[n] as number;
+        const bf = boxes[f] as number[];
+        if ((bf[0] as number) > (be[2] as number)) break;
+        if (
+          (bf[1] as number) > (be[3] as number) ||
+          (bf[3] as number) < (be[1] as number)
+        ) {
+          continue;
+        }
+        const [ei, ej] = edges[e] as [number, number];
+        const [fi, fj] = edges[f] as [number, number];
+        const a = points[ei] as Point;
+        const b = points[ej] as Point;
+        const c = points[fi] as Point;
+        const d = points[fj] as Point;
+        const onto = (
+          p: number,
+          q: Point,
+          s: Point,
+          t: Point,
+          into: number,
+        ) => {
+          if (p === edges[into]?.[0] || p === edges[into]?.[1]) return;
+          const { along, off, length } = project(q, s, t);
+          if (off <= SNAP && along > SNAP && along < length - SNAP) {
+            (splits[into] as Point[]).push(q);
+            changed = true;
+          }
+        };
+        onto(fi, c, a, b, e);
+        onto(fj, d, a, b, e);
+        onto(ei, a, c, d, f);
+        onto(ej, b, c, d, f);
+        const x = crossing(a, b, c, d);
+        if (x !== undefined) {
+          (splits[e] as Point[]).push(x);
+          (splits[f] as Point[]).push(x);
+          changed = true;
+        }
+      }
+    }
+    if (!changed) break;
+    const next: [number, number][] = [];
+    edges.forEach(([i, j], k) => {
+      const a = points[i] as Point;
+      const b = points[j] as Point;
+      const along = (p: Point) =>
+        (p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1]);
+      const inner = (splits[k] as Point[])
+        .sort((p, q) => along(p) - along(q))
+        .map((p) => pool.index(p));
+      const chain = [i, ...inner, j];
+      for (let n = 1; n < chain.length; n++) {
+        const u = chain[n - 1] as number;
+        const v = chain[n] as number;
+        if (u !== v) next.push([u, v]);
+      }
+    });
+    edges = next;
+  }
+  const seen = new Set<string>();
+  const unique: [number, number][] = [];
+  for (const [i, j] of edges) {
+    const key = i < j ? `${i}:${j}` : `${j}:${i}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push([i, j]);
+  }
+  return { points: pool.list, edges: unique };
+}
+
+/** Removes the edges that lead to a point no other edge meets, until there are none. */
+function prune(count: number, edges: [number, number][]): [number, number][] {
+  let kept = edges;
+  for (;;) {
+    const degree = new Array<number>(count).fill(0);
+    for (const [i, j] of kept) {
+      degree[i] = (degree[i] as number) + 1;
+      degree[j] = (degree[j] as number) + 1;
+    }
+    const next = kept.filter(
+      ([i, j]) => (degree[i] as number) > 1 && (degree[j] as number) > 1,
+    );
+    if (next.length === kept.length) return kept;
+    kept = next;
+  }
+}
+
+/** The faces of the arrangement of segments. */
+export function arrange(segments: [Point, Point][]): Face[] {
+  const divided = divide(segments);
+  const { points } = divided;
+  const edges = prune(points.length, divided.edges);
+  // Half-edges: 2k runs from edges[k][0] to edges[k][1], and 2k + 1 back.
+  const from = (h: number) => (edges[h >> 1] as number[])[h & 1] as number;
+  const to = (h: number) => (edges[h >> 1] as number[])[1 - (h & 1)] as number;
+  const outgoing = new Map<number, number[]>();
+  for (let h = 0; h < 2 * edges.length; h++) {
+    const list = outgoing.get(from(h));
+    if (list === undefined) outgoing.set(from(h), [h]);
+    else list.push(h);
+  }
+  const angle = (h: number) => {
+    const a = points[from(h)] as Point;
+    const b = points[to(h)] as Point;
+    return Math.atan2(b[1] - a[1], b[0] - a[0]);
+  };
+  const place = new Map<number, number>();
+  for (const list of outgoing.values()) {
+    list.sort((x, y) => angle(x) - angle(y));
+    list.forEach((h, k) => {
+      place.set(h, k);
+    });
+  }
+  // The next half-edge round the face on the left: at the end of `h`, the one just clockwise of
+  // the way back.
+  const next = (h: number) => {
+    const back = h ^ 1;
+    const list = outgoing.get(from(back)) as number[];
+    const k = place.get(back) as number;
+    return list[(k - 1 + list.length) % list.length] as number;
+  };
+  const visited = new Set<number>();
+  const cycles: Ring[] = [];
+  for (let h = 0; h < 2 * edges.length; h++) {
+    if (visited.has(h)) continue;
+    const ring: Ring = [];
+    let e = h;
+    while (!visited.has(e)) {
+      visited.add(e);
+      ring.push(points[from(e)] as Point);
+      e = next(e);
+    }
+    cycles.push(ring);
+  }
+  const outers: { ring: Ring; area: number; holes: Ring[] }[] = [];
+  const inners: Ring[] = [];
+  for (const ring of cycles) {
+    const a = ringArea(ring);
+    if (a > 1e-14) outers.push({ ring, area: a, holes: [] });
+    else if (a < -1e-14) inners.push(ring);
+  }
+  outers.sort((x, y) => x.area - y.area);
+  for (const ring of inners) {
+    const probe = beside(ring);
+    const host = outers.find((o) => inRing(probe, o.ring));
+    host?.holes.push(ring);
+  }
+  const faces: Face[] = [];
+  for (const { ring, holes, area } of outers) {
+    const all = [ring, ...holes].flat();
+    const indices = triangulate(ring, holes);
+    const triangles: [Point, Point, Point][] = [];
+    let best = -1;
+    let sample: Point = ring[0] as Point;
+    for (let k = 0; k + 2 < indices.length; k += 3) {
+      const t: [Point, Point, Point] = [
+        all[indices[k] as number] as Point,
+        all[indices[k + 1] as number] as Point,
+        all[indices[k + 2] as number] as Point,
+      ];
+      const size = ringArea(t);
+      if (!(size > 1e-14)) continue;
+      triangles.push(t);
+      if (size > best) {
+        best = size;
+        sample = [
+          (t[0][0] + t[1][0] + t[2][0]) / 3,
+          (t[0][1] + t[1][1] + t[2][1]) / 3,
+        ];
+      }
+    }
+    if (triangles.length > 0) {
+      faces.push({ outer: ring, holes, triangles, sample, area: area / 2 });
+    }
+  }
+  return faces;
+}
+
+/** A point just to the left of a ring's longest edge. */
+function beside(ring: Ring): Point {
+  let best = 0;
+  let at: [Point, Point] = [ring[0] as Point, ring[1] as Point];
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i] as Point;
+    const b = ring[(i + 1) % ring.length] as Point;
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (l > best) {
+      best = l;
+      at = [a, b];
+    }
+  }
+  const [a, b] = at;
+  const step = Math.min(1e-5, best / 4) / best;
+  return [
+    (a[0] + b[0]) / 2 - (b[1] - a[1]) * step,
+    (a[1] + b[1]) / 2 + (b[0] - a[0]) * step,
+  ];
+}

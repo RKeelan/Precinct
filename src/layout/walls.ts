@@ -1,0 +1,877 @@
+/**
+ * The walls of the shell: the faces of every wall, its foot and its top, the fill of every
+ * junction, and the reveals of the holes cut through them.
+ *
+ * Each body and fill is a solid: an outline in plan between heights. Its sides are gathered by the
+ * vertical plane they lie in, and on each plane the faces are divided along every side and hole
+ * that lies there. Where two solids' sides meet, facing each other, neither shows; a hole takes
+ * away the face it is cut through; and what is left shows where it looks onto a space or the open
+ * air, and takes that space's mark. Tops and feet are treated likewise, by height.
+ */
+
+import type { Side, Vec3 } from "../look.ts";
+import { newell } from "../mesh/vec3.ts";
+import type { Body } from "../bodies/types.ts";
+import type { Edge, Segment } from "../model/edges.ts";
+import { distanceAlong } from "../model/region.ts";
+import { holds } from "../walls/box.ts";
+import { heightAt, highest, lowest, type Profile } from "../walls/profiles.ts";
+import type { Id } from "../model/types.ts";
+import { dot, left, normalise, type Point, sub } from "../model/vector.ts";
+import { arrange, inRing, type Ring, triangulate } from "./arrangement.ts";
+import {
+  areasIn,
+  beyond,
+  type Context,
+  heightsOfChange,
+  markBeyond,
+} from "./context.ts";
+import { edgePoints, outlinePoints } from "./facet.ts";
+import { type HoleFrame, holePoint } from "./holes.ts";
+import type { Mapping, Owner, Shell } from "./shell.ts";
+
+/** Texture coordinates by the two axes that lie most nearly in a face. */
+export function mappingFor(normal: Vec3): Mapping {
+  if (
+    Math.abs(normal[2]) >= Math.max(Math.abs(normal[0]), Math.abs(normal[1]))
+  ) {
+    return (p) => [p[0], p[1]];
+  }
+  const along = normalise([-normal[1], normal[0]]);
+  return (p) => [p[0] * along[0] + p[1] * along[1], p[2]];
+}
+
+/** What a face of a solid belongs to, before its mark is known. */
+interface Maker {
+  buffer: string;
+  feature: Id;
+}
+
+/** A face on a vertical plane, in the plane's coordinates: u along it, and z. */
+interface PlaneFace {
+  ring: Ring;
+  /** +1 where the face's normal is to the left of the plane's direction, −1 to the right. */
+  facing: 1 | -1;
+  maker: Maker;
+}
+
+interface Plane {
+  /** The plane's direction in plan, and its offset: the distance of its line to the left of the origin. */
+  direction: Point;
+  offset: number;
+  faces: PlaneFace[];
+  holes: { ring: Ring; facing: 1 | -1 }[];
+}
+
+/** The vertical planes of a set of faces, each found from any segment that lies in it. */
+class Planes {
+  readonly all: Plane[] = [];
+  private readonly index = new Map<string, Plane>();
+
+  /** The plane of the segment from `a` to `b`, with the facing of a face whose outward normal is to its right. */
+  of(a: Point, b: Point): { plane: Plane; facing: 1 | -1 } | undefined {
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (length <= 1e-9) return undefined;
+    let d: Point = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+    let facing: 1 | -1 = -1;
+    if (d[0] < -1e-12 || (Math.abs(d[0]) <= 1e-12 && d[1] < 0)) {
+      d = [-d[0], -d[1]];
+      facing = 1;
+    }
+    const offset = d[0] * a[1] - d[1] * a[0];
+    const angle = Math.round(Math.atan2(d[1], d[0]) * 1e6);
+    const at = Math.round(offset * 1e5);
+    for (let i = -1; i <= 1; i++) {
+      for (let j = -1; j <= 1; j++) {
+        const found = this.index.get(`${angle + i}:${at + j}`);
+        if (found !== undefined) return { plane: found, facing };
+      }
+    }
+    const plane: Plane = { direction: d, offset, faces: [], holes: [] };
+    this.index.set(`${angle}:${at}`, plane);
+    this.all.push(plane);
+    return { plane, facing };
+  }
+}
+
+/** The position along a plane of a point in plan. */
+function uOf(plane: Plane, p: Point): number {
+  return dot(p, plane.direction);
+}
+
+/** The point in plan at a position along a plane. */
+function onPlane(plane: Plane, u: number): Point {
+  const l = left(plane.direction);
+  return [
+    plane.direction[0] * u + l[0] * plane.offset,
+    plane.direction[1] * u + l[1] * plane.offset,
+  ];
+}
+
+/** A face at one height, in plan. */
+interface LevelFace {
+  ring: Ring;
+  maker: Maker;
+}
+
+interface Level {
+  z: number;
+  up: LevelFace[];
+  down: LevelFace[];
+  /** The plan of each hole open to the sky at this height, which the tops leave open. */
+  open: Ring[];
+}
+
+/** The faces gathered for the walls before they are divided and written. */
+class Gathered {
+  readonly planes = new Planes();
+  readonly levels = new Map<number, Level>();
+  /** The far faces of party walls, which are not made: by plane and facing, with their range along it. */
+  readonly party: { plane: Plane; facing: 1 | -1; from: number; to: number }[] =
+    [];
+
+  level(z: number): Level {
+    const key = Math.round(z * 1e6);
+    let level = this.levels.get(key);
+    if (level === undefined) {
+      level = { z, up: [], down: [], open: [] };
+      this.levels.set(key, level);
+    }
+    return level;
+  }
+
+  /** Adds the side of a solid on the segment `a`→`b`, between heights given at points along it. */
+  side(a: Point, b: Point, heights: Heights, maker: Maker): void {
+    const found = this.planes.of(a, b);
+    if (found === undefined) return;
+    const { plane, facing } = found;
+    const ua = uOf(plane, a);
+    const ub = uOf(plane, b);
+    if (
+      this.party.some(
+        (p) =>
+          p.plane === plane &&
+          p.facing === facing &&
+          Math.min(ua, ub) < p.to - 1e-6 &&
+          Math.max(ua, ub) > p.from + 1e-6,
+      )
+    ) {
+      return;
+    }
+    const samples = heights(a, b);
+    if (samples.every((s) => s.top - s.base <= 1e-9)) return;
+    const u = (w: number) => ua + (ub - ua) * w;
+    const ring: Ring = [
+      ...samples.map((s): Point => [u(s.at), s.base]),
+      ...[...samples]
+        .reverse()
+        .map((s): Point => [u(s.at), Math.max(s.top, s.base)]),
+    ];
+    plane.faces.push({ ring: dedupe(ring), facing, maker });
+  }
+}
+
+/** Heights at points along a segment: each `at` is a fraction of the way from its start. */
+type Heights = (
+  a: Point,
+  b: Point,
+) => { at: number; base: number; top: number }[];
+
+/** A ring without points repeated one after another. */
+function dedupe(ring: Ring): Ring {
+  const out: Ring = [];
+  for (const p of ring) {
+    const last = out[out.length - 1];
+    if (
+      last === undefined ||
+      Math.hypot(last[0] - p[0], last[1] - p[1]) > 1e-9
+    ) {
+      out.push(p);
+    }
+  }
+  const first = out[0];
+  const last = out[out.length - 1];
+  if (
+    out.length > 1 &&
+    first !== undefined &&
+    last !== undefined &&
+    Math.hypot(last[0] - first[0], last[1] - first[1]) <= 1e-9
+  ) {
+    out.pop();
+  }
+  return out;
+}
+
+/** Heights that do not vary along a segment. */
+function constant(base: number, top: number): Heights {
+  return () => [
+    { at: 0, base, top },
+    { at: 1, base, top },
+  ];
+}
+
+/**
+ * The heights of a body's side between the body's base and top, held within a piece's range,
+ * with a point wherever either profile turns or meets the range.
+ */
+function bodyHeights(
+  stretch: Edge,
+  base: Profile,
+  top: Profile,
+  low: number,
+  high: number,
+): Heights {
+  return (a, b) => {
+    const sa = distanceAlong(stretch, a);
+    const sb = distanceAlong(stretch, b);
+    const ats = new Set<number>([0, 1]);
+    if (Math.abs(sb - sa) > 1e-9) {
+      for (const knot of [...base, ...top]) {
+        const w = (knot.at - sa) / (sb - sa);
+        if (w > 1e-9 && w < 1 - 1e-9) ats.add(w);
+      }
+    }
+    const raw = (w: number) => {
+      const s = sa + (sb - sa) * w;
+      return { base: heightAt(base, s), top: heightAt(top, s) };
+    };
+    // Where a profile crosses the range's bounds between two points, add a point there.
+    const sorted = [...ats].sort((x, y) => x - y);
+    for (let k = 1; k < sorted.length; k++) {
+      const w0 = sorted[k - 1] as number;
+      const w1 = sorted[k] as number;
+      const r0 = raw(w0);
+      const r1 = raw(w1);
+      for (const [z0, z1] of [
+        [r0.base, r1.base],
+        [r0.top, r1.top],
+      ] as const) {
+        for (const bound of [low, high]) {
+          if ((z0 - bound) * (z1 - bound) < 0) {
+            ats.add(w0 + ((w1 - w0) * (bound - z0)) / (z1 - z0));
+          }
+        }
+      }
+    }
+    return [...ats]
+      .sort((x, y) => x - y)
+      .map((at) => {
+        const r = raw(at);
+        return {
+          at,
+          base: Math.min(high, Math.max(low, r.base)),
+          top: Math.max(low, Math.min(high, r.top)),
+        };
+      });
+  };
+}
+
+/** The part of a ring where `dot(p, axis)` lies between `from` and `to`. */
+export function between(
+  ring: Ring,
+  axis: Point,
+  from: number,
+  to: number,
+): Ring {
+  const clip = (input: Ring, keep: (p: Point) => number): Ring => {
+    const out: Ring = [];
+    for (let i = 0; i < input.length; i++) {
+      const p = input[i] as Point;
+      const q = input[(i + 1) % input.length] as Point;
+      const kp = keep(p);
+      const kq = keep(q);
+      if (kp >= 0) out.push(p);
+      if (kp >= 0 !== kq >= 0) {
+        const t = kp / (kp - kq);
+        out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+      }
+    }
+    return out;
+  };
+  return dedupe(
+    clip(
+      clip(ring, (p) => dot(p, axis) - from),
+      (p) => to - dot(p, axis),
+    ),
+  );
+}
+
+/**
+ * The top or the foot of a body's piece: flat at the piece's bound where the body's profile lies
+ * beyond it, and following the profile elsewhere. A flat part is gathered at its height; a sloping
+ * part is written at once.
+ */
+function cap(
+  context: Context,
+  shell: Shell,
+  gathered: Gathered,
+  stretch: Segment,
+  ring: Ring,
+  profile: Profile,
+  bound: number,
+  up: boolean,
+  maker: Maker,
+): void {
+  const beyondBound = (z: number) =>
+    up ? z >= bound - 1e-9 : z <= bound + 1e-9;
+  const flat = (part: Ring, z: number) => {
+    if (part.length < 3) return;
+    const level = gathered.level(z);
+    (up ? level.up : level.down).push({ ring: part, maker });
+  };
+  if (
+    highest(profile) - lowest(profile) <= 1e-9 ||
+    (up ? bound <= lowest(profile) + 1e-9 : bound >= highest(profile) - 1e-9)
+  ) {
+    flat(
+      ring,
+      up ? Math.min(bound, lowest(profile)) : Math.max(bound, highest(profile)),
+    );
+    return;
+  }
+  const axis = normalise(sub(stretch.end, stretch.start));
+  const origin = dot(stretch.start, axis);
+  const cuts = new Set<number>(profile.map((k) => k.at));
+  for (let k = 1; k < profile.length; k++) {
+    const a = profile[k - 1] as { at: number; z: number };
+    const b = profile[k] as { at: number; z: number };
+    if ((a.z - bound) * (b.z - bound) < 0) {
+      cuts.add(a.at + ((b.at - a.at) * (bound - a.z)) / (b.z - a.z));
+    }
+  }
+  const sorted = [...cuts].sort((x, y) => x - y);
+  const edges = [
+    Number.NEGATIVE_INFINITY,
+    ...sorted.slice(1, -1),
+    Number.POSITIVE_INFINITY,
+  ];
+  for (let k = 1; k < edges.length; k++) {
+    const from = edges[k - 1] as number;
+    const to = edges[k] as number;
+    const part = between(ring, axis, origin + from, origin + to);
+    if (part.length < 3) continue;
+    const lo = Math.max(from, 0);
+    const hi = Math.min(to, stretch.length);
+    const middle = (lo + hi) / 2;
+    if (beyondBound(heightAt(profile, middle))) {
+      flat(part, bound);
+      continue;
+    }
+    const z = (p: Point) =>
+      heightAt(
+        profile,
+        Math.max(0, Math.min(stretch.length, dot(p, axis) - origin)),
+      );
+    const points: Vec3[] = part.map((p) => [p[0], p[1], z(p)]);
+    const slope =
+      (heightAt(profile, hi) - heightAt(profile, lo)) / Math.max(hi - lo, 1e-9);
+    const normal: Vec3 = up
+      ? [-slope * axis[0], -slope * axis[1], 1]
+      : [slope * axis[0], slope * axis[1], -1];
+    const indices = triangulate(part);
+    const triangles: [Vec3, Vec3, Vec3][] = [];
+    for (let i = 0; i + 2 < indices.length; i += 3) {
+      triangles.push([
+        points[indices[i] as number] as Vec3,
+        points[indices[i + 1] as number] as Vec3,
+        points[indices[i + 2] as number] as Vec3,
+      ]);
+    }
+    let side: Side = "outside";
+    if (!up) {
+      // A point inside the first triangle, away from the part's edges.
+      const [t0, t1, t2] = triangles[0] ?? [];
+      if (t0 !== undefined && t1 !== undefined && t2 !== undefined) {
+        const p: Point = [
+          (t0[0] + t1[0] + t2[0]) / 3,
+          (t0[1] + t1[1] + t2[1]) / 3,
+        ];
+        side = markBeyond(context, p, z(p) - 0.005) ?? "outside";
+      }
+    }
+    shell.triangles(
+      { buffer: maker.buffer, feature: maker.feature, part: "wall", side },
+      triangles,
+      normal,
+      mappingFor(normal),
+    );
+  }
+}
+
+/** The bodies whose shell is made: those of walls, since an arcade's is not built yet. */
+function builtBodies(context: Context): { body: Body; index: number }[] {
+  const built: { body: Body; index: number }[] = [];
+  context.bodies.bodies.forEach((body, index) => {
+    if (body.is === "arcade") {
+      context.unbuilt(
+        body.name,
+        "the openings of an arcade and the wall above them",
+      );
+      return;
+    }
+    if (body.top === undefined) {
+      context.unbuilt(body.name, "a wall with no top");
+      return;
+    }
+    const stretch = context.bodies.walls.stretches[body.stretch];
+    if (stretch === undefined) return;
+    const level = (p: Profile) => highest(p) - lowest(p) <= 1e-9;
+    if (
+      stretch.edge.shape !== "segment" &&
+      (!level(body.base) || !level(body.top))
+    ) {
+      context.unbuilt(
+        body.name,
+        "a curved wall whose foot or top is not level",
+      );
+      return;
+    }
+    built.push({ body, index });
+  });
+  return built;
+}
+
+/** Makes the walls, the fills of their junctions, and the reveals of the holes in them. */
+export function makeWalls(
+  context: Context,
+  shell: Shell,
+  holes: HoleFrame[],
+): void {
+  const { bodies } = context;
+  const gathered = new Gathered();
+  const built = builtBodies(context);
+  // The far faces of party walls go first, so the sides on them are left out.
+  for (const { body } of built) {
+    const stands =
+      bodies.walls.stretches[body.stretch]?.bands[body.band]?.stands;
+    if (stands?.is !== "wall" || stands.party === undefined) continue;
+    const face = stands.party === "left" ? body.left : body.right;
+    const points = edgePoints(face, context.lod);
+    for (let k = 1; k < points.length; k++) {
+      // The far face runs along the body; its outward normal is away from the stretch.
+      const [a, b] =
+        stands.party === "left"
+          ? [points[k] as Point, points[k - 1] as Point]
+          : [points[k - 1] as Point, points[k] as Point];
+      const found = gathered.planes.of(a, b);
+      if (found === undefined) continue;
+      const ua = uOf(found.plane, a);
+      const ub = uOf(found.plane, b);
+      const reach = body.thickness * 2;
+      gathered.party.push({
+        plane: found.plane,
+        facing: found.facing,
+        from: Math.min(ua, ub) - reach,
+        to: Math.max(ua, ub) + reach,
+      });
+    }
+  }
+  for (const { body, index } of built) {
+    const stretch = bodies.walls.stretches[body.stretch];
+    if (stretch === undefined || body.top === undefined) continue;
+    const maker: Maker = {
+      buffer: `construction:${body.construction}`,
+      feature: body.name,
+    };
+    for (const piece of bodies.pieces[index] ?? []) {
+      const heights = bodyHeights(
+        stretch.edge,
+        body.base,
+        body.top,
+        piece.base,
+        piece.top,
+      );
+      const ring = outlinePoints(piece.outline, context.lod);
+      for (let k = 0; k < ring.length; k++) {
+        gathered.side(
+          ring[k] as Point,
+          ring[(k + 1) % ring.length] as Point,
+          heights,
+          maker,
+        );
+      }
+      if (stretch.edge.shape === "segment") {
+        cap(
+          context,
+          shell,
+          gathered,
+          stretch.edge,
+          ring,
+          body.top,
+          piece.top,
+          true,
+          maker,
+        );
+        cap(
+          context,
+          shell,
+          gathered,
+          stretch.edge,
+          ring,
+          body.base,
+          piece.base,
+          false,
+          maker,
+        );
+      } else {
+        const top = Math.min(piece.top, lowest(body.top));
+        const base = Math.max(piece.base, highest(body.base));
+        gathered.level(top).up.push({ ring, maker });
+        gathered.level(base).down.push({ ring, maker });
+      }
+    }
+  }
+  for (const fill of bodies.fills) {
+    if (fill.top === undefined) continue;
+    const maker: Maker = {
+      buffer: `construction:${fill.construction}`,
+      feature: fill.name,
+    };
+    const ring = outlinePoints(fill.outline, context.lod);
+    for (let k = 0; k < ring.length; k++) {
+      gathered.side(
+        ring[k] as Point,
+        ring[(k + 1) % ring.length] as Point,
+        constant(fill.base, fill.top),
+        maker,
+      );
+    }
+    gathered.level(fill.top).up.push({ ring, maker });
+    gathered.level(fill.base).down.push({ ring, maker });
+  }
+  for (const frame of holes) {
+    addHole(gathered, frame);
+    const plan = openToSky(frame);
+    if (plan !== undefined) gathered.level(wallTopAt(frame)).open.push(plan);
+  }
+  for (const plane of gathered.planes.all) writePlane(context, shell, plane);
+  for (const level of gathered.levels.values())
+    writeLevel(context, shell, level);
+  for (const frame of holes) makeReveals(shell, frame);
+}
+
+/** The plan of a hole that reaches the wall's top, where it leaves the top open, or nothing. */
+function openToSky(frame: HoleFrame): Ring | undefined {
+  const top = wallTopAt(frame) - frame.origin[2];
+  if (!Number.isFinite(top)) return undefined;
+  const xs = [frame.front, frame.filling, frame.back ?? frame.filling]
+    .flat()
+    .filter((p) => p[1] >= top - 1e-6)
+    .map((p) => p[0]);
+  if (xs.length < 2) return undefined;
+  const lo = Math.min(...xs);
+  const hi = Math.max(...xs);
+  if (hi - lo <= 1e-9) return undefined;
+  const at = (x: number, y: number): Point => {
+    const q = holePoint(frame, [x, 0], y);
+    return [q[0], q[1]];
+  };
+  const ring = [at(lo, 0), at(hi, 0), at(hi, frame.depth), at(lo, frame.depth)];
+  let twice = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = ring[i] as Point;
+    const b = ring[(i + 1) % 4] as Point;
+    twice += a[0] * b[1] - b[0] * a[1];
+  }
+  return twice > 0 ? ring : ring.reverse();
+}
+
+/** Adds a hole's profiles to the planes of the faces it is cut through. */
+function addHole(gathered: Gathered, frame: HoleFrame): void {
+  const add = (profile: Ring, y: number, outward: 1 | -1) => {
+    const points = profile.map((p) => holePoint(frame, p, y));
+    const a: Point = [points[0]?.[0] ?? 0, points[0]?.[1] ?? 0];
+    // A segment along the face, with the face's outward normal on its right.
+    const along: Point = [frame.x[0] * outward, frame.x[1] * outward];
+    const found = gathered.planes.of(a, [a[0] + along[0], a[1] + along[1]]);
+    if (found === undefined) return;
+    found.plane.holes.push({
+      ring: points.map((p): Point => [uOf(found.plane, [p[0], p[1]]), p[2]]),
+      facing: found.facing,
+    });
+  };
+  // Seen from the front, x runs to the right and the front faces −y, so a segment along +x has
+  // the front's outward normal on its right; at the back, along −x.
+  add(frame.front, 0, 1);
+  if (frame.through && frame.back !== undefined)
+    add(frame.back, frame.depth, -1);
+}
+
+/** Divides a plane's faces and writes what shows. */
+function writePlane(context: Context, shell: Shell, plane: Plane): void {
+  if (plane.faces.length === 0) return;
+  const rings = [
+    ...plane.faces.map((f) => f.ring),
+    ...plane.holes.map((h) => h.ring),
+  ];
+  let uMin = Number.POSITIVE_INFINITY;
+  let uMax = Number.NEGATIVE_INFINITY;
+  let zMin = Number.POSITIVE_INFINITY;
+  let zMax = Number.NEGATIVE_INFINITY;
+  for (const ring of rings) {
+    for (const [u, z] of ring) {
+      uMin = Math.min(uMin, u);
+      uMax = Math.max(uMax, u);
+      zMin = Math.min(zMin, z);
+      zMax = Math.max(zMax, z);
+    }
+  }
+  const segments: [Point, Point][] = [];
+  for (const ring of rings) {
+    for (let i = 0; i < ring.length; i++) {
+      segments.push([ring[i] as Point, ring[(i + 1) % ring.length] as Point]);
+    }
+  }
+  for (const z of heightsOfChange(context)) {
+    if (z > zMin + 1e-6 && z < zMax - 1e-6)
+      segments.push([
+        [uMin, z],
+        [uMax, z],
+      ]);
+  }
+  const l = left(plane.direction);
+  // The face divides where a floor area meets it, since what lies beyond changes there.
+  for (const space of context.bodies.plan.spaces) {
+    for (const { ring } of areasIn(space)) {
+      for (let i = 0; i < ring.length; i++) {
+        const p = ring[i] as Point;
+        const q = ring[(i + 1) % ring.length] as Point;
+        const sp = dot(p, l) - plane.offset;
+        const sq = dot(q, l) - plane.offset;
+        if (!(sp * sq < 0)) continue;
+        const t = sp / (sp - sq);
+        const u = uOf(plane, [
+          p[0] + (q[0] - p[0]) * t,
+          p[1] + (q[1] - p[1]) * t,
+        ]);
+        if (u > uMin + 1e-6 && u < uMax - 1e-6) {
+          segments.push([
+            [u, zMin],
+            [u, zMax],
+          ]);
+        }
+      }
+    }
+  }
+  for (const face of arrange(segments)) {
+    const [u, z] = face.sample;
+    const holding = plane.faces.filter((f) => inRing(face.sample, f.ring));
+    const first = holding[0];
+    if (first === undefined) continue;
+    if (holding.some((f) => f.facing !== first.facing)) continue;
+    if (
+      plane.holes.some(
+        (h) => h.facing === first.facing && inRing(face.sample, h.ring),
+      )
+    ) {
+      continue;
+    }
+    const normal: Point = [l[0] * first.facing, l[1] * first.facing];
+    const at = onPlane(plane, u);
+    const mark = markBeyond(
+      context,
+      [at[0] + normal[0] * 0.005, at[1] + normal[1] * 0.005],
+      z,
+    );
+    if (mark === undefined) continue;
+    const to3 = (p: Point): Vec3 => {
+      const q = onPlane(plane, p[0]);
+      return [q[0], q[1], p[1]];
+    };
+    const n3: Vec3 = [normal[0], normal[1], 0];
+    shell.triangles(
+      {
+        buffer: first.maker.buffer,
+        feature: first.maker.feature,
+        part: "wall",
+        side: mark,
+      },
+      face.triangles.map(
+        (t) => [to3(t[0]), to3(t[1]), to3(t[2])] as [Vec3, Vec3, Vec3],
+      ),
+      n3,
+      mappingFor(n3),
+    );
+  }
+}
+
+/** Divides the tops and feet at one height and writes what shows. */
+function writeLevel(context: Context, shell: Shell, level: Level): void {
+  const { z } = level;
+  const rings = [...level.up, ...level.down].map((f) => f.ring);
+  rings.push(...level.open);
+  const segments: [Point, Point][] = [];
+  for (const ring of rings) {
+    for (let i = 0; i < ring.length; i++) {
+      segments.push([ring[i] as Point, ring[(i + 1) % ring.length] as Point]);
+    }
+  }
+  const { plan } = context.bodies;
+  for (const face of arrange(segments)) {
+    const p = face.sample;
+    const up = level.up.find((f) => inRing(p, f.ring));
+    const down = level.down.find((f) => inRing(p, f.ring));
+    if ((up === undefined) === (down === undefined)) continue;
+    if (up !== undefined && level.open.some((r) => inRing(p, r))) continue;
+    let side: Side;
+    let maker: Maker;
+    if (up !== undefined) {
+      if (beyond(context, p, z + 0.005).is === "hidden") continue;
+      side = "outside";
+      maker = up.maker;
+    } else {
+      maker = (down as LevelFace).maker;
+      const resting =
+        plan.spaces.some(
+          (s) =>
+            s.ceilingTop !== undefined &&
+            Math.abs(s.ceilingTop - z) <= 1e-6 &&
+            holds(s.outline, s.box, p),
+        ) ||
+        plan.masses.some(
+          (m) => Math.abs(m.top - z) <= 1e-6 && holds(m.outline, m.box, p),
+        );
+      if (resting) continue;
+      const mark = markBeyond(context, p, z - 0.005);
+      if (mark === undefined) continue;
+      side = mark;
+    }
+    const normal: Vec3 = [0, 0, up !== undefined ? 1 : -1];
+    shell.triangles(
+      { buffer: maker.buffer, feature: maker.feature, part: "wall", side },
+      face.triangles.map(
+        (t) =>
+          [
+            [t[0][0], t[0][1], z],
+            [t[1][0], t[1][1], z],
+            [t[2][0], t[2][1], z],
+          ] as [Vec3, Vec3, Vec3],
+      ),
+      normal,
+      mappingFor(normal),
+    );
+  }
+}
+
+/** The reveals of a hole: the lining from each face to the filling, or the back and sides of a recess. */
+function makeReveals(shell: Shell, frame: HoleFrame): void {
+  const { placed } = frame;
+  const buffer = `construction:${frameConstruction(frame)}`;
+  const owner = (side: Side): Owner => ({
+    buffer,
+    feature: placed.opening.id,
+    part: "reveal",
+    side,
+  });
+  // An edge of the profile at or above the wall's top at the hole lines nothing: the hole is open
+  // to the sky there, as a gateway in a free-standing wall is.
+  const top = wallTopAt(frame);
+  const open = (p: Point, q: Point) =>
+    frame.origin[2] + Math.min(p[1], q[1]) >= top - 1e-6;
+  const lining = (
+    from: Ring,
+    fromY: number,
+    to: Ring,
+    toY: number,
+    side: Side,
+  ) => {
+    if (toY - fromY <= 1e-9) return;
+    const n = from.length;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      if (open(from[i] as Point, from[j] as Point)) continue;
+      const a = holePoint(frame, from[i] as Point, fromY);
+      const b = holePoint(frame, from[j] as Point, fromY);
+      const c = holePoint(frame, to[j] as Point, toY);
+      const d = holePoint(frame, to[i] as Point, toY);
+      // Towards the hole's axis: to the left of the profile's edge, seen from the front.
+      const p = from[i] as Point;
+      const q = from[j] as Point;
+      const inward: Vec3 = [
+        -frame.x[0] * (q[1] - p[1]),
+        -frame.x[1] * (q[1] - p[1]),
+        q[0] - p[0],
+      ];
+      // Each triangle takes its own normal, which leans with the splay of the hole.
+      for (const triangle of [
+        [a, b, c],
+        [a, c, d],
+      ] as [Vec3, Vec3, Vec3][]) {
+        const own = newell(triangle);
+        const length = Math.hypot(own[0], own[1], own[2]);
+        if (!(length > 1e-12)) continue;
+        const sign =
+          own[0] * inward[0] + own[1] * inward[1] + own[2] * inward[2] < 0
+            ? -1
+            : 1;
+        const normal: Vec3 = [
+          (sign * own[0]) / length,
+          (sign * own[1]) / length,
+          (sign * own[2]) / length,
+        ];
+        shell.triangles(owner(side), [triangle], normal, mappingFor(normal));
+      }
+    }
+  };
+  const { front, filling, back, inset, depth } = frame;
+  if (!frame.through) {
+    lining(front, 0, front, depth, frame.frontMark);
+    const indices = triangulate(front);
+    const points = front.map((p) => holePoint(frame, p, depth));
+    const triangles: [Vec3, Vec3, Vec3][] = [];
+    for (let i = 0; i + 2 < indices.length; i += 3) {
+      triangles.push([
+        points[indices[i] as number] as Vec3,
+        points[indices[i + 1] as number] as Vec3,
+        points[indices[i + 2] as number] as Vec3,
+      ]);
+    }
+    const normal: Vec3 = [-frame.y[0], -frame.y[1], 0];
+    shell.triangles(
+      owner(frame.frontMark),
+      triangles,
+      normal,
+      mappingFor(normal),
+    );
+    return;
+  }
+  const filled = placed.opening.kind !== undefined;
+  const either: Side =
+    frame.frontMark === "outside" || frame.backMark === "outside"
+      ? "outside"
+      : "inside";
+  lining(front, 0, filling, inset, filled ? frame.frontMark : either);
+  lining(
+    filling,
+    inset,
+    back ?? filling,
+    depth,
+    filled ? frame.backMark : either,
+  );
+}
+
+/** The top of the wall a hole is cut through, at the hole. */
+function wallTopAt(frame: HoleFrame): number {
+  const { stretch, spot, sill } = frame.placed;
+  const band = stretch.bands.find(
+    (b) =>
+      b.stands.is === "wall" &&
+      heightAt(b.base, spot.at) <= sill + 1e-6 &&
+      (b.top === undefined || sill < heightAt(b.top, spot.at) - 1e-6),
+  );
+  return band?.top === undefined
+    ? Number.POSITIVE_INFINITY
+    : heightAt(band.top, spot.at);
+}
+
+/** The construction of the wall a hole is cut through. */
+function frameConstruction(frame: HoleFrame): string {
+  const { stretch, spot, sill } = frame.placed;
+  const band = stretch.bands.find(
+    (b) =>
+      b.stands.is === "wall" &&
+      heightAt(b.base, spot.at) <= sill + 1e-6 &&
+      (b.top === undefined || sill < heightAt(b.top, spot.at) - 1e-6),
+  );
+  return band?.stands.is === "wall" ? band.stands.wall.construction : "masonry";
+}

@@ -168,14 +168,86 @@ describe("precinct validate", () => {
     expect(code).toBe(2);
   });
 
-  test.each([[[]], [["build"]], [["validate"]], [["validate", "a", "b"]]])(
-    "prints usage and exits 2 for %p",
-    async (args) => {
-      const { stderr, code } = await run(...args);
-      expect(stderr.trim()).toBe("Usage: precinct validate <file>");
-      expect(code).toBe(2);
-    },
-  );
+  test.each([
+    [[]],
+    [["build"]],
+    [["build", "a.building.json"]],
+    [["build", "a.building.json", "--out"]],
+    [["build", "a.building.json", "--to", "out"]],
+    [["validate"]],
+    [["validate", "a", "b"]],
+  ])("prints usage and exits 2 for %p", async (args) => {
+    const { stderr, code } = await run(...args);
+    expect(stderr.trim().split("\n")).toEqual([
+      "Usage: precinct validate <file>",
+      "       precinct build <file> --out <folder>",
+    ]);
+    expect(code).toBe(2);
+  });
+});
+
+describe("precinct build", () => {
+  test("writes the house as a binary glTF file named for the building file", async () => {
+    const folder = join(scratch, "built");
+    const { stdout, code } = await run(
+      "build",
+      "examples/house.building.json",
+      "--out",
+      folder,
+    );
+    const path = join(folder, "house.glb");
+    expect(stdout.trim()).toBe(`Wrote ${path}`);
+    expect(code).toBe(0);
+    const bytes = new Uint8Array(await Bun.file(path).arrayBuffer());
+    expect(new TextDecoder().decode(bytes.slice(0, 4))).toBe("glTF");
+  });
+
+  test("names what is not built yet and exits 1", async () => {
+    const { stderr, code } = await run(
+      "build",
+      "examples/parish-church.building.json",
+      "--out",
+      join(scratch, "church"),
+    );
+    expect(stderr).toStartWith("The layout does not build these yet:");
+    expect(stderr).toContain("stair-turret: a mass");
+    expect(code).toBe(1);
+  });
+
+  test("prints the findings of an invalid file and exits 1", async () => {
+    const file = scratchFile(
+      "invalid.building.json",
+      JSON.stringify({ version: 1, id: "bad", extra: true }),
+    );
+    const { stdout, code } = await run("build", file, "--out", scratch);
+    expect(stdout.trim().split("\n")).toEqual([
+      '/: missing required member "plot"',
+      "/extra: unknown member",
+    ]);
+    expect(code).toBe(1);
+  });
+
+  test("exits 2 for a file that is not a building file", async () => {
+    const { stderr, code } = await run(
+      "build",
+      "a.scene.json",
+      "--out",
+      scratch,
+    );
+    expect(stderr.trim()).toBe("The file name must end in .building.json");
+    expect(code).toBe(2);
+  });
+
+  test("exits 2 for a file it cannot read", async () => {
+    const { stderr, code } = await run(
+      "build",
+      join(scratch, "missing.building.json"),
+      "--out",
+      scratch,
+    );
+    expect(stderr).toStartWith("Cannot read ");
+    expect(code).toBe(2);
+  });
 });
 
 describe("main", () => {
@@ -220,9 +292,99 @@ describe("main", () => {
     expect(code).toBe(2);
   });
 
+  test("returns 2 for a file name of neither format", async () => {
+    const { err, code } = await runMain("validate", "plain.json");
+    expect(err).toEqual([
+      "The file name must end in .building.json or .scene.json",
+    ]);
+    expect(code).toBe(2);
+  });
+
+  test("builds the house into a new folder and returns 0", async () => {
+    const folder = join(scratch, "main-built", "nested");
+    const { out, err, code } = await runMain(
+      "build",
+      join(root, "examples", "house.building.json"),
+      "--out",
+      folder,
+    );
+    const path = join(folder, "house.glb");
+    expect(err).toEqual([]);
+    expect(out).toEqual([`Wrote ${path}`]);
+    expect(code).toBe(0);
+    const bytes = new Uint8Array(await Bun.file(path).arrayBuffer());
+    expect(new TextDecoder().decode(bytes.slice(0, 4))).toBe("glTF");
+  });
+
+  test("names what is not built yet and returns 1", async () => {
+    const folder = join(scratch, "main-church");
+    const { err, code } = await runMain(
+      "build",
+      join(root, "examples", "parish-church.building.json"),
+      "--out",
+      folder,
+    );
+    expect(err).toHaveLength(1);
+    expect(err[0]).toStartWith("The layout does not build these yet:");
+    expect(err[0]).toContain("stair-turret: a mass");
+    expect(code).toBe(1);
+    expect(await Bun.file(join(folder, "parish-church.glb")).exists()).toBe(
+      false,
+    );
+  });
+
+  test("writes the findings of an invalid building file instead of building it", async () => {
+    const file = scratchFile(
+      "main-invalid.building.json",
+      JSON.stringify({ version: 1, id: "bad", extra: true }),
+    );
+    const { out, code } = await runMain("build", file, "--out", scratch);
+    expect(out).toEqual([
+      '/: missing required member "plot"',
+      "/extra: unknown member",
+    ]);
+    expect(code).toBe(1);
+  });
+
+  test("returns 2 for building a file that is not a building file", async () => {
+    const { err, code } = await runMain(
+      "build",
+      "a.scene.json",
+      "--out",
+      scratch,
+    );
+    expect(err).toEqual(["The file name must end in .building.json"]);
+    expect(code).toBe(2);
+  });
+
+  test("returns 2 for building a file it cannot read", async () => {
+    const { err, code } = await runMain(
+      "build",
+      join(scratch, "absent.building.json"),
+      "--out",
+      scratch,
+    );
+    expect(err[0]).toStartWith("Cannot read ");
+    expect(code).toBe(2);
+  });
+
+  test("returns 2 for a build with no output folder", async () => {
+    const { err, code } = await runMain(
+      "build",
+      "a.building.json",
+      "--to",
+      "x",
+    );
+    expect(err[0]).toBe("Usage: precinct validate <file>");
+    expect(code).toBe(2);
+  });
+
   test("returns 2 for an unknown command", async () => {
     const { err, code } = await runMain("serve");
-    expect(err).toEqual(["Usage: precinct validate <file>"]);
+    expect(err).toEqual([
+      "Usage: precinct validate <file>",
+      "       precinct build <file> --out <folder>",
+    ]);
     expect(code).toBe(2);
   });
 });

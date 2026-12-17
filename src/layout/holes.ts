@@ -1,0 +1,175 @@
+/**
+ * The holes of openings: the profile of each at its front face, its filling and its back face, and
+ * the frame the hole is described in. The origin is on the wall's front face at the middle of the
+ * hole's sill; x runs to the right seen from the front, y back through the wall, and z up.
+ */
+
+import type { Side, Vec2, Vec3 } from "../look.ts";
+import type { Placed } from "../bodies/opening-checks.ts";
+import { across } from "../bodies/spots.ts";
+import type { Hole } from "../model/types.ts";
+import { add, degreesOf, type Point, scale } from "../model/vector.ts";
+import { type Context, markBeyond } from "./context.ts";
+import type { Lod } from "./facet.ts";
+
+export interface HoleFrame {
+  placed: Placed;
+  /** The origin, in the plot's frame and z. */
+  origin: Vec3;
+  /** The unit vectors of the frame's x and y in plan. */
+  x: Point;
+  y: Point;
+  /** The angle of x, in degrees. */
+  rotation: number;
+  front: Vec2[];
+  filling: Vec2[];
+  back?: Vec2[];
+  inset: number;
+  depth: number;
+  through: boolean;
+  /** The marks of what lies in front of the wall and behind it. */
+  frontMark: Side;
+  backMark: Side;
+}
+
+/** The number of segments in a half circle of a hole's head. */
+function segmentsOf(lod: Lod): number {
+  return lod === "full" ? 12 : 4;
+}
+
+/**
+ * The profile of a hole of a width and height with its sill at `-drop`, anticlockwise seen from the
+ * front, from the bottom of its left jamb.
+ */
+export function profile(
+  head: Hole["head"],
+  width: number,
+  height: number,
+  rise: number,
+  drop: number,
+  lod: Lod,
+): Vec2[] {
+  const n = segmentsOf(lod);
+  const w = width / 2;
+  const sill = drop === 0 ? 0 : -drop;
+  if (head === "circle") {
+    const r = width / 2;
+    const cz = sill + r;
+    return Array.from({ length: 2 * n }, (_, k): Vec2 => {
+      const a = -Math.PI / 2 + (Math.PI * k) / n;
+      return [r * Math.cos(a), cz + r * Math.sin(a)];
+    });
+  }
+  const springing = sill + height - (head === "flat" ? 0 : rise);
+  const points: Vec2[] = [
+    [-w, sill],
+    [w, sill],
+  ];
+  if (head === "flat" || rise <= 1e-9) {
+    points.push([w, sill + height], [-w, sill + height]);
+    return points;
+  }
+  points.push([w, springing]);
+  if (head === "round" || head === "segmental") {
+    const radius = head === "round" ? w : (w * w + rise * rise) / (2 * rise);
+    const cz = springing + rise - radius;
+    const start = Math.atan2(springing - cz, w);
+    const end = Math.PI - start;
+    for (let k = 1; k < n; k++) {
+      const a = start + ((end - start) * k) / n;
+      points.push([radius * Math.cos(a), cz + radius * Math.sin(a)]);
+    }
+  } else {
+    // Two arcs centred on the springing line, meeting at the crown.
+    const radius = (w * w + rise * rise) / width;
+    const cx = w - radius;
+    const top = Math.atan2(rise, -cx);
+    const half = Math.max(1, Math.round(n / 2));
+    for (let k = 1; k < half; k++) {
+      const a = (top * k) / half;
+      points.push([
+        cx + radius * Math.cos(a),
+        springing + radius * Math.sin(a),
+      ]);
+    }
+    points.push([0, springing + rise]);
+    for (let k = half - 1; k >= 1; k--) {
+      const a = (top * k) / half;
+      points.push([
+        -cx - radius * Math.cos(a),
+        springing + radius * Math.sin(a),
+      ]);
+    }
+  }
+  points.push([-w, springing]);
+  return points;
+}
+
+/** The profile of a hole at its filling, or at a face whose size differs from it. */
+function profileOf(
+  hole: Hole,
+  size: { width: number; height: number; drop: number } | undefined,
+  lod: Lod,
+): Vec2[] {
+  const width = size?.width ?? hole.width;
+  const rise = ((hole.rise ?? 0) * width) / hole.width;
+  return profile(
+    hole.head,
+    width,
+    size?.height ?? hole.height,
+    rise,
+    size?.drop ?? 0,
+    lod,
+  );
+}
+
+/** The frame and profiles of a placed opening's hole. */
+export function holeFrame(context: Context, placed: Placed): HoleFrame {
+  const { opening, stretch, spot, thickness, centre } = placed;
+  const outward = across(stretch, spot.at, placed.front);
+  const y = scale(outward, -1);
+  const x: Point = [y[1], -y[0]];
+  const recess = opening.depth !== undefined;
+  const depth = opening.depth ?? thickness;
+  const inset = recess
+    ? depth
+    : (opening.inset ??
+      (opening.front !== undefined && opening.back === undefined
+        ? thickness
+        : opening.back !== undefined && opening.front === undefined
+          ? 0
+          : thickness / 2));
+  const face = add(centre, scale(outward, thickness / 2));
+  const middle = placed.sill + opening.height / 2;
+  const look = (p: Point) => markBeyond(context, p, middle) ?? "outside";
+  const frame: HoleFrame = {
+    placed,
+    origin: [face[0], face[1], placed.sill],
+    x,
+    y,
+    rotation: degreesOf(x),
+    front: profileOf(opening, opening.front, context.lod),
+    filling: profileOf(opening, undefined, context.lod),
+    inset,
+    depth,
+    through: !recess,
+    frontMark: look(add(face, scale(outward, 0.01))),
+    backMark: look(add(centre, scale(outward, -thickness / 2 - 0.01))),
+  };
+  if (!recess) frame.back = profileOf(opening, opening.back, context.lod);
+  return frame;
+}
+
+/** A point of the hole's frame in the plot's frame and z. */
+export function holePoint(frame: HoleFrame, p: Vec2, y: number): Vec3 {
+  const plan = add(
+    add([frame.origin[0], frame.origin[1]], scale(frame.x, p[0])),
+    scale(frame.y, y),
+  );
+  return [plan[0], plan[1], frame.origin[2] + p[1]];
+}
+
+/** Whether a placed opening lies on a straight stretch. */
+export function onStraight(placed: Placed): boolean {
+  return placed.stretch.edge.shape === "segment";
+}
