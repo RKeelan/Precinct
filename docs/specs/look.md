@@ -435,7 +435,8 @@ The builder marks the shell by that rule:
 - The soffit of an arcade's opening is `outside` when the space on either side is not enclosed.
 - The faces cut for a shaft or an oculus are `outside` when what lies at either end is.
 - A mass's faces are `outside`, except those of an enclosed space cut from it.
-- The ground, the tops of walls, a cap, and the underside and edge of a slab over the open air are `outside`.
+- The ground takes the mark of the space whose floor it is, and is `outside` elsewhere.
+- The tops of walls, a cap, and the underside and edge of a slab over the open air are `outside`.
 
 The builder marks a placement from what it faces:
 

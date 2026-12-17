@@ -81,15 +81,22 @@ function pointAt(w: { points: Vec2[]; at: number[] }, t: number): Vec2 {
 
 /**
  * The hole's profiles at the front, the filling and the back, each with the same number of
- * points: every profile is split wherever any of them has a corner, at the same fraction of the
- * way round from its lowest corner. Corresponding points lie on one line of the reveals.
+ * points. Profiles that already have the same number of points are kept as they are, each point
+ * matching the point in the same place in the others. Otherwise every profile is split wherever
+ * any of them has a corner, at the same fraction of the way round from its lowest corner.
+ * Corresponding points lie on one line of the reveals.
  */
 function profiles(hole: Hole): {
   front: Vec2[];
   filling: Vec2[];
   back: Vec2[];
 } {
-  const walks = [hole.front, hole.filling, hole.back ?? hole.filling].map(walk);
+  const given = [hole.front, hole.filling, hole.back ?? hole.filling];
+  if (given.every((p) => p.length === hole.filling.length)) {
+    const [front, filling, back] = given as [Vec2[], Vec2[], Vec2[]];
+    return { front, filling, back };
+  }
+  const walks = given.map(walk);
   const ts = walks
     .flatMap((w) => w.at)
     .sort((s, t) => s - t)

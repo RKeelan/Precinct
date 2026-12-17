@@ -10,7 +10,7 @@ import { deriveWalls } from "../walls/derive.ts";
 import { planOf } from "../walls/plan.ts";
 import type { Report } from "../walls/report.ts";
 import type { Walls } from "../walls/types.ts";
-import { arcadeBays } from "./arcades.ts";
+import { arcadeBays, type Spanless } from "./arcades.ts";
 import { checkEntrances } from "./entrance-checks.ts";
 import { clearInterior, lengthsBySpace } from "./interiors.ts";
 import { bodiesOf, joinBodies } from "./junctions.ts";
@@ -44,7 +44,6 @@ export function deriveBodies(
   skipping: Skipping = { unresolved: new Set() },
 ): BodiesResult {
   const walls = derived;
-  const plan = planOf(model);
   const findings: Finding[] = [];
   const seen = new Set<string>();
   const report: Report = (feature, path, message) => {
@@ -53,25 +52,10 @@ export function deriveBodies(
     seen.add(key);
     findings.push({ category: "consistency", message, feature, path });
   };
-  const bodies = bodiesOf(walls);
-  const { slices, fills } = joinBodies(walls, bodies);
-  const lengths = lengthsBySpace(walls);
-  const interiors = plan.spaces.map((space) =>
-    clearInterior(plan, walls, space, lengths.get(space.id)),
-  );
-  const { arcades, spanless } = arcadeBays(plan, walls, bodies, slices);
-  const layout: Layout = {
-    model,
-    plan,
-    walls,
-    bodies,
-    pieces: bodies.map((body) => bodyPieces(walls, body)),
-    fills: fills.map((fill) => ({ ...fill, box: boxOf(fill.outline) })),
-    interiors: new Map(interiors.map((i) => [i.space, i])),
-    arcades,
-    slices,
-    report,
-  };
+  const { layout, spanless } = layoutOf(model, walls, report);
+  const { bodies, arcades } = layout;
+  const fills = layout.fills.map(({ box: _, ...fill }) => fill);
+  const interiors = [...layout.interiors.values()];
   const { unresolved } = skipping;
   const all = (...sorts: Sort[]) => sorts.every((s) => !unresolved.has(s));
   checkSpaceOverlaps(layout);
@@ -96,6 +80,39 @@ export function deriveBodies(
     },
     findings,
   };
+}
+
+/**
+ * The bodies of a model's walls, the fills of their junctions, the clear interiors of its spaces
+ * and the bays of its arcades, as the checks and the builder work from them, with the bays whose
+ * openings have no span.
+ */
+export function layoutOf(
+  model: BuildingModel,
+  walls: Walls,
+  report: Report,
+): { layout: Layout; spanless: Spanless[] } {
+  const plan = planOf(model);
+  const bodies = bodiesOf(walls);
+  const { slices, fills } = joinBodies(walls, bodies);
+  const lengths = lengthsBySpace(walls);
+  const interiors = plan.spaces.map((space) =>
+    clearInterior(plan, walls, space, lengths.get(space.id)),
+  );
+  const { arcades, spanless } = arcadeBays(plan, walls, bodies, slices);
+  const layout: Layout = {
+    model,
+    plan,
+    walls,
+    bodies,
+    pieces: bodies.map((body) => bodyPieces(walls, body)),
+    fills: fills.map((fill) => ({ ...fill, box: boxOf(fill.outline) })),
+    interiors: new Map(interiors.map((i) => [i.space, i])),
+    arcades,
+    slices,
+    report,
+  };
+  return { layout, spanless };
 }
 
 /**

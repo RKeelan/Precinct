@@ -477,6 +477,38 @@ describe("the checks that need the bodies", () => {
     );
   });
 
+  /** The room with a floor area in front of its door, and the area's rise. */
+  function dais(outline: [number, number, number, number], rise: number) {
+    return bodyFindings(
+      room({
+        spaces: {
+          room: {
+            level: "ground",
+            outline: { rect: [0, 0, 6, 4] },
+            ceiling: { kind: "flat", top: 3 },
+            areas: { dais: { outline: { rect: outline }, rise } },
+          },
+        },
+      }),
+    );
+  }
+
+  test("a floor area stands above an opening's sill", () => {
+    expect(dais([1, 0, 3, 1], 0.4)).toContain(
+      "/buildings/house/openings/door: a floor area stands above the opening's sill (door)",
+    );
+  });
+
+  test("a floor area away from an opening, or sunk below its sill, is not reported", () => {
+    const message = "a floor area stands above the opening's sill";
+    expect(dais([4, 2, 2, 2], 0.4).some((f) => f.includes(message))).toBe(
+      false,
+    );
+    expect(dais([1, 0, 3, 1], -0.2).some((f) => f.includes(message))).toBe(
+      false,
+    );
+  });
+
   test("an opening on an open edge has no masonry behind it", () => {
     const findings = bodyFindings(
       room({

@@ -1,0 +1,439 @@
+/**
+ * The builder's second step: a model made from a layout and a look. See "The builder's output" in
+ * `docs/specs/look.md`.
+ */
+
+import type {
+  Kind,
+  Layout,
+  Look,
+  Material,
+  MeshBuffer,
+  MeshBuffers,
+  MeshData,
+  Model,
+  Piece,
+  Placement,
+  Side,
+  Vec3,
+} from "../look.ts";
+import { createMeshBuffer } from "../mesh/buffer.ts";
+import {
+  appendMesh,
+  checkMesh,
+  type GrowableMesh,
+  type MeshArrays,
+  freezeMesh,
+} from "../mesh/data.ts";
+import { baseKind } from "../model/holders.ts";
+import type { BuildingModel } from "../model/types.ts";
+import { triangulate } from "./arrangement.ts";
+import type { Lod } from "./facet.ts";
+import { layOut } from "./index.ts";
+
+const white: [number, number, number] = [1, 1, 1];
+
+/**
+ * Builds a building model with a look at a level of detail: lays it out, gives each face of the
+ * shell its material, and has the look make each placement. Throws an `UnbuiltError` where the
+ * model uses something the layout does not build yet.
+ */
+export function build(building: BuildingModel, look: Look, lod: Lod): Model {
+  return buildLayout(layOut(building, lod), look);
+}
+
+/** Builds a model from a layout with a look. */
+export function buildLayout(layout: Layout, look: Look): Model {
+  const builder = new Builder(look);
+  for (const piece of layout.pieces) {
+    const source = layout.buffers[piece.material];
+    if (source !== undefined) builder.shell(source, piece);
+  }
+  for (const placement of layout.placements)
+    builder.place(placement, layout.lod);
+  return builder.finish(layout.lod);
+}
+
+class Builder {
+  readonly #look: Look;
+  readonly #targets = new Map<string, GrowableMesh>();
+  readonly #pieces: Piece[] = [];
+  readonly #missing: { feature: string; kind: string }[] = [];
+  readonly #reported = new Set<string>();
+
+  constructor(look: Look) {
+    this.#look = look;
+  }
+
+  /** Reports a kind as missing for a feature, once. */
+  #miss(feature: string, kind: string): void {
+    const key = `${feature}\u0000${kind}`;
+    if (this.#reported.has(key)) return;
+    this.#reported.add(key);
+    this.#missing.push({ feature, kind });
+  }
+
+  #target(material: string): GrowableMesh {
+    let target = this.#targets.get(material);
+    if (target === undefined) {
+      target = {
+        positions: [],
+        normals: [],
+        uvs: [],
+        colours: [],
+        indices: [],
+      };
+      this.#targets.set(material, target);
+    }
+    return target;
+  }
+
+  /** The look's material for a layout buffer's name, reporting a construction or surface it lacks. */
+  #materialFor(name: string, feature: string): string {
+    const look = this.#look;
+    const has = (material: string | undefined): material is string =>
+      material !== undefined && Object.hasOwn(look.materials, material);
+    const [what, kind] = name.split(":") as [string, string | undefined];
+    if (what === "ceiling") return has(look.ceiling) ? look.ceiling : "masonry";
+    const table = what === "construction" ? look.constructions : look.surfaces;
+    const fallback = what === "construction" ? "masonry" : "earth";
+    if (kind === undefined) return fallback;
+    const full = table?.[kind];
+    if (has(full)) return full;
+    const base = table?.[baseKind(kind)];
+    if (has(base)) return base;
+    this.#miss(feature, kind);
+    return fallback;
+  }
+
+  /** Copies a piece of the shell into its material's buffer, with its texture coordinates in repeats. */
+  shell(source: MeshData, piece: Piece): void {
+    const material = this.#materialFor(piece.material, piece.feature);
+    const metres = this.#look.materials[material]?.texture?.metres ?? 1;
+    const part = slice(source, piece.start, piece.count);
+    for (let i = 0; i < part.uvs.length; i++)
+      part.uvs[i] = (part.uvs[i] as number) / metres;
+    const { start, count } = appendMesh(this.#target(material), part);
+    this.#add({ ...piece, material, start, count });
+  }
+
+  #add(piece: Piece): void {
+    if (piece.count > 0) this.#pieces.push(piece);
+  }
+
+  /** Has the look make a placement, or makes its fallback. */
+  place(placement: Placement, lod: Lod): void {
+    const full =
+      placement.variant === undefined
+        ? placement.kind
+        : `${placement.kind}.${placement.variant}`;
+    const group = this.#look.kinds[placement.group] as
+      Record<string, Kind<Placement>> | undefined;
+    const kind = group?.[full] ?? group?.[placement.kind];
+    const made =
+      kind === undefined ? undefined : this.#make(kind, placement, lod);
+    if (made !== undefined) {
+      for (const [side, buffers] of made) {
+        for (const [material, buffer] of Object.entries(buffers)) {
+          if (buffer.indices.length === 0) continue;
+          const { start, count } = appendMesh(
+            this.#target(material),
+            buffer,
+            placement.frame,
+          );
+          this.#add({
+            feature: placement.feature,
+            part: placement.group,
+            kind: full,
+            material,
+            side,
+            start,
+            count,
+          });
+        }
+      }
+      return;
+    }
+    this.#miss(placement.feature, full);
+    for (const [side, buffer] of fallback(
+      placement,
+      this.#look.materials.masonry,
+    )) {
+      if (buffer.indices.length === 0) continue;
+      const { start, count } = appendMesh(
+        this.#target("masonry"),
+        buffer,
+        placement.frame,
+      );
+      this.#add({
+        feature: placement.feature,
+        part: placement.group,
+        kind: full,
+        fallback: true,
+        material: "masonry",
+        side,
+        start,
+        count,
+      });
+    }
+  }
+
+  /** The faces a look's kind makes, or nothing where it throws or its faces are not valid. */
+  #make(
+    kind: Kind<Placement>,
+    placement: Placement,
+    lod: Lod,
+  ): [Side, MeshBuffers][] | undefined {
+    const materials = Object.keys(this.#look.materials);
+    const buffers = (): MeshBuffers =>
+      Object.fromEntries(materials.map((m) => [m, createMeshBuffer()]));
+    const inside = buffers();
+    const outside = buffers();
+    try {
+      kind.make(
+        placement,
+        { lod, inside, outside },
+        placement.side === "inside" ? inside : outside,
+      );
+    } catch {
+      return undefined;
+    }
+    const made: [Side, MeshBuffers][] = [
+      ["inside", inside],
+      ["outside", outside],
+    ];
+    for (const [, set] of made) {
+      for (const [material, buffer] of Object.entries(set)) {
+        if (!materials.includes(material) && buffer.indices.length > 0)
+          return undefined;
+        if (checkMesh(buffer).length > 0) return undefined;
+      }
+    }
+    return made;
+  }
+
+  finish(lod: Lod): Model {
+    const buffers: Record<string, MeshData> = {};
+    const materials: Record<string, Material> = {};
+    for (const [name, target] of [...this.#targets].sort(([a], [b]) =>
+      a.localeCompare(b),
+    )) {
+      if (target.indices.length === 0) continue;
+      buffers[name] = freezeMesh(target);
+      const material = this.#look.materials[name];
+      if (material !== undefined) materials[name] = material;
+    }
+    return {
+      lod,
+      materials,
+      buffers,
+      pieces: this.#pieces,
+      missing: this.#missing,
+    };
+  }
+}
+
+/** The triangles from `start` to `start + count` of a mesh, with the vertices they use. */
+function slice(source: MeshArrays, start: number, count: number): GrowableMesh {
+  const part: GrowableMesh = {
+    positions: [],
+    normals: [],
+    uvs: [],
+    colours: [],
+    indices: [],
+  };
+  const renumber = new Map<number, number>();
+  for (let i = start; i < start + count; i++) {
+    const v = source.indices[i] as number;
+    let n = renumber.get(v);
+    if (n === undefined) {
+      n = renumber.size;
+      renumber.set(v, n);
+      for (let k = 0; k < 3; k++) {
+        part.positions.push(source.positions[3 * v + k] as number);
+        part.normals.push(source.normals[3 * v + k] as number);
+        part.colours.push(source.colours[3 * v + k] as number);
+      }
+      part.uvs.push(
+        source.uvs[2 * v] as number,
+        source.uvs[2 * v + 1] as number,
+      );
+    }
+    part.indices.push(n);
+  }
+  return part;
+}
+
+/**
+ * The builder's fallback for a placement whose kind is missing, in the placement's frame and in the
+ * material `masonry`: a block that fills the bounds; for a roof, its facets as flat faces; for a
+ * railing, a solid wall along its runs; and nothing for an arcade's dressing, a course or a variant
+ * of a `flat` ceiling.
+ */
+export function fallback(
+  placement: Placement,
+  masonry: Material | undefined,
+): [Side, MeshBuffer][] {
+  const metres = masonry?.texture?.metres ?? 1;
+  const side = createMeshBuffer();
+  const back = createMeshBuffer();
+  const result: [Side, MeshBuffer][] = [[placement.side, side]];
+  if (placement.back !== undefined) result.push([placement.back, back]);
+  const uv = (p: Vec3, n: Vec3): [number, number] => {
+    const [x, y, z] = p;
+    const up = Math.abs(n[2]) > 0.7;
+    if (up) return [x / metres, y / metres];
+    return Math.abs(n[0]) > Math.abs(n[1])
+      ? [y / metres, z / metres]
+      : [x / metres, z / metres];
+  };
+  if (placement.group === "arcade" || placement.group === "course")
+    return result;
+  if (placement.group === "ceiling" && placement.kind === "flat") return result;
+  if (
+    placement.group === "roof" &&
+    placement.kind !== "dormer" &&
+    placement.kind !== "parapet"
+  ) {
+    for (const facet of placement.facets) {
+      const triangles = triangulate(facet.points.map((p) => [p[0], p[1]]));
+      const under = facet.below === null ? undefined : createMeshBuffer();
+      for (let i = 0; i < triangles.length; i += 3) {
+        const corners = [0, 1, 2].map(
+          (k) => facet.points[triangles[i + k] as number] as Vec3,
+        );
+        if (!(areaOf(corners) > 1e-12)) continue;
+        side.poly(corners, uv, white, [0, 0, 1]);
+        under?.poly(corners, uv, white, [0, 0, -1]);
+      }
+      if (under !== undefined && facet.below !== null)
+        result.push([facet.below, under]);
+    }
+    return result;
+  }
+  if (placement.group === "construction") {
+    const half = placement.thickness / 2;
+    for (const run of placement.runs) {
+      for (let i = 0; i + 1 < run.foot.length; i++) {
+        const a = run.foot[i] as Vec3;
+        const b = run.foot[i + 1] as Vec3;
+        const at = run.top[i] as Vec3;
+        const bt = run.top[i + 1] as Vec3;
+        const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (length <= 1e-9) continue;
+        const l: Vec3 = [
+          (-(b[1] - a[1]) / length) * half,
+          ((b[0] - a[0]) / length) * half,
+          0,
+        ];
+        const move = (p: Vec3, s: number): Vec3 => [
+          p[0] + l[0] * s,
+          p[1] + l[1] * s,
+          p[2],
+        ];
+        prism(
+          side,
+          back,
+          [move(a, 1), move(b, 1), move(bt, 1), move(at, 1)],
+          [move(a, -1), move(b, -1), move(bt, -1), move(at, -1)],
+          uv,
+        );
+      }
+    }
+    return result;
+  }
+  const { min, max } = placement.bounds;
+  if (!(max[0] > min[0] && max[1] > min[1] && max[2] > min[2])) return result;
+  const corner = (x: number, y: number, z: number): Vec3 => [
+    x ? max[0] : min[0],
+    y ? max[1] : min[1],
+    z ? max[2] : min[2],
+  ];
+  const faces: [Vec3[], Vec3][] = [
+    [
+      [corner(0, 0, 0), corner(1, 0, 0), corner(1, 0, 1), corner(0, 0, 1)],
+      [0, -1, 0],
+    ],
+    [
+      [corner(1, 1, 0), corner(0, 1, 0), corner(0, 1, 1), corner(1, 1, 1)],
+      [0, 1, 0],
+    ],
+    [
+      [corner(0, 1, 0), corner(0, 0, 0), corner(0, 0, 1), corner(0, 1, 1)],
+      [-1, 0, 0],
+    ],
+    [
+      [corner(1, 0, 0), corner(1, 1, 0), corner(1, 1, 1), corner(1, 0, 1)],
+      [1, 0, 0],
+    ],
+    [
+      [corner(0, 0, 1), corner(1, 0, 1), corner(1, 1, 1), corner(0, 1, 1)],
+      [0, 0, 1],
+    ],
+    [
+      [corner(0, 1, 0), corner(1, 1, 0), corner(1, 0, 0), corner(0, 0, 0)],
+      [0, 0, -1],
+    ],
+  ];
+  // A block between two sides faces each with the face towards it: an opening's back is +y, and
+  // the underside of a shaft's filling is −z.
+  const towardsBack = (facing: Vec3) =>
+    placement.back !== undefined &&
+    ((placement.group === "opening" && facing[1] > 0) ||
+      (placement.group === "shaft" && facing[2] < 0));
+  for (const [points, facing] of faces) {
+    (towardsBack(facing) ? back : side).poly(points, uv, white, facing);
+  }
+  return result;
+}
+
+/**
+ * Appends a solid between two quadrilaterals that face each other: `left` with its faces towards
+ * `side`, `right` towards `back`, and the ends, top and foot towards `side`.
+ */
+function prism(
+  side: MeshBuffer,
+  back: MeshBuffer,
+  left: Vec3[],
+  right: Vec3[],
+  uv: (p: Vec3, n: Vec3) => [number, number],
+): void {
+  const [a, b, c, d] = left as [Vec3, Vec3, Vec3, Vec3];
+  const [e, f, g, h] = right as [Vec3, Vec3, Vec3, Vec3];
+  const away = (from: Vec3[], to: Vec3[]): Vec3 => {
+    const centre = (ps: Vec3[]) =>
+      ps.reduce<Vec3>(
+        (s, p) => [s[0] + p[0] / 4, s[1] + p[1] / 4, s[2] + p[2] / 4],
+        [0, 0, 0],
+      );
+    const p = centre(from);
+    const q = centre(to);
+    return [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+  };
+  side.poly([a, b, c, d], uv, white, away(left, right));
+  back.poly([e, f, g, h], uv, white, away(right, left));
+  side.poly([a, e, h, d], uv, white, away([a, e, h, d], [b, f, g, c]));
+  side.poly([b, f, g, c], uv, white, away([b, f, g, c], [a, e, h, d]));
+  side.poly([d, c, g, h], uv, white, [0, 0, 1]);
+  side.poly([a, b, f, e], uv, white, [0, 0, -1]);
+}
+
+function areaOf([a, b, c]: Vec3[]): number {
+  const u = [
+    (b as Vec3)[0] - (a as Vec3)[0],
+    (b as Vec3)[1] - (a as Vec3)[1],
+    (b as Vec3)[2] - (a as Vec3)[2],
+  ];
+  const v = [
+    (c as Vec3)[0] - (a as Vec3)[0],
+    (c as Vec3)[1] - (a as Vec3)[1],
+    (c as Vec3)[2] - (a as Vec3)[2],
+  ];
+  return (
+    Math.hypot(
+      (u[1] as number) * (v[2] as number) - (u[2] as number) * (v[1] as number),
+      (u[2] as number) * (v[0] as number) - (u[0] as number) * (v[2] as number),
+      (u[0] as number) * (v[1] as number) - (u[1] as number) * (v[0] as number),
+    ) / 2
+  );
+}
