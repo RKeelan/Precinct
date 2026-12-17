@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>Precinct</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <aside id="findings" aria-live="polite">
+      <details open>
+        <summary id="findings-title">Loading…</summary>
+        <p id="findings-note"></p>
+        <ul id="findings-list"></ul>
+      </details>
+    </aside>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

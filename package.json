@@ -33,10 +33,13 @@
     "LICENSE",
     "THIRD-PARTY-NOTICES.md"
   ],
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "generate": "bun scripts/generate-validators.ts",
     "build": "bun scripts/build.ts",
-    "check": "bun run generate && bun check --no-script",
+    "check": "bun run generate && bun check --no-script && bun check --no-script -p packages/viewer",
     "prepack": "bun run build",
     "lint": "biome lint .",
     "lint:pkg": "npmPkgJsonLint ."

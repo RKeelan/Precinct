@@ -160,6 +160,8 @@ The viewer is a served web page that draws the builder's output with Three.js, s
 
 The viewer draws a scene's figures and can take up its saved cameras. It reloads when the building file or the scene file changes.
 
+The viewer's server builds the building file with the plain look when it starts and each time the file changes, and sends the page the model, its record of pieces and the findings. The page puts each new model in place of the last without reloading. When the file does not build, the page lists why and keeps the last model that did.
+
 The stills command renders each of a scene's saved cameras to an image file, so a scene can be read without opening the viewer.
 
 ## Plans
@@ -186,6 +188,6 @@ The core library holds parsing, validation, the builder, the look interface, the
 * It has no dependence on Three.js. The builder's output is plain buffers and records, and the glTF writer is Precinct's own.
 * It loads in a browser page and in a worker as well as under Bun, so it does not rely on a file system. Reading and writing files is the commands' work.
 
-The viewer uses Three.js and depends on the library. The library does not depend on the viewer.
+The viewer uses Three.js and depends on the library. The library does not depend on the viewer. The viewer is a package of its own, which `precinct serve` loads by name when it runs, so the library's other commands work without it.
 
 The bake command runs Blender as a separate program. Neither the library nor the viewer needs Blender; without a bake, the viewer uses the flat fill light.

@@ -8,3 +8,12 @@ export interface Finding {
   /** The place in the file, as a JSON Pointer. */
   path?: string;
 }
+
+/**
+ * A finding as one line of text: its place in the file, its message, and the feature concerned,
+ * as `precinct validate` prints it.
+ */
+export function formatFinding({ path, message, feature }: Finding): string {
+  const where = path === undefined ? "" : `${path === "" ? "/" : path}: `;
+  return `${where}${message}${feature === undefined ? "" : ` (${feature})`}`;
+}

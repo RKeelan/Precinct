@@ -1,0 +1,28 @@
+{
+  "name": "precinct-viewer",
+  "version": "0.1.0",
+  "description": "Serves a web page that draws a Precinct building with Three.js and reloads it when its file changes",
+  "private": true,
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RKeelan/Precinct.git",
+    "directory": "packages/viewer"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "!src/**/*.test.ts"
+  ],
+  "dependencies": {
+    "precinct": "workspace:*",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.187.0"
+  }
+}

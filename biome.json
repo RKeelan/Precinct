@@ -5,10 +5,42 @@
     "clientKind": "git",
     "useIgnoreFile": true
   },
-  "files": { "ignoreUnknown": true },
-  "formatter": { "enabled": false },
+  "files": {
+    "ignoreUnknown": true
+  },
+  "formatter": {
+    "enabled": false
+  },
   "linter": {
     "enabled": true,
-    "rules": { "preset": "recommended" }
-  }
+    "rules": {
+      "preset": "recommended"
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["src/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "three": "The library does not depend on Three.js or on the viewer; see Dependencies in docs/Design.md.",
+                  "precinct-viewer": "The library does not depend on Three.js or on the viewer; see Dependencies in docs/Design.md."
+                },
+                "patterns": [
+                  {
+                    "group": ["three/**", "precinct-viewer/**"],
+                    "message": "The library does not depend on Three.js or on the viewer; see Dependencies in docs/Design.md."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }
