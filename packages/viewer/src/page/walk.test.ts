@@ -324,6 +324,22 @@ describe("Walker", () => {
     expect(toPlot(walker.eye)[2]).toBeCloseTo(EYE);
   });
 
+  test("held where it is put, stays there until it walks, and then falls", () => {
+    const world = octreeOf(floor());
+    const walker = new Walker(new Vector3());
+    walker.placeAt(toWorld(5, 5, 2), true);
+    for (let t = 0; t < 1; t += 0.05) walker.update(world, new Vector3(), 0.05);
+    expect(toPlot(walker.foot)).toEqual([5, 5, 2]);
+    expect(walker.held).toBe(true);
+    for (let t = 0; t < 2; t += 0.05)
+      walker.update(world, toWorld(1, 0, 0), 0.05);
+    expect(walker.held).toBe(false);
+    expect(toPlot(walker.foot)[0]).toBeGreaterThan(5);
+    expect(toPlot(walker.foot)[2]).toBeCloseTo(0);
+    walker.placeAt(toWorld(5, 5, 2));
+    expect(walker.held).toBe(false);
+  });
+
   test("walks up and down steps of 0.2", () => {
     // Three steps up from x = 4, 0.3 deep, to a landing at 0.6, and three down from x = 6.4.
     const steps = [0, 1, 2].map((n) =>

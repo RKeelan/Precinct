@@ -6,6 +6,7 @@ import {
   HemisphereLight,
   MathUtils,
   type OrthographicCamera,
+  type PerspectiveCamera,
   Scene,
   Vector3,
 } from "three";
@@ -28,7 +29,10 @@ export function litScene(): Scene {
   return scene;
 }
 
-/** The facing and pitch each view from above takes until the user moves the camera. */
+/**
+ * The facing and pitch, in the subject's frame, each view other than the walk takes until a saved
+ * camera or the user moves it. A free view starts as the whole view does, in perspective.
+ */
 export const VIEW_CAMERAS: Record<
   Exclude<View, "walk">,
   { facing: number; pitch: number }
@@ -36,6 +40,7 @@ export const VIEW_CAMERAS: Record<
   whole: { facing: 45, pitch: -30 },
   cutaway: { facing: 90, pitch: -90 },
   "three-quarters": { facing: 45, pitch: -45 },
+  free: { facing: 45, pitch: -30 },
 };
 
 /**
@@ -72,6 +77,63 @@ export function sightOf(
 }
 
 /**
+ * An upright box on the axes of a subject's frame, turned `rotation` degrees in the plot's: its
+ * least and greatest coordinates on those axes, with heights in the plot's z.
+ */
+export interface Box {
+  rotation: number;
+  min: [number, number, number];
+  max: [number, number, number];
+}
+
+/** A point of the plot's frame and z on the axes of a frame turned `rotation` degrees in it. */
+function turnedInto(
+  [x, y, z]: readonly [number, number, number],
+  rotation: number,
+): [number, number, number] {
+  const c = Math.cos(MathUtils.degToRad(rotation));
+  const s = Math.sin(MathUtils.degToRad(rotation));
+  return [x * c + y * s, -x * s + y * c, z];
+}
+
+/**
+ * The smallest upright box on the axes of a subject's frame, turned `rotation` degrees in the
+ * plot's, that holds these points of the world, with its top no higher than `top` in the plot's
+ * z where a cut gives one. Undefined where there are no points.
+ */
+export function boxOf(
+  points: Iterable<Vector3>,
+  rotation: number,
+  top = Number.POSITIVE_INFINITY,
+): Box | undefined {
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  for (const point of points) {
+    const uvz = turnedInto(toPlot(point), rotation);
+    for (let i = 0; i < 3; i++) {
+      min[i] = Math.min(min[i] as number, uvz[i] as number);
+      max[i] = Math.max(max[i] as number, uvz[i] as number);
+    }
+  }
+  if (!Number.isFinite(min[0])) return undefined;
+  max[2] = Math.max(min[2], Math.min(max[2], top));
+  return { rotation, min, max };
+}
+
+/** Whether a box holds a point of the plot's frame and z, to within a millimetre. */
+export function holds(
+  box: Box,
+  point: readonly [number, number, number],
+): boolean {
+  const uvz = turnedInto(point, box.rotation);
+  return uvz.every(
+    (value, i) =>
+      value >= (box.min[i] as number) - 0.001 &&
+      value <= (box.max[i] as number) + 0.001,
+  );
+}
+
+/**
  * The corners, in the world, of the smallest upright box on the axes of a subject's frame, turned
  * `rotation` degrees in the plot's, that holds these points of the world, with its top no higher
  * than `top` in the plot's z where a cut gives one. Undefined where there are no points.
@@ -81,20 +143,11 @@ export function boundsOf(
   rotation: number,
   top = Number.POSITIVE_INFINITY,
 ): Vector3[] | undefined {
+  const box = boxOf(points, rotation, top);
+  if (box === undefined) return undefined;
+  const { min, max } = box;
   const c = Math.cos(MathUtils.degToRad(rotation));
   const s = Math.sin(MathUtils.degToRad(rotation));
-  const min = [Infinity, Infinity, Infinity];
-  const max = [-Infinity, -Infinity, -Infinity];
-  for (const point of points) {
-    const [x, y, z] = toPlot(point);
-    const uvz = [x * c + y * s, -x * s + y * c, z];
-    for (let i = 0; i < 3; i++) {
-      min[i] = Math.min(min[i] as number, uvz[i] as number);
-      max[i] = Math.max(max[i] as number, uvz[i] as number);
-    }
-  }
-  if (!Number.isFinite(min[0])) return undefined;
-  max[2] = Math.max(min[2] as number, Math.min(max[2] as number, top));
   const corners: Vector3[] = [];
   for (const u of [min[0], max[0]] as number[]) {
     for (const v of [min[1], max[1]] as number[]) {
@@ -158,6 +211,52 @@ export function frameBounds(
   camera.far = distance + far;
   camera.updateProjectionMatrix();
   return centre;
+}
+
+/**
+ * Places a perspective camera to look along `sight` through the centre of the bounds, far enough
+ * back that the sphere about the centre that holds every corner fits its image, and returns the
+ * centre.
+ */
+export function framePerspective(
+  camera: PerspectiveCamera,
+  corners: readonly Vector3[],
+  sight: Vector3,
+  aspect: number,
+): Vector3 {
+  const centre = new Vector3();
+  for (const corner of corners) centre.add(corner);
+  centre.divideScalar(Math.max(corners.length, 1));
+  const radius = Math.max(
+    1,
+    ...corners.map((corner) => corner.distanceTo(centre)),
+  );
+  const half = MathUtils.degToRad(camera.fov / 2);
+  // The narrower of the image's two angles of view decides how far back the camera stands.
+  const narrow = Math.min(half, Math.atan(Math.tan(half) * aspect));
+  const distance = radius / Math.sin(narrow);
+  placeLooking(
+    camera,
+    centre.clone().addScaledVector(sight, -distance),
+    centre,
+  );
+  camera.aspect = aspect;
+  camera.near = 0.05;
+  camera.far = Math.max(2000, distance + radius * 2);
+  camera.updateProjectionMatrix();
+  return centre;
+}
+
+/** Stands a camera at a point of the world, looking at another, with no roll. */
+export function placeLooking(
+  camera: PerspectiveCamera | OrthographicCamera,
+  position: Vector3,
+  target: Vector3,
+) {
+  camera.up.set(0, 1, 0);
+  camera.position.copy(position);
+  camera.lookAt(target);
+  camera.updateMatrixWorld();
 }
 
 /** Fits an orthographic camera's image to an aspect, keeping its height. */

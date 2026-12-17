@@ -47,6 +47,46 @@ export function subjectOf(
   return subject;
 }
 
+/**
+ * A space as the subject of a three-quarters view: drawn alone from the model with the key
+ * `model`, with every wall on its edges hideable. It draws its floor and its floor areas, what
+ * stands on its edges, and the stairs, fixtures and supports placed in it.
+ */
+export function spaceSubjectOf(
+  model: Model,
+  id: string,
+  walls: w.Walls,
+  key: string,
+): Subject {
+  const holder = m.holderOf(model, id) as m.Holder;
+  const space = holder.spaces.get(id) as m.Space;
+  const edges = hideableEdges(model, walls, id);
+  const features = new Set([id, ...space.areas.keys()]);
+  for (const edge of edges) for (const f of edge.features) features.add(f);
+  const placed = [
+    ...holder.stairs.values(),
+    ...holder.fixtures.values(),
+    ...holder.supports.values(),
+  ];
+  for (const feature of placed) {
+    if ("in" in feature && feature.in === id) features.add(feature.id);
+  }
+  return {
+    id,
+    label: space.name ?? id,
+    rotation: holder.frame.rotation,
+    levels: [],
+    edges,
+    entrances: [],
+    slabTops: {},
+    space: {
+      building: ownerOf(model, id),
+      model: key,
+      features: [...features],
+    },
+  };
+}
+
 /** The levels of some holders, lowest first, with their heights in the plot's z. */
 function levelsOf(holders: m.Holder[]): Level[] {
   const levels: Level[] = [];
@@ -136,9 +176,15 @@ const MARGIN = 0.001;
 
 /**
  * The stretches of walls on the edges of roofed spaces, one for each side a roofed space lies on,
- * with what stands on each. A free-standing wall and a circle are never hidden.
+ * with what stands on each, or where `space` is given, those on the edges of that space, roofed or
+ * not, without regard to what lies on their far sides. A free-standing wall and a circle are never
+ * hidden.
  */
-function hideableEdges(model: Model, walls: w.Walls): HideableEdge[] {
+function hideableEdges(
+  model: Model,
+  walls: w.Walls,
+  space?: string,
+): HideableEdge[] {
   const placed = placedOnEdges(model);
   const roofed = (id: string | undefined) => {
     if (id === undefined) return false;
@@ -154,7 +200,7 @@ function hideableEdges(model: Model, walls: w.Walls): HideableEdge[] {
       if (stands.is === "wall" && stands.source.by === "free-wall") return;
       for (const side of ["left", "right"] as const) {
         const near = band[side];
-        if (!roofed(near)) continue;
+        if (space === undefined ? !roofed(near) : near !== space) continue;
         const along = stretch.edges.find(
           (e) => e.space === near && e.side === side,
         );
@@ -176,8 +222,10 @@ function hideableEdges(model: Model, walls: w.Walls): HideableEdge[] {
         edges.push({
           features,
           normal,
-          owner: ownerOf(model, near as string),
-          ...(roofed(far) ? { far: ownerOf(model, far as string) } : {}),
+          owner: space ?? ownerOf(model, near as string),
+          ...(space === undefined && roofed(far)
+            ? { far: ownerOf(model, far as string) }
+            : {}),
           ...(region === undefined ? {} : region),
         });
       }

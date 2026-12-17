@@ -1,8 +1,10 @@
 /**
- * The page: draws the model the server holds in one of four views (a walk at eye height, the whole
- * subject from outside, a cutaway from above, or a three-quarters view with its nearest walls
- * hidden) and lists the findings. Each view works with a mouse and keyboard or by touch. It follows the server's reports and loads each new model in place of the last,
- * keeping the view, subject and level where they still exist.
+ * The page: draws the model the server holds in one of five views (a walk at eye height, the whole
+ * subject from outside, a cutaway from above, a three-quarters view with its nearest walls hidden,
+ * or a free view in perspective) with a scene's figures, takes up a scene's saved cameras, and
+ * lists the findings. Each view works with a mouse and keyboard or by touch. It follows the
+ * server's reports and loads each new model in place of the last, keeping the view, subject and
+ * level where they still exist.
  */
 
 import {
@@ -17,6 +19,7 @@ import {
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import type { scene as scenes } from "precinct";
 import { panelFor, type Report, type Subject } from "../report.ts";
 import {
   type Choice,
@@ -24,6 +27,7 @@ import {
   defaultCut,
   defaultLevel,
   drawsFeature,
+  drawsPiece,
   type Hidden,
   hiddenBy,
   levelKey,
@@ -34,10 +38,15 @@ import {
   type View,
 } from "./cut.ts";
 import { Cut, LoadedModel, type LoadedPiece } from "./model.ts";
+import { drawsFigure, follow, type TakenUp, takeUp } from "./scenes.ts";
+import { Shades } from "./shades.ts";
 import {
   boundsOf,
+  boxOf,
   frameBounds,
+  framePerspective,
   litScene,
+  placeLooking,
   setAspect,
   sightOf,
   toPlot,
@@ -49,6 +58,7 @@ import {
   canStand,
   climbs,
   collides,
+  EYE,
   type Held,
   isLadder,
   letGo,
@@ -69,6 +79,8 @@ const title = element("findings-title");
 const note = element("findings-note");
 const list = element<HTMLUListElement>("findings-list");
 const controlsForm = element<HTMLFormElement>("controls");
+const cameraField = element("camera-field");
+const cameraSelect = element<HTMLSelectElement>("camera-select");
 const viewSelect = element<HTMLSelectElement>("view-select");
 const subjectSelect = element<HTMLSelectElement>("subject-select");
 const levelField = element("level-field");
@@ -84,10 +96,18 @@ const renderer = new WebGLRenderer({ canvas, antialias: true });
 renderer.localClippingEnabled = true;
 const scene = litScene();
 const camera = new OrthographicCamera(-1, 1, 1, -1, 0.01, 1000);
-const walkCamera = new PerspectiveCamera(60, 1, 0.05, 2000);
+/** The field of view of a walk, in degrees, where a saved camera does not set it. */
+const WALK_FOV = 60;
+const walkCamera = new PerspectiveCamera(WALK_FOV, 1, 0.05, 2000);
+const freeCamera = new PerspectiveCamera(50, 1, 0.05, 2000);
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
+const freeControls = new OrbitControls(freeCamera, canvas);
+freeControls.enableDamping = true;
+freeControls.enabled = false;
 const loader = new GLTFLoader();
+const shades = new Shades();
+scene.add(shades.group);
 
 /** The model shown: the model of one subject of one build. */
 interface Shown {
@@ -113,6 +133,15 @@ let choice: Choice = { view: "whole", subject: null, level: null, cut: null };
 let subjectChosen = false;
 const nothingHidden = (): Hidden => ({ features: new Set(), regions: [] });
 let hidden = nothingHidden();
+/**
+ * The saved camera taken up, until the user moves the camera or chooses another view, subject,
+ * level or cut.
+ */
+let saved: TakenUp | null = null;
+/** The saved camera taken up, as the scene last had it. */
+let savedCamera: scenes.Camera | null = null;
+/** Whether the walk is yet to be put where the saved camera stands. */
+let eyePending = false;
 
 // The page draws a frame only when something has changed: the camera, which goes on changing for a
 // few frames after the user lets go while its damping settles, the size, or the model.
@@ -123,21 +152,37 @@ function draw() {
   requestAnimationFrame(() => {
     drawing = false;
     if (choice.view === "walk") {
-      renderer.render(scene, walkCamera);
+      render(walkCamera);
+      return;
+    }
+    if (choice.view === "free") {
+      freeControls.update();
+      render(freeCamera);
       return;
     }
     controls.update();
-    renderer.render(scene, camera);
+    render(camera);
   });
 }
+
+/** Draws the scene as a camera sees it, with the figures' labels sized for it. */
+function render(seen: PerspectiveCamera | OrthographicCamera) {
+  shades.fit(seen, canvas.clientHeight);
+  renderer.render(scene, seen);
+}
+
 controls.addEventListener("change", () => {
   if (choice.view === "three-quarters") hideNearest();
   draw();
 });
+freeControls.addEventListener("change", draw);
 canvas.addEventListener("webglcontextrestored", draw);
-controls.addEventListener("start", () => {
-  moved = true;
-});
+for (const orbit of [controls, freeControls]) {
+  orbit.addEventListener("start", () => {
+    moved = true;
+    leaveCamera();
+  });
+}
 
 function aspect() {
   return canvas.clientWidth / Math.max(canvas.clientHeight, 1);
@@ -149,16 +194,23 @@ function resize() {
   renderer.setSize(width, height, false);
   if (moved || shown === undefined) setAspect(camera, aspect());
   else frame();
-  walkCamera.aspect = aspect();
-  walkCamera.updateProjectionMatrix();
+  for (const perspective of [walkCamera, freeCamera]) {
+    perspective.aspect = aspect();
+    perspective.updateProjectionMatrix();
+  }
   draw();
 }
 // The canvas changes size with the window, and with the controls above it as they wrap.
 new ResizeObserver(resize).observe(canvas);
 
+/** The subjects of the latest report: the whole precinct, each building, and the scene's spaces. */
+function allSubjects(): Subject[] {
+  return [...(report?.subjects ?? []), ...(report?.scene?.spaces ?? [])];
+}
+
 /** The subject chosen, among those of the latest report. */
 function chosenSubject(): Subject | undefined {
-  return report?.subjects?.find((s) => s.id === choice.subject);
+  return allSubjects().find((s) => s.id === choice.subject);
 }
 
 function plane(at: Shown): number | undefined {
@@ -167,7 +219,7 @@ function plane(at: Shown): number | undefined {
 
 /** Whether the view draws a piece, before any wall is hidden. */
 function inView(at: Shown, piece: LoadedPiece): boolean {
-  if (!drawsFeature(at.subject, piece.feature)) return false;
+  if (!drawsPiece(at.subject, piece)) return false;
   const height = plane(at);
   return (
     height === undefined ||
@@ -175,8 +227,9 @@ function inView(at: Shown, piece: LoadedPiece): boolean {
   );
 }
 
-/** Draws the pieces the view draws, less what the hidden walls take away. */
+/** Draws the pieces the view draws, less what the hidden walls take away, and the figures it draws. */
 function show(at: Shown) {
+  showFigures(at);
   if (choice.view === "walk") {
     at.model.show(() => true);
     at.cut.set(undefined, false);
@@ -205,20 +258,56 @@ function hideNearest() {
   show(at);
 }
 
-/** Frames the view's camera on the subject, as the view takes it up. */
+/** The points of the pieces the view draws of the subject's own, before any wall is hidden. */
+function ownPoints(at: Shown) {
+  return at.model.points(
+    (piece) => inView(at, piece) && piece.feature !== at.subject.plot,
+  );
+}
+
+/**
+ * Draws the figures whose feet lie within the subject's bounds and below the plane of the view's
+ * cut. A walk and a free view are not cut.
+ */
+function showFigures(at: Shown) {
+  const height = plane(at);
+  const bounds = boxOf(ownPoints(at), at.subject.rotation, height);
+  shades.show((figure) => drawsFigure(figure, bounds, height));
+}
+
+/**
+ * Frames the view's camera on the subject, as the view takes it up, looking as the saved camera
+ * taken up does, or as the view does by default.
+ */
 function frame() {
   if (shown === undefined || choice.view === "walk") return;
   const at = shown;
-  const { facing, pitch: tilt } = VIEW_CAMERAS[choice.view];
-  const sight = sightOf(facing, tilt, at.subject.rotation);
-  const corners = boundsOf(
-    at.model.points(
-      (piece) => inView(at, piece) && piece.feature !== at.subject.plot,
-    ),
-    at.subject.rotation,
-    plane(at),
-  );
+  const free = saved?.free;
+  if (choice.view === "free" && free !== undefined) {
+    const target = toWorld(...free.target);
+    placeLooking(freeCamera, toWorld(...free.position), target);
+    freeCamera.fov = free.fov;
+    freeCamera.updateProjectionMatrix();
+    freeControls.target.copy(target);
+    freeControls.update();
+    return;
+  }
+  const view = VIEW_CAMERAS[choice.view];
+  const { facing, pitch: tilt } = saved?.aim ?? {
+    facing: view.facing + at.subject.rotation,
+    pitch: view.pitch,
+  };
+  const sight = sightOf(facing, tilt, 0);
+  const corners = boundsOf(ownPoints(at), at.subject.rotation, plane(at));
   if (corners === undefined) return;
+  if (choice.view === "free") {
+    freeCamera.fov = 50;
+    freeControls.target.copy(
+      framePerspective(freeCamera, corners, sight, aspect()),
+    );
+    freeControls.update();
+    return;
+  }
   // The camera stands clear of everything drawn, the plot's ground included, as it turns.
   const centre = corners
     .reduce((sum, corner) => sum.add(corner), new Vector3())
@@ -240,9 +329,11 @@ function apply(reframe: boolean) {
   if (shown === undefined) return;
   const at = shown;
   hidden = nothingHidden();
-  controls.enabled = choice.view !== "walk";
+  controls.enabled = choice.view !== "walk" && choice.view !== "free";
+  freeControls.enabled = choice.view === "free";
   if (choice.view === "walk") {
     walk(at);
+    if (eyePending) standAtEye();
   } else if (reframe) {
     frame();
   }
@@ -321,9 +412,28 @@ function walk(at: Shown) {
   showWalkHint();
 }
 
+/** Puts the walker where the saved camera taken up stands, looking as it looks. */
+function standAtEye() {
+  const eye = saved?.eye;
+  if (walking === undefined || eye === undefined) return;
+  eyePending = false;
+  // The walker is held where the camera stands, which may be on a wall walk or a table, until
+  // it walks.
+  walking.walker.placeAt(toWorld(...eye.foot), true);
+  walking.walker.eyeHeight = eye.height;
+  walking.stands = true;
+  heading = eye.heading;
+  pitch = eye.pitch;
+  walkCamera.fov = eye.fov;
+  walkCamera.updateProjectionMatrix();
+}
+
 /** Puts the walker where a walk through the model shown starts. */
 function startAgain(at: Shown) {
   if (walking === undefined) return;
+  walking.walker.eyeHeight = EYE;
+  walkCamera.fov = WALK_FOV;
+  walkCamera.updateProjectionMatrix();
   const own = boundsOf(
     at.model.points(
       (piece) =>
@@ -373,6 +483,7 @@ function walkFrame(time: number) {
       walker.velocity.set(0, 0, 0);
     }
   }
+  if (wish.lengthSq() > 0) leaveCamera();
   const eye = walker.eye;
   walkCamera.position.copy(eye);
   walkCamera.up.set(0, 1, 0);
@@ -385,7 +496,7 @@ function walkFrame(time: number) {
       ),
     ),
   );
-  renderer.render(scene, walkCamera);
+  render(walkCamera);
   requestAnimationFrame(walkFrame);
 }
 
@@ -435,6 +546,7 @@ function usePointer(event: PointerEvent) {
 const TURN = 0.0025;
 
 function look(dx: number, dy: number) {
+  if (dx !== 0 || dy !== 0) leaveCamera();
   heading -= dx * TURN;
   pitch = Math.max(-1.5, Math.min(1.5, pitch - dy * TURN));
 }
@@ -525,7 +637,7 @@ function update(reframe: boolean) {
   const subjects = report?.subjects;
   const model = report?.model;
   if (subjects == null || model == null) return;
-  choice = settle(choice, subjects, subjectChosen);
+  choice = settle(choice, allSubjects(), subjectChosen);
   subjectChosen = true;
   const subject = chosenSubject() as Subject;
   const key = modelKey(subject);
@@ -553,9 +665,13 @@ function showControls() {
   const subject = chosenSubject();
   if (subject === undefined) return;
   controlsForm.hidden = false;
+  showCameras();
   viewSelect.value = choice.view;
+  // A space is listed while it is the subject, as a saved camera chooses it.
+  const listed = [...(report?.subjects ?? [])];
+  if (subject.space !== undefined) listed.push(subject);
   subjectSelect.replaceChildren(
-    ...(report?.subjects ?? []).map((s) => option(s.id ?? "", s.label)),
+    ...listed.map((s) => option(s.id ?? "", s.label)),
   );
   subjectSelect.value = choice.subject ?? "";
   levelSelect.replaceChildren(
@@ -563,7 +679,10 @@ function showControls() {
     ...subject.levels.map((l) => option(levelKey(l), l.label)),
   );
   levelSelect.value = choice.level ?? "";
-  const above = choice.view !== "whole" && choice.view !== "walk";
+  // A space is not cut.
+  const above =
+    (choice.view === "cutaway" || choice.view === "three-quarters") &&
+    subject.space === undefined;
   levelField.hidden = !above;
   const level = subject.levels.find((l) => levelKey(l) === choice.level);
   cutField.hidden = !above;
@@ -585,7 +704,61 @@ function showControls() {
   cutValue.textContent = cut === undefined ? "None" : `${cut.toFixed(2)} m`;
 }
 
+/** Lists the scene's saved cameras, showing the one taken up, if any. */
+function showCameras() {
+  const cameras = report?.scene?.cameras ?? [];
+  cameraField.hidden = cameras.length === 0;
+  cameraSelect.replaceChildren(
+    option("", "None"),
+    ...cameras.map((c) => option(c.id, c.label)),
+  );
+  const id = cameraSelect.dataset.chosen ?? "";
+  cameraSelect.value = cameras.some((c) => c.id === id) ? id : "";
+}
+
+/** Stops following the saved camera taken up, as the user moves or chooses another view. */
+function leaveCamera() {
+  if (saved === null && cameraSelect.value === "") return;
+  saved = null;
+  savedCamera = null;
+  eyePending = false;
+  delete cameraSelect.dataset.chosen;
+  cameraSelect.value = "";
+}
+
+cameraSelect.addEventListener("change", () => {
+  const camera = report?.scene?.cameras.find(
+    (c) => c.id === cameraSelect.value,
+  );
+  // The arrow keys move a walker, or turn a view, rather than choosing another camera.
+  cameraSelect.blur();
+  if (camera === undefined) {
+    leaveCamera();
+    return;
+  }
+  takeUpCamera(camera);
+});
+
+/** Takes up a saved camera: its view, subject, level and cut, and where it stands and looks. */
+function takeUpCamera(camera: scenes.Camera) {
+  saved = takeUp(camera);
+  savedCamera = camera;
+  cameraSelect.dataset.chosen = camera.id;
+  eyePending = saved.eye !== undefined;
+  choice = saved.choice;
+  subjectChosen = true;
+  moved = false;
+  if (choice.view === "walk") {
+    if (walking !== undefined) walking.subject = "";
+  } else {
+    letGo(keys);
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+  }
+  update(true);
+}
+
 viewSelect.addEventListener("change", () => {
+  leaveCamera();
   choice = { ...choice, view: viewSelect.value as View, cut: null };
   moved = false;
   if (choice.view === "walk") {
@@ -600,8 +773,9 @@ viewSelect.addEventListener("change", () => {
   update(true);
 });
 subjectSelect.addEventListener("change", () => {
+  leaveCamera();
   const id = subjectSelect.value === "" ? null : subjectSelect.value;
-  const subject = report?.subjects?.find((s) => s.id === id);
+  const subject = allSubjects().find((s) => s.id === id);
   const first = subject === undefined ? undefined : defaultLevel(subject);
   choice = {
     ...choice,
@@ -615,6 +789,7 @@ subjectSelect.addEventListener("change", () => {
   update(true);
 });
 levelSelect.addEventListener("change", () => {
+  leaveCamera();
   choice = {
     ...choice,
     level: levelSelect.value === "" ? null : levelSelect.value,
@@ -625,6 +800,7 @@ levelSelect.addEventListener("change", () => {
 });
 // While the slider is dragged, the cut follows it; when it is let go, the view is framed again.
 cutRange.addEventListener("input", () => {
+  leaveCamera();
   choice = { ...choice, cut: Number(cutRange.value) };
   update(false);
 });
@@ -707,6 +883,19 @@ events.addEventListener("error", () => {
 events.addEventListener("report", (event) => {
   connected = true;
   report = JSON.parse((event as MessageEvent<string>).data) as Report;
+  shades.set(report.scene?.figures ?? []);
   showPanel();
+  // The saved camera taken up follows the scene file as it changes.
+  if (savedCamera !== null) {
+    const next = follow(savedCamera, report.scene?.cameras ?? []);
+    if (next === "leave") {
+      // The view stays where the camera left it, as though the user had moved it there.
+      leaveCamera();
+      moved = true;
+    } else if (next !== "keep") {
+      takeUpCamera(next);
+      return;
+    }
+  }
   update(!moved);
 });

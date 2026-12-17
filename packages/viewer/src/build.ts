@@ -8,6 +8,7 @@ import {
   formatFinding,
   isError,
   type Look,
+  type model as m,
   type Piece,
   parseBuilding,
   plainLook,
@@ -32,6 +33,9 @@ export type Outcome =
       pieces: Piece[];
       /** The whole precinct first, then each building. */
       subjects: Subject[];
+      /** The building model, and the walls derived from it. */
+      model: m.BuildingModel;
+      walls: walls.Walls;
       /**
        * The kinds the look does not have, and the buildings that could not be built alone, one
        * line each.
@@ -45,6 +49,8 @@ export type Outcome =
        * not build, or why the file could not be read or built.
        */
       findings: string[];
+      /** The building model, where the file has no errors but could not be built. */
+      model?: m.BuildingModel;
     };
 
 export interface BuildOptions {
@@ -73,6 +79,7 @@ export async function buildFile(
     const reason = typeof code === "string" ? ` (${code})` : "";
     return failed(`Cannot read ${label}${reason}`);
   }
+  let building: m.BuildingModel | undefined;
   try {
     // A file with no errors always parses.
     const checked = checkBuilding(text);
@@ -80,7 +87,7 @@ export async function buildFile(
     if (checked.some(isError) || !parsed.ok) {
       return { built: false, findings: checked.map(formatFinding) };
     }
-    const building = resolve(parsed.file).building;
+    building = resolve(parsed.file).building;
     const model = build(building, look, "full");
     const derived = walls.deriveWalls(building).walls;
     const glbs = new Map([["", await writeGltf(model)]]);
@@ -108,6 +115,8 @@ export async function buildFile(
       glbs,
       pieces: model.pieces,
       subjects,
+      model: building,
+      walls: derived,
       findings: [...findings],
     };
   } catch (error) {
@@ -117,9 +126,13 @@ export async function buildFile(
         findings: error.unbuilt.map(
           ({ feature, what }) => `Not built yet: ${what} (${feature})`,
         ),
+        ...(building === undefined ? {} : { model: building }),
       };
     }
-    return failed(`The builder failed: ${messageOf(error)}`);
+    return {
+      ...failed(`The builder failed: ${messageOf(error)}`),
+      ...(building === undefined ? {} : { model: building }),
+    };
   }
 }
 

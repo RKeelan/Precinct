@@ -6,6 +6,7 @@ import {
   defaultLevel,
   cutByRegions,
   drawsFeature,
+  drawsPiece,
   hiddenBy,
   inSubject,
   levelKey,
@@ -116,6 +117,17 @@ describe("planeOf", () => {
     expect(planeOf({ ...choice, cut: 0.5 }, house)).toBeCloseTo(3.5);
   });
 
+  test("is undefined in a free view, which is not cut", () => {
+    const free = {
+      view: "free" as const,
+      subject: "house",
+      level: "house/ground",
+      cut: 1,
+    };
+    expect(planeOf(free, house)).toBeUndefined();
+    expect(defaultCut("free", house, levelOf("ground"))).toBeUndefined();
+  });
+
   test("is undefined where the view is not cut", () => {
     expect(planeOf({ ...choice, view: "whole" }, house)).toBeUndefined();
     expect(planeOf({ ...choice, level: null }, house)).toBeUndefined();
@@ -223,6 +235,28 @@ describe("settle", () => {
     });
   });
 
+  test("keeps a space only in a three-quarters view, turning to its building in another", () => {
+    const kitchen: Subject = {
+      ...house,
+      id: "kitchen",
+      levels: [],
+      space: { building: "house", model: "house", features: ["kitchen"] },
+    };
+    const all = [precinct, house, kitchen];
+    const chosen = {
+      ...start,
+      view: "three-quarters" as const,
+      subject: "kitchen",
+    };
+    expect(settle(chosen, all, true)).toEqual(chosen);
+    expect(settle({ ...chosen, view: "cutaway" }, all, true)).toEqual({
+      view: "cutaway",
+      subject: "house",
+      level: "house/ground",
+      cut: null,
+    });
+  });
+
   test("leaves the subject without a level where it has none", () => {
     const bare = { ...precinct, levels: [] };
     expect(settle(start, [bare], false).level).toBeNull();
@@ -240,6 +274,27 @@ describe("modelKey and drawsFeature", () => {
 
   test("draw the whole precinct from its own model", () => {
     expect(modelKey({ ...house, id: null })).toBe("");
+  });
+
+  test("draw a space from its building's model, without its own ceiling", () => {
+    const kitchen: Subject = {
+      ...house,
+      id: "kitchen",
+      space: { building: "house", model: "", features: ["kitchen", "table"] },
+    };
+    expect(modelKey(kitchen)).toBe("");
+    expect(drawsFeature(kitchen, "table")).toBe(true);
+    expect(drawsFeature(kitchen, "hall")).toBe(false);
+    expect(drawsPiece(kitchen, { feature: "kitchen", part: "floor" })).toBe(
+      true,
+    );
+    expect(drawsPiece(kitchen, { feature: "kitchen", part: "ceiling" })).toBe(
+      false,
+    );
+    expect(drawsPiece(kitchen, { feature: "table", part: "ceiling" })).toBe(
+      true,
+    );
+    expect(drawsPiece(house, { feature: "house", part: "ceiling" })).toBe(true);
   });
 
   test("draw a building that does not build alone from the precinct's, its own features only", () => {

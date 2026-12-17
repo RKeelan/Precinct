@@ -1,6 +1,7 @@
 /**
- * The viewer's server. It builds the building file when it starts and again each time the file
- * changes, and serves:
+ * The viewer's server. It serves a building file, or a scene file with the building file it names.
+ * It builds the building file when it starts and again each time either file changes, checks the
+ * scene against the building, and serves:
  *
  * - `/`, the page, which Bun bundles with Three.js when it is first asked for;
  * - `/events`, a stream of server-sent events, each a `report` event whose data is a `Report` as
@@ -12,10 +13,25 @@
  */
 
 import { existsSync, type FSWatcher, realpathSync, watch } from "node:fs";
-import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
-import { buildFile } from "./build.ts";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
+import {
+  formatFinding,
+  type model as m,
+  parseScene,
+  type SceneFile,
+  scene,
+} from "precinct";
+import { buildFile, type Outcome } from "./build.ts";
 import page from "./page/index.html";
-import type { Report } from "./report.ts";
+import type { Report, SceneReport, Subject } from "./report.ts";
+import { ownerOf, spaceSubjectOf } from "./subjects.ts";
 
 export interface ServeOptions {
   /** The address to listen on. The default is `localhost`. */
@@ -33,11 +49,11 @@ export interface Viewer {
   /** The latest report. */
   readonly report: Report;
   /**
-   * Builds the file again now, and resolves when the build and its report are done. Once the viewer
+   * Builds the files again now, and resolves when the build and its report are done. Once the viewer
    * is stopped, it builds nothing and resolves to the latest report.
    */
   rebuild(): Promise<Report>;
-  /** Stops watching the file, ends each page's stream and stops the server. */
+  /** Stops watching the files, ends each page's stream and stops the server. */
   stop(): Promise<void>;
 }
 
@@ -48,16 +64,18 @@ const heartbeat = 15_000;
 
 const encoder = new TextEncoder();
 
-/** Builds a building file and serves the viewer for it, rebuilding when the file changes. */
+/**
+ * Serves the viewer for a building file, or for a scene file and the building file it names,
+ * building the building file again when either changes.
+ */
 export async function serve(
   file: string,
   options: ServeOptions = {},
 ): Promise<Viewer> {
   const path = resolve(file);
   const name = basename(path);
-  const label = labelOf(path, process.cwd());
-  // Where the file is a link, the folder of the file it points to is watched.
-  const real = existsSync(path) ? realpathSync.native(path) : path;
+  const isScene = name.toLowerCase().endsWith(".scene.json");
+  const cwd = process.cwd();
   const log = options.log ?? (() => {});
   const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
   let glbs = new Map<string, Uint8Array>();
@@ -69,6 +87,8 @@ export async function serve(
     subjects: null,
     findings: [],
   };
+  /** The building file built: the file served, or the one its scene last named. */
+  let building: string | undefined = isScene ? undefined : path;
 
   const send = (chunk: string) => {
     const bytes = encoder.encode(chunk);
@@ -84,9 +104,36 @@ export async function serve(
   };
   const event = (r: Report) => `event: report\ndata: ${JSON.stringify(r)}\n\n`;
 
-  /** Builds the file once, keeping the last model that built when this build fails. */
+  /**
+   * Builds the building file once, keeping the last model that built when this build fails, and
+   * checks the scene against it.
+   */
   const buildOnce = async (): Promise<Report> => {
-    const outcome = await buildFile(path, { label });
+    const read = isScene
+      ? await readScene(path, labelOf(path, cwd))
+      : undefined;
+    if (read?.file !== undefined) {
+      building = join(dirname(path), read.file.building);
+    }
+    watchFiles();
+    if (building === undefined) {
+      report = { ...report, built: false, findings: read?.findings ?? [] };
+      for (const line of report.findings) log(`  ${line}`);
+      send(event(report));
+      return report;
+    }
+    const buildingName = basename(building);
+    const outcome = await buildFile(building, {
+      label: labelOf(building, cwd),
+    });
+    const checked =
+      read?.file === undefined
+        ? undefined
+        : await checkScene(read.file, outcome, building, name);
+    const sceneLines = [
+      ...(read?.findings ?? []),
+      ...(checked?.findings ?? []),
+    ];
     if (outcome.built) {
       glbs = outcome.glbs;
       report = {
@@ -95,23 +142,44 @@ export async function serve(
         model: crypto.randomUUID(),
         pieces: outcome.pieces,
         subjects: outcome.subjects,
-        findings: outcome.findings,
+        findings: [...outcome.findings, ...sceneLines],
+        // While the scene file cannot be read or parsed, the last scene that could is kept.
+        ...(checked === undefined
+          ? report.scene === undefined
+            ? {}
+            : { scene: report.scene }
+          : { scene: checked.scene }),
       };
       const count = outcome.findings.length;
       log(
-        count === 0 ? `Built ${name}` : `Built ${name} with ${count} findings`,
+        count === 0
+          ? `Built ${buildingName}`
+          : `Built ${buildingName} with ${count} findings`,
       );
     } else {
-      report = { ...report, built: false, findings: outcome.findings };
-      log(`Build failed for ${name}:`);
+      report = {
+        ...report,
+        built: false,
+        findings: [...outcome.findings, ...sceneLines],
+      };
+      log(`Build failed for ${buildingName}:`);
       for (const line of outcome.findings) log(`  ${line}`);
+    }
+    if (isScene) {
+      const count = sceneLines.length;
+      log(
+        count === 0
+          ? `Checked ${name}`
+          : `Checked ${name} with ${count} findings:`,
+      );
+      for (const line of sceneLines) log(`  ${line}`);
     }
     send(event(report));
     return report;
   };
 
   // Builds run one at a time. A request for a build while one runs is met by one more build after
-  // it, so the last build always sees the file as it last changed.
+  // it, so the last build always sees the files as they last changed.
   let running: Promise<Report> | undefined;
   let again: Promise<Report> | undefined;
   let stopped = false;
@@ -128,6 +196,75 @@ export async function serve(
       return rebuild();
     });
     return again;
+  };
+
+  // The files' folders are watched, not the files, since an editor may save a file by replacing it.
+  // Where a file is a link, the folder of the file it points to is watched. Where a folder does not
+  // exist, the nearest folder above it that does is watched for the next folder down, and so on as
+  // each is made.
+  let timer: Timer | undefined;
+  const watchers = new Map<string, FSWatcher>();
+  let wanted = new Map<string, Watched[]>();
+  const watchFiles = () => {
+    if (stopped) return;
+    const folders = new Map<string, Watched[]>();
+    const add = (
+      folder: string,
+      name: string,
+      isFolder?: { existed: boolean },
+    ) =>
+      folders.set(folder, [
+        ...(folders.get(folder) ?? []),
+        { name, ...(isFolder === undefined ? {} : { isFolder }) },
+      ]);
+    for (const file of [path, building]) {
+      if (file === undefined) continue;
+      const real = existsSync(file) ? realpathSync.native(file) : file;
+      let child = real;
+      let folder = dirname(child);
+      while (!existsSync(folder) && dirname(folder) !== folder) {
+        child = folder;
+        folder = dirname(folder);
+      }
+      // Where the file's folder does not exist, the nearest folder above it is watched for the
+      // next folder down.
+      add(
+        folder,
+        basename(child),
+        child === real ? undefined : { existed: false },
+      );
+    }
+    // Each folder's parent is watched for the folder's name too, since a watcher follows its folder
+    // when it is renamed, and says nothing of the rename.
+    for (const folder of [...folders.keys()]) {
+      const parent = dirname(folder);
+      if (parent !== folder) add(parent, basename(folder), { existed: true });
+    }
+    wanted = folders;
+    for (const [folder, watcher] of watchers) {
+      if (folders.has(folder)) continue;
+      watcher.close();
+      watchers.delete(folder);
+    }
+    for (const folder of folders.keys()) {
+      if (watchers.has(folder) || !existsSync(folder)) continue;
+      const watcher = watch(folder, (_, changed) => {
+        // A folder is watched for being made, or removed or renamed away: for whether it exists,
+        // and not for changes within it, which some systems also report against its name.
+        const names = wanted.get(folder) ?? [];
+        const matches = names.some(
+          (n) =>
+            changed !== null &&
+            sameName(basename(changed), n.name) &&
+            (!n.isFolder ||
+              existsSync(join(folder, n.name)) !== n.isFolder.existed),
+        );
+        if (changed !== null && !matches) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => void rebuild(), settle);
+      });
+      watchers.set(folder, watcher);
+    }
   };
 
   await rebuild();
@@ -176,15 +313,6 @@ export async function serve(
     fetch: () => new Response("Not found", { status: 404 }),
   });
 
-  // The file's folder is watched, not the file, since an editor may save a file by replacing it.
-  let timer: Timer | undefined;
-  const watcher: FSWatcher = watch(dirname(real), (_, changed) => {
-    if (changed !== null && !sameName(basename(changed), basename(real))) {
-      return;
-    }
-    clearTimeout(timer);
-    timer = setTimeout(() => void rebuild(), settle);
-  });
   const beat = setInterval(() => send(": keep-alive\n\n"), heartbeat);
 
   return {
@@ -195,7 +323,8 @@ export async function serve(
     rebuild,
     async stop() {
       stopped = true;
-      watcher.close();
+      for (const watcher of watchers.values()) watcher.close();
+      watchers.clear();
       clearTimeout(timer);
       clearInterval(beat);
       for (const stream of streams) stream.close();
@@ -232,4 +361,83 @@ export function sameName(
     return a.toLowerCase() === b.toLowerCase();
   }
   return a === b;
+}
+
+/** A name a folder is watched for: a file's, or a folder's within it. */
+interface Watched {
+  name: string;
+  /** For a folder, whether it existed when the watch began. */
+  isFolder?: { existed: boolean };
+}
+
+/** A scene file as it was read: the file, where it matches its schema, and its findings. */
+interface ReadScene {
+  file?: SceneFile;
+  findings: string[];
+}
+
+/** Reads and parses a scene file, never throwing. Its findings are given after its name. */
+async function readScene(path: string, label: string): Promise<ReadScene> {
+  const name = basename(path);
+  let text: string;
+  try {
+    text = await Bun.file(path).text();
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    return {
+      findings: [
+        `Cannot read ${label}${typeof code === "string" ? ` (${code})` : ""}`,
+      ],
+    };
+  }
+  const parsed = parseScene(text);
+  if (!parsed.ok) {
+    return {
+      findings: parsed.findings.map((f) => `${name}: ${formatFinding(f)}`),
+    };
+  }
+  return { file: parsed.file, findings: [] };
+}
+
+/**
+ * Checks a scene against the building model of a build, or where the building did not build, notes
+ * that its building file cannot be read or has errors. Its findings are given after its name.
+ */
+async function checkScene(
+  file: SceneFile,
+  outcome: Outcome,
+  building: string,
+  name: string,
+): Promise<{ scene?: SceneReport; findings: string[] }> {
+  let model: m.BuildingModel | string;
+  if (outcome.built) model = outcome.model;
+  else if (outcome.model !== undefined) model = outcome.model;
+  else if (await Bun.file(building).exists())
+    model = scene.faultyBuilding(file.building);
+  else model = scene.unreadBuilding(file.building);
+  const result = scene.resolveScene(file, model);
+  const findings = result.findings.map((f) => `${name}: ${formatFinding(f)}`);
+  if (!outcome.built) return { findings };
+  const spaces: Subject[] = [];
+  for (const camera of result.scene.cameras) {
+    if (camera.view !== "three-quarters" || camera.space === undefined)
+      continue;
+    if (spaces.some((s) => s.id === camera.space)) continue;
+    const owner = ownerOf(outcome.model, camera.space) ?? "";
+    const key = outcome.glbs.has(owner) ? owner : "";
+    spaces.push(
+      spaceSubjectOf(outcome.model, camera.space, outcome.walls, key),
+    );
+  }
+  const { figures, cameras, time } = result.scene;
+  return {
+    scene: {
+      label: file.name ?? file.id,
+      figures,
+      cameras,
+      ...(time === undefined ? {} : { time }),
+      spaces,
+    },
+    findings,
+  };
 }

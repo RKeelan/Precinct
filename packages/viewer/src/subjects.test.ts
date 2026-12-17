@@ -11,7 +11,7 @@ import {
 } from "precinct";
 import { aloneFile } from "./build.ts";
 import { hiddenBy } from "./page/cut.ts";
-import { ownerOf, subjectOf } from "./subjects.ts";
+import { ownerOf, spaceSubjectOf, subjectOf } from "./subjects.ts";
 
 const examples = join(import.meta.dir, "..", "..", "..", "examples");
 
@@ -234,5 +234,60 @@ describe("ownerOf", () => {
     expect(ownerOf(church, "church")).toBe("church");
     expect(ownerOf(church, "churchyard")).toBeNull();
     expect(ownerOf(church, "nowhere")).toBeNull();
+  });
+});
+
+describe("a space as a subject", () => {
+  const kitchen = spaceSubjectOf(
+    house,
+    "kitchen",
+    walls.deriveWalls(house).walls,
+    "house",
+  );
+
+  test("draws the space, what stands on its edges and what is placed in it", () => {
+    expect(kitchen).toMatchObject({
+      id: "kitchen",
+      label: "kitchen",
+      rotation: 0,
+      levels: [],
+      entrances: [],
+    });
+    expect(kitchen.space?.building).toBe("house");
+    expect(kitchen.space?.model).toBe("house");
+    expect(new Set(kitchen.space?.features)).toEqual(
+      new Set([
+        "kitchen",
+        "hall:2",
+        "kitchen-door",
+        "kitchen:1",
+        "kitchen-fireplace",
+        "kitchen-fire",
+        "kitchen:2",
+        "back-door",
+        "kitchen-window",
+        "kitchen:3",
+        "kitchen-table",
+      ]),
+    );
+  });
+
+  test("may hide the wall on each of its edges, whatever lies beyond it", () => {
+    expect(
+      kitchen.edges.every((e) => e.owner === "kitchen" && e.far === undefined),
+    ).toBe(true);
+    const hidden = hiddenBy(kitchen.edges, "kitchen", [0, -1]);
+    expect(hidden.features).toEqual(new Set(["hall:2", "kitchen-door"]));
+  });
+
+  test("of the plot belongs to no building, and is drawn from the precinct's model", () => {
+    const yard = spaceSubjectOf(
+      house,
+      "yard",
+      walls.deriveWalls(house).walls,
+      "",
+    );
+    expect(yard.space?.building).toBeNull();
+    expect(yard.space?.features).toContain("yard-well");
   });
 });

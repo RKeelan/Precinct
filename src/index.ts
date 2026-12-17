@@ -14,4 +14,5 @@ export { build, buildLayout } from "./layout/build.ts";
 export { layOut, type Unbuilt, UnbuiltError } from "./layout/index.ts";
 export { CUT, drawPlans, type LevelPlan } from "./plan/index.ts";
 export { version } from "./version.ts";
+export * as scene from "./scene/index.ts";
 export * as walls from "./walls/index.ts";

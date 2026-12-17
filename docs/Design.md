@@ -153,16 +153,17 @@ A scene refers to a building and never changes it. The scene format has a JSON S
 
 ## The viewer and the stills command
 
-The viewer is a served web page that draws the builder's output with Three.js, so any device with a browser can open it. It has four views:
+The viewer is a served web page that draws the builder's output with Three.js, so any device with a browser can open it. It has five views:
 
 - at eye height, walking through the building;
 - a cutaway of one level from above;
 - a three-quarters view with the nearest one or two walls hidden;
-- the whole building from outside.
+- the whole building from outside;
+- a free view in perspective, which turns about the point it looks at.
 
 Each view works with a mouse and keyboard or by touch. A walk moves with WASD or the arrow keys and looks round as the mouse moves, with the pointer locked; on a touch screen it moves with a joystick at the lower left, faster the further it is pushed, and looks round as a finger drags anywhere else, both at once. The other views turn with one finger, or with the mouse, and zoom and pan with two; a cutaway, which does not turn, pans with one. The page takes a pointer as touch from its pointer events, not from the browser's name.
 
-The viewer draws a scene's figures and can take up its saved cameras. It reloads when the building file or the scene file changes.
+The viewer serves a building file, or a scene file with the building file it names. It draws a scene's figures in every view, each where its foot lies within the subject's bounds and below the plane of the view's cut, as the scene format specification has it, and hides none of them with the walls a three-quarters view hides. Its Camera menu lists the scene's saved cameras; choosing one takes up its view, subject, level, cut and line of sight, and the view follows the camera as the scene file changes until the camera is moved. A camera at eye height is taken up as a walk, which stands where the camera stands, on a wall walk or a table as on a floor, until it walks; a free camera is taken up as the free view. The viewer keeps a scene's time of day but does not yet light the scene by it. It reloads when the building file or the scene file changes, and lists the scene's findings after the building's.
 
 The viewer's server builds the building file with the plain look when it starts and each time the file changes, once for the whole precinct and once for each building built without the rest of the precinct. It sends the page the findings and, for each of these subjects, its model and what the page needs of the building model to cut it and hide its walls: its levels, the walls a three-quarters view may hide, and the entrances a walk starts in front of. The page puts each new model in place of the last without reloading. When the file does not build, the page lists why and keeps the last model that did.
 

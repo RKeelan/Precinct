@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   copyFileSync,
+  mkdirSync,
   mkdtempSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -316,6 +318,194 @@ test.if(process.platform === "win32" || process.platform === "darwin")(
   },
   timeout,
 );
+
+/**
+ * Runs a test against a viewer of a copy of the house's scene, in a folder beside a copy of the
+ * house, which the scene names.
+ */
+async function withScene(
+  test: (scene: string, building: string, events: Events) => Promise<void>,
+) {
+  const folder = mkdtempSync(join(scratch, "scene-"));
+  const building = join(folder, "house.building.json");
+  copyFileSync(join(examples, "house.building.json"), building);
+  mkdirSync(join(folder, "scenes"));
+  const scene = join(folder, "scenes", "house.scene.json");
+  const text = await readFile(join(examples, "house.scene.json"), "utf8");
+  writeFileSync(
+    scene,
+    text.replace('"house.building.json"', '"../house.building.json"'),
+  );
+  const own = await serve(scene, { port: 0 });
+  const events = await connect(own);
+  try {
+    await test(scene, building, events);
+  } finally {
+    await events.cancel();
+    await own.stop();
+  }
+}
+
+describe("serve with a scene", () => {
+  test(
+    "builds the building the scene names and sends the scene, placed in its model",
+    () =>
+      withScene(async (_, __, events) => {
+        const report = await events.until();
+        expect(report.file).toBe("house.scene.json");
+        expect(report.built).toBe(true);
+        expect(report.findings).toEqual([]);
+        const scene = report.scene;
+        expect(scene?.label).toBe("Afternoon call");
+        expect(scene?.time).toBe("16:30");
+        expect(scene?.figures.map((f) => f.id)).toEqual(["visitor", "cook"]);
+        expect(scene?.cameras).toHaveLength(6);
+        expect(scene?.spaces.map((s) => s.id)).toEqual(["kitchen"]);
+        expect(scene?.spaces[0]?.space).toMatchObject({
+          building: "house",
+          model: "house",
+        });
+      }),
+    timeout,
+  );
+
+  test(
+    "checks the scene again when it changes, listing its findings after its name",
+    () =>
+      withScene(async (scene, _, events) => {
+        const first = await events.until();
+        await edit(scene, (text) =>
+          text.replace('"in": "kitchen"', '"in": "attic"'),
+        );
+        const changed = await events.until((r) => r.model !== first.model);
+        expect(changed.findings).toEqual([
+          'house.scene.json: /figures/cook/in: unknown space "attic" (cook)',
+        ]);
+        expect(changed.scene?.figures.map((f) => f.id)).toEqual(["visitor"]);
+        await edit(scene, (text) => text.replace('"version": 1,', "["));
+        const broken = await events.until((r) =>
+          r.findings.some((line) => line.includes("Invalid JSON")),
+        );
+        expect(broken.built).toBe(true);
+        expect(broken.findings[0]).toStartWith("house.scene.json: ");
+        // The last scene that could be read is kept until the file reads again.
+        expect(broken.scene).toEqual(changed.scene);
+      }),
+    timeout,
+  );
+
+  test(
+    "builds again when the building changes",
+    () =>
+      withScene(async (_, building, events) => {
+        const first = await events.until();
+        const changed = await raiseWall(building, events, first);
+        expect(changed.scene?.figures).toHaveLength(2);
+      }),
+    timeout,
+  );
+});
+
+test("serves a scene whose building cannot be read, with no model", async () => {
+  const folder = mkdtempSync(join(scratch, "unread-"));
+  const path = join(folder, "lost.scene.json");
+  writeFileSync(
+    path,
+    JSON.stringify({ version: 1, id: "lost", building: "gone.building.json" }),
+  );
+  const other = await serve(path, { port: 0 });
+  try {
+    expect(other.report.built).toBe(false);
+    expect(other.report.findings).toEqual([
+      "Cannot read gone.building.json (ENOENT)",
+      'lost.scene.json: /building: cannot read the building file "gone.building.json"',
+    ]);
+  } finally {
+    await other.stop();
+  }
+});
+
+test(
+  "builds a building file in a folder made after the server starts",
+  async () => {
+    const folder = mkdtempSync(join(scratch, "later-"));
+    const path = join(folder, "late.scene.json");
+    writeFileSync(
+      path,
+      JSON.stringify({
+        version: 1,
+        id: "late",
+        building: "plans/old/house.building.json",
+      }),
+    );
+    const own = await serve(path, { port: 0 });
+    const events = await connect(own);
+    try {
+      expect((await events.until()).built).toBe(false);
+      mkdirSync(join(folder, "plans"));
+      await Bun.sleep(300);
+      mkdirSync(join(folder, "plans", "old"));
+      await Bun.sleep(300);
+      copyFileSync(
+        join(examples, "house.building.json"),
+        join(folder, "plans", "old", "house.building.json"),
+      );
+      const built = await events.until((r) => r.built);
+      expect(built.findings).toEqual([]);
+    } finally {
+      await events.cancel();
+      await own.stop();
+    }
+  },
+  timeout,
+);
+
+test(
+  "builds again when the building file's folder is renamed away and back",
+  async () => {
+    const folder = mkdtempSync(join(scratch, "renamed-"));
+    mkdirSync(join(folder, "sub"));
+    copyFileSync(
+      join(examples, "house.building.json"),
+      join(folder, "sub", "house.building.json"),
+    );
+    const path = join(folder, "moved.scene.json");
+    writeFileSync(
+      path,
+      JSON.stringify({
+        version: 1,
+        id: "moved",
+        building: "sub/house.building.json",
+      }),
+    );
+    const own = await serve(path, { port: 0 });
+    const events = await connect(own);
+    try {
+      expect((await events.until()).built).toBe(true);
+      renameSync(join(folder, "sub"), join(folder, "sub-old"));
+      const lost = await events.until((r) => !r.built);
+      expect(lost.findings[0]).toStartWith("Cannot read ");
+      renameSync(join(folder, "sub-old"), join(folder, "sub"));
+      await events.until((r) => r.built);
+    } finally {
+      await events.cancel();
+      await own.stop();
+    }
+  },
+  timeout,
+);
+
+test("serves a page for a scene file it cannot read", async () => {
+  const other = await serve(join(scratch, "absent.scene.json"), { port: 0 });
+  try {
+    expect(other.report.built).toBe(false);
+    expect(other.report.findings).toEqual([
+      "Cannot read absent.scene.json (ENOENT)",
+    ]);
+  } finally {
+    await other.stop();
+  }
+});
 
 describe("labelOf", () => {
   const cwd = resolve("/work");

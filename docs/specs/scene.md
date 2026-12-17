@@ -282,7 +282,7 @@ A scene file is checked in two steps, as a building file is. It is first checked
 
 The check against the building takes the scene and the building model. Reading the building file that `building` names is the work of the command that runs the check. `precinct validate` tells the two formats apart by the end of the file's name: it checks a file whose name ends in `.scene.json` as a scene and one whose name ends in `.building.json` as a building. For a file whose name ends in neither, it reports one schema error, which says so, and checks nothing. The viewer and the stills command also check a scene before they draw it.
 
-A scene is checked against a building file that has no findings of its own. Where the building file cannot be read, or has findings, the scene has one consistency error, which says so and gives the place of `building` in the file, and no more of the scene is checked.
+A scene is checked against a building file that has no errors of its own; a warning does not stop the check. Where the building file cannot be read, or has errors, the scene has one consistency error, which says so and gives the place of `building` in the file, and no more of the scene is checked.
 
 A finding about a figure or a camera names it by its identifier. Other findings give the place in the file. Each of the following is a consistency error.
 
