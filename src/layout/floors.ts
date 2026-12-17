@@ -6,14 +6,13 @@
 
 import type { ShellPart, Side, Vec3 } from "../look.ts";
 import { sliceAt } from "../bodies/layout.ts";
-import { across, masonryAt } from "../bodies/spots.ts";
+import { across } from "../bodies/spots.ts";
 import { stationAt } from "../model/edges.ts";
 import { edgeToPlot, heightOut } from "../model/frames.ts";
 import { distanceTo, overlap } from "../model/region.ts";
 import type { Area, Shaft } from "../model/types.ts";
 import { allHolders } from "../model/queries.ts";
 import { add, dot, type Point, scale, sub } from "../model/vector.ts";
-import { holds } from "../walls/box.ts";
 import type { PlanSpace } from "../walls/plan.ts";
 import type { Side as StretchSide } from "../walls/types.ts";
 import {
@@ -29,6 +28,7 @@ import {
   hasFloor,
   markBeyond,
   markOf,
+  solidAt,
 } from "./context.ts";
 import { outlinePoints } from "./facet.ts";
 import { byPlan, type Owner, type Shell } from "./shell.ts";
@@ -291,6 +291,7 @@ export function makeFloors(
         [ring, ...cutting.map((s) => s.ring)],
         (p) => inRing(p, ring) && !cutting.some((s) => inRing(p, s.ring)),
       );
+      makeSunkSides(context, shell, space, ring);
     }
     const { ceiling } = space.space;
     if (
@@ -370,15 +371,101 @@ export function makeFloors(
   makeRisers(context, shell);
 }
 
-/** The heights through which masonry stands at a point: the bodies of walls, junction fills and masses. */
-function solidAt(context: Context, p: Point): [number, number][] {
-  const ranges = masonryAt(context.bodies, p);
-  for (const fill of context.bodies.fills) {
-    if (holds(fill.outline, fill.box, p)) {
-      ranges.push([fill.base, fill.top ?? Number.POSITIVE_INFINITY]);
+/**
+ * The sides of a floor area sunk below the feet of the walls round its space, as a sump is: along
+ * the edge of the space's clear floor, facing into the area. A side runs from the area's floor up
+ * to the foot of the masonry that stands through the space's floor beside it, above which the
+ * wall's own face stands, or, with no masonry beside, up to the space's floor where a slab or the
+ * earth lies beyond the edge.
+ */
+function makeSunkSides(
+  context: Context,
+  shell: Shell,
+  space: PlanSpace,
+  ring: Ring,
+): void {
+  const areas = areasOf(space, context.lod);
+  if (!areas.some((a) => a.floor < space.floor - 1e-6)) return;
+  const side = markOf(context, space.id);
+  const anticlockwise = ringArea(ring) > 0;
+  const n = ring.length;
+  for (let i = 0; i < n; i++) {
+    const a = ring[i] as Point;
+    const b = ring[(i + 1) % n] as Point;
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (length <= 1e-9) continue;
+    const along: Point = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+    // Into the clear floor: to the left of each edge of an anticlockwise outline.
+    const inward: Point = anticlockwise
+      ? [-along[1], along[0]]
+      : [along[1], -along[0]];
+    // The edge divides wherever an area's outline meets it.
+    const stops = [0, length];
+    for (const area of areas) {
+      for (const t of crossings(a, along, length, area.ring)) stops.push(t);
+    }
+    stops.sort((x, y) => x - y);
+    for (let k = 0; k + 1 < stops.length; k++) {
+      const t0 = stops[k] as number;
+      const t1 = stops[k + 1] as number;
+      if (t1 - t0 <= 1e-9) continue;
+      const middle = add(a, scale(along, (t0 + t1) / 2));
+      const area = areaAt(areas, add(middle, scale(inward, 0.005)));
+      if (area === undefined || !(area.floor < space.floor - 1e-6)) continue;
+      const beside = add(middle, scale(inward, -0.005));
+      const feet = solidAt(context, beside)
+        .filter(
+          ([base, top]) =>
+            base <= space.floor + 1e-6 && space.floor + 1e-6 < top,
+        )
+        .map(([base]) => base);
+      // With no masonry beside, the side stands where a slab or the earth lies beyond the edge.
+      // Across an open span on the plot's outline, the earth's own faces close the area.
+      const hidden =
+        beyond(context, beside, (area.floor + space.floor) / 2).is === "hidden";
+      if (feet.length === 0 && !hidden) continue;
+      const foot = feet.length > 0 ? Math.min(...feet) : space.floor;
+      if (!(foot > area.floor + 1e-6)) continue;
+      writeUpright(
+        shell,
+        {
+          buffer: `surface:${surfaceOf(space)}`,
+          feature: area.area.id,
+          part: "area",
+          side,
+        },
+        add(a, scale(along, t0)),
+        add(a, scale(along, t1)),
+        area.floor,
+        Math.min(foot, space.floor),
+        inward,
+      );
     }
   }
-  return ranges;
+}
+
+/** The distances along a segment, from `a` in direction `along`, at which a ring meets it. */
+function crossings(
+  a: Point,
+  along: Point,
+  length: number,
+  ring: Ring,
+): number[] {
+  const normal: Point = [-along[1], along[0]];
+  const found: number[] = [];
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i] as Point;
+    const q = ring[(i + 1) % ring.length] as Point;
+    const sp = dot(sub(p, a), normal);
+    const sq = dot(sub(q, a), normal);
+    if (Math.abs(sp) <= 1e-7) found.push(dot(sub(p, a), along));
+    if (!(sp * sq < 0) || Math.abs(sp) <= 1e-7 || Math.abs(sq) <= 1e-7) {
+      continue;
+    }
+    const t = sp / (sp - sq);
+    found.push(dot(sub(add(p, scale(sub(q, p), t)), a), along));
+  }
+  return found.filter((t) => t > 1e-9 && t < length - 1e-9);
 }
 
 /**
