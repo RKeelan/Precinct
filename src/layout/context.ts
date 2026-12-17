@@ -6,7 +6,7 @@
 
 import type { Side } from "../look.ts";
 import { layoutOf } from "../bodies/derive.ts";
-import type { Layout as Bodies } from "../bodies/layout.ts";
+import { type Layout as Bodies, sliceAt } from "../bodies/layout.ts";
 import { type Placed, placeAll } from "../bodies/opening-checks.ts";
 import { topAt } from "../bodies/interiors.ts";
 import { highest, lowest } from "../walls/profiles.ts";
@@ -269,17 +269,12 @@ export function beyond(
   z: number,
   from?: Point,
 ): Beyond {
-  const { plan } = context.bodies;
+  const { plan, interiors } = context.bodies;
   for (const range of masonryAt(context, p)) {
     if (range[0] < z - 1e-6 && z < range[1] - 1e-6) return { is: "hidden" };
   }
-  let open: PlanSpace | undefined;
-  for (const space of plan.spaces) {
-    if (!holdsAt(context, space.outline, p)) continue;
-    if (space.ofPlot) {
-      open ??= space;
-      continue;
-    }
+  /** What lies at the point in a space that holds it, if anything. */
+  const inSpace = (space: PlanSpace): Beyond | undefined => {
     const underside = context.undersides.get(space.id) ?? space.floor;
     const floor = floorAt(context, space, p);
     const lowest = Math.min(space.floor, floor);
@@ -292,11 +287,37 @@ export function beyond(
       z < space.floor - 1e-6 &&
       inSolid(context, p, space.floor + 1e-4)
     ) {
-      continue;
+      return undefined;
     }
     if (z >= lowest && z <= topAt(plan, space, p) + 1e-6) {
       return { is: "space", space, side: markOf(context, space.id) };
     }
+    return undefined;
+  };
+  /** Whether the point lies in a space's clear interior, at its height or else at its floor. */
+  const inInterior = (space: PlanSpace): boolean => {
+    const interior = interiors.get(space.id);
+    const slice = sliceAt(interior, z) ?? sliceAt(interior, space.floor + 1e-4);
+    return slice !== undefined && holdsAt(context, slice.outline, p);
+  };
+  // A space's clear interior holds the point first, as the floors and ceilings are drawn within
+  // it: across a curved open edge, the interiors either side are faceted where they meet the
+  // walls' faces, not as the outlines are. Elsewhere, as within a hole through a wall, the
+  // outline that holds the point decides.
+  for (const space of plan.spaces) {
+    if (space.ofPlot || !inInterior(space)) continue;
+    const found = inSpace(space);
+    if (found !== undefined) return found;
+  }
+  let open: PlanSpace | undefined;
+  for (const space of plan.spaces) {
+    if (!holdsAt(context, space.outline, p)) continue;
+    if (space.ofPlot) {
+      open ??= space;
+      continue;
+    }
+    const found = inSpace(space);
+    if (found !== undefined) return found;
   }
   if (open !== undefined) {
     return z < floorAt(context, open, p)
