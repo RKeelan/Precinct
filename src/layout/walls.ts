@@ -18,8 +18,19 @@ import type { Body } from "../bodies/types.ts";
 import type { Edge, Segment } from "../model/edges.ts";
 import { distanceAlong } from "../model/region.ts";
 import { heightAt, highest, lowest, type Profile } from "../walls/profiles.ts";
+import type { Walls } from "../walls/types.ts";
+import { TOLERANCE } from "../model/tolerance.ts";
 import type { Id } from "../model/types.ts";
-import { dot, left, normalise, type Point, sub } from "../model/vector.ts";
+import {
+  add,
+  dot,
+  left,
+  normalise,
+  type Point,
+  right,
+  scale,
+  sub,
+} from "../model/vector.ts";
 import { arrange, inRing, type Ring, triangulate } from "./arrangement.ts";
 import {
   areasIn,
@@ -131,18 +142,32 @@ interface Level {
   open: Ring[];
 }
 
+/**
+ * A range of a vertical plane, facing one way, whose sides are written as a party wall's far face:
+ * along the plane from `from` to `to`, and from `base` to `top`.
+ */
+interface FarRange {
+  /** The party wall. */
+  feature: Id;
+  /**
+   * Whether the range is a corner at an end of the wall, which takes any wall's sides there as the
+   * party wall's, rather than the party wall's own face, which takes only its own.
+   */
+  corner: boolean;
+  plane: Plane;
+  facing: 1 | -1;
+  from: number;
+  to: number;
+  base: number;
+  top: number;
+}
+
 /** The faces gathered for the walls before they are divided and written. */
 class Gathered {
   readonly planes = new Planes();
   readonly levels = new Map<number, Level>();
-  /** The far faces of party walls: by wall, plane and facing, with their range along the plane. */
-  readonly party: {
-    feature: Id;
-    plane: Plane;
-    facing: 1 | -1;
-    from: number;
-    to: number;
-  }[] = [];
+  /** The far faces of party walls and the corners at their ends. */
+  readonly party: FarRange[] = [];
 
   level(z: number): Level {
     const key = Math.round(z * 1e6);
@@ -161,16 +186,24 @@ class Gathered {
     const { plane, facing } = found;
     const ua = uOf(plane, a);
     const ub = uOf(plane, b);
-    const far = this.party.some(
-      (p) =>
-        p.feature === maker.feature &&
-        p.plane === plane &&
-        p.facing === facing &&
-        Math.min(ua, ub) > p.from - 1e-6 &&
-        Math.max(ua, ub) < p.to + 1e-6,
-    );
     const samples = heights(a, b);
     if (samples.every((s) => s.top - s.base <= 1e-9)) return;
+    const low = Math.min(...samples.map((s) => s.base));
+    const high = Math.max(...samples.map((s) => Math.max(s.top, s.base)));
+    const holds = (p: FarRange) =>
+      p.plane === plane &&
+      p.facing === facing &&
+      Math.min(ua, ub) > p.from - 1e-6 &&
+      Math.max(ua, ub) < p.to + 1e-6 &&
+      low > p.base - 1e-6 &&
+      high < p.top + 1e-6;
+    // A wall's side on its own far face stays its own; one in a corner goes to the party wall.
+    const far =
+      maker.part === undefined
+        ? (this.party.find(
+            (p) => !p.corner && p.feature === maker.feature && holds(p),
+          ) ?? this.party.find((p) => p.corner && holds(p)))
+        : undefined;
     const u = (w: number) => ua + (ub - ua) * w;
     const ring: Ring = [
       ...samples.map((s): Point => [u(s.at), s.base]),
@@ -181,7 +214,10 @@ class Gathered {
     plane.faces.push({
       ring: dedupe(ring),
       facing,
-      maker: far ? { ...maker, part: "party" } : maker,
+      maker:
+        far === undefined
+          ? maker
+          : { ...maker, feature: far.feature, part: "party" },
     });
   }
 }
@@ -457,28 +493,73 @@ export function makeWalls(
   const built = builtBodies(context);
   // The far faces of party walls go first, so the sides on them are written as such.
   for (const { body } of built) {
-    const stands =
-      bodies.walls.stretches[body.stretch]?.bands[body.band]?.stands;
-    if (stands?.is !== "wall" || stands.party === undefined) continue;
-    const face = stands.party === "left" ? body.left : body.right;
-    const points = edgePoints(face, context.lod);
-    for (let k = 1; k < points.length; k++) {
-      // The far face runs along the body; its outward normal is away from the stretch.
-      const [a, b] =
-        stands.party === "left"
-          ? [points[k] as Point, points[k - 1] as Point]
-          : [points[k - 1] as Point, points[k] as Point];
+    const stretch = bodies.walls.stretches[body.stretch];
+    const stands = stretch?.bands[body.band]?.stands;
+    if (stretch === undefined || stands?.is !== "wall") continue;
+    const { party } = stands;
+    if (party === undefined) continue;
+    const base = lowest(body.base);
+    const top =
+      body.top === undefined ? Number.POSITIVE_INFINITY : highest(body.top);
+    // The far face runs along the body; its outward normal is away from the stretch. `p` and `q`
+    // run in the stretch's direction.
+    const range = (
+      p: Point,
+      q: Point,
+      corner: boolean,
+      heights: { base: number; top: number } = { base, top },
+    ) => {
+      const [a, b] = party === "left" ? [q, p] : [p, q];
       const found = gathered.planes.of(a, b);
-      if (found === undefined) continue;
+      if (found === undefined) return;
       const ua = uOf(found.plane, a);
       const ub = uOf(found.plane, b);
       gathered.party.push({
         feature: body.name,
+        corner,
         plane: found.plane,
         facing: found.facing,
         from: Math.min(ua, ub),
         to: Math.max(ua, ub),
+        base: heights.base,
+        top: heights.top,
       });
+    };
+    const points = edgePoints(
+      party === "left" ? body.left : body.right,
+      context.lod,
+    );
+    for (let k = 1; k < points.length; k++) {
+      range(points[k - 1] as Point, points[k] as Point, false);
+    }
+    // At each end, the far face runs on to the outer corner of the walls that turn away there,
+    // whichever wall the faces in the corner belong to.
+    for (const node of [stretch.start, stretch.end]) {
+      const starts = node === stretch.start;
+      const at = starts ? points[0] : points.at(-1);
+      // The stretch's own end at the node: a circle's start and end share one.
+      const end = bodies.walls.adjacency[node]?.find(
+        (e) => e.stretch === body.stretch && e.outgoing === starts,
+      );
+      if (at === undefined || end === undefined) continue;
+      // The corner lies along the tangent at the node, where a curved wall's last facet does not.
+      const onward = scale(end.tangent, -1);
+      const along = starts ? end.tangent : onward;
+      const far = party === "left" ? left(along) : right(along);
+      const corners = cornersAt(
+        bodies.walls,
+        node,
+        body.stretch,
+        onward,
+        far,
+        body.thickness / 2,
+        [base, top],
+      );
+      for (const corner of corners) {
+        const to = add(at, scale(onward, corner.reach));
+        if (starts) range(to, at, true, corner);
+        else range(at, to, true, corner);
+      }
     }
   }
   for (const { body, index } of built) {
@@ -580,6 +661,88 @@ export function makeWalls(
   for (const level of gathered.levels.values())
     writeLevel(context, shell, level);
   for (const frame of holes) makeReveals(shell, frame);
+}
+
+/** A corner at one end of a party wall: how far its far face runs on there, through some heights. */
+interface Corner {
+  reach: number;
+  base: number;
+  top: number;
+}
+
+/**
+ * The corners at the node at one end of a party wall's stretch, where its far face runs on, in
+ * direction `onward`, to the outer corner of each wall that turns away there: where that wall's
+ * faces, run back if need be, cross the line of the far face. `far` points across the far face,
+ * half the party wall's thickness from the stretch. Each corner holds the heights the turning wall
+ * shares with the party wall, less those through which a wall carries the stretch straight on with
+ * a face in the far face's plane that is not a party wall's far face.
+ */
+function cornersAt(
+  walls: Walls,
+  node: number,
+  index: number,
+  onward: Point,
+  far: Point,
+  half: number,
+  [base, top]: [number, number],
+): Corner[] {
+  const corners: Corner[] = [];
+  const carried: [number, number][] = [];
+  for (const end of walls.adjacency[node] ?? []) {
+    if (end.stretch === index) continue;
+    const straight = dot(end.tangent, onward) > 1 - 1e-6;
+    for (const band of walls.stretches[end.stretch]?.bands ?? []) {
+      const { stands } = band;
+      if (stands.is !== "wall" || stands.wall.thickness <= 0) continue;
+      const from = Math.max(base, lowest(band.base));
+      const to = Math.min(
+        top,
+        band.top === undefined ? Number.POSITIVE_INFINITY : highest(band.top),
+      );
+      if (to - from <= TOLERANCE) continue;
+      if (straight) {
+        // Only a wall whose face lies in the far face's plane carries it on.
+        if (Math.abs(stands.wall.thickness / 2 - half) > TOLERANCE) continue;
+        // A stretch that starts at the node runs in its tangent's direction, one that ends there
+        // against it.
+        const party =
+          stands.party === undefined
+            ? undefined
+            : (stands.party === "left") === end.outgoing
+              ? left(end.tangent)
+              : right(end.tangent);
+        if (party === undefined || dot(party, far) <= 0)
+          carried.push([from, to]);
+        continue;
+      }
+      const across = dot(end.tangent, far);
+      if (Math.abs(across) <= 1e-9) continue;
+      const side = left(end.tangent);
+      let reach = 0;
+      for (const sign of [1, -1]) {
+        const offset = (sign * stands.wall.thickness) / 2;
+        const back = (half - offset * dot(side, far)) / across;
+        const corner = add(scale(side, offset), scale(end.tangent, back));
+        reach = Math.max(reach, dot(corner, onward));
+      }
+      if (reach > 1e-9) corners.push({ reach, base: from, top: to });
+    }
+  }
+  return corners.flatMap((corner) =>
+    carried.reduce(
+      (kept, [from, to]) =>
+        kept.flatMap((c) => [
+          ...(from - c.base > TOLERANCE
+            ? [{ ...c, top: Math.min(c.top, from) }]
+            : []),
+          ...(c.top - to > TOLERANCE
+            ? [{ ...c, base: Math.max(c.base, to) }]
+            : []),
+        ]),
+      [corner],
+    ),
+  );
 }
 
 /** The plan of a hole that reaches the wall's top, where it leaves the top open, or nothing. */
