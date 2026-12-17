@@ -1,0 +1,319 @@
+/**
+ * The model the page shows, as GLTFLoader gives it: one mesh for each material, whose `extras`
+ * list its pieces. The page draws some of the pieces and not others by rewriting each mesh's
+ * indices, cuts away what lies in the regions of hidden walls, and cuts what it draws at a
+ * horizontal plane, showing the sections it makes.
+ */
+
+import {
+  BackSide,
+  type BufferAttribute,
+  BufferGeometry,
+  Float32BufferAttribute,
+  type Material,
+  Mesh,
+  MeshBasicMaterial,
+  type Object3D,
+  Plane,
+  Vector3,
+} from "three";
+import { outsideRegions, type Region, type Vertex } from "./clip.ts";
+
+/** A run of triangles in one of the model's meshes. */
+export interface LoadedPiece {
+  feature: string;
+  part: string;
+  /** For a kind the look made, its full name. */
+  kind?: string;
+  start: number;
+  count: number;
+  mesh: Mesh;
+  /** The height of the piece's highest point in the plot's z. */
+  top: number;
+}
+
+/**
+ * A model loaded from Precinct's glTF file, whose pieces can be drawn or left out. Beside each
+ * mesh it keeps a remnant: a mesh of the same material holding what is left of the triangles that
+ * hidden walls' regions cut. The remnants' geometries are the model's to free, by `dispose`.
+ */
+export class LoadedModel {
+  readonly pieces: LoadedPiece[] = [];
+  readonly meshes: Mesh[] = [];
+  /** For each mesh, its remnant. */
+  readonly remnants = new Map<Mesh, Mesh>();
+  readonly #indices = new Map<Mesh, ArrayLike<number>>();
+  /** What regions left of the triangles of picked pieces, by mesh, regions and pieces. */
+  readonly #cuts = new Map<string, PieceCuts>();
+
+  constructor(root: Object3D) {
+    root.updateMatrixWorld(true);
+    root.traverse((object) => {
+      const mesh = object as Mesh;
+      const records = mesh.userData?.pieces;
+      if (!mesh.isMesh || !Array.isArray(records)) return;
+      const index = mesh.geometry.index as BufferAttribute;
+      this.meshes.push(mesh);
+      this.#indices.set(mesh, index.array.slice());
+      const position = mesh.geometry.getAttribute("position");
+      const point = new Vector3();
+      for (const [feature, part, , start, count, kind] of records as [
+        string,
+        string,
+        string,
+        number,
+        number,
+        string | null | undefined,
+      ][]) {
+        let top = Number.NEGATIVE_INFINITY;
+        for (let i = start; i < start + count; i++) {
+          point.fromBufferAttribute(position, index.getX(i));
+          top = Math.max(top, point.applyMatrix4(mesh.matrixWorld).y);
+        }
+        this.pieces.push({
+          feature,
+          part,
+          ...(typeof kind === "string" ? { kind } : {}),
+          start,
+          count,
+          mesh,
+          top,
+        });
+      }
+    });
+    for (const mesh of this.meshes) {
+      const remnant = new Mesh(new BufferGeometry(), mesh.material);
+      remnant.position.copy(mesh.position);
+      remnant.quaternion.copy(mesh.quaternion);
+      remnant.scale.copy(mesh.scale);
+      remnant.visible = false;
+      mesh.parent?.add(remnant);
+      this.remnants.set(mesh, remnant);
+    }
+  }
+
+  /**
+   * Draws the pieces `keep` keeps, and leaves the others out. Of the pieces `cuts` picks, what lies
+   * within any of the regions, in the plot's frame, is cut away. What is left of the triangles cut
+   * is kept for each set of regions and pieces, so that showing the same again makes nothing new.
+   */
+  show(
+    keep: (piece: LoadedPiece) => boolean,
+    regions: readonly Region[] = [],
+    cuts: (piece: LoadedPiece) => boolean = () => false,
+  ) {
+    const regionsKey = JSON.stringify(regions);
+    this.meshes.forEach((mesh, number) => {
+      const index = mesh.geometry.index as BufferAttribute;
+      const array = index.array as Uint32Array | Uint16Array;
+      const source = this.#indices.get(mesh) as ArrayLike<number>;
+      const kept = this.pieces.filter((p) => p.mesh === mesh && keep(p));
+      const picked =
+        regions.length === 0 ? [] : kept.filter((piece) => cuts(piece));
+      const key = `${number}|${regionsKey}|${picked.map((p) => this.pieces.indexOf(p)).join()}`;
+      let cut = this.#cuts.get(key);
+      if (cut === undefined) {
+        cut = cutPieces(mesh, source, picked, regions);
+        this.#cuts.set(key, cut);
+      }
+      let at = 0;
+      for (const piece of kept) {
+        if (picked.includes(piece)) continue;
+        for (let i = piece.start; i < piece.start + piece.count; i++) {
+          array[at++] = source[i] as number;
+        }
+      }
+      for (const corner of cut.whole) array[at++] = corner;
+      index.needsUpdate = true;
+      mesh.geometry.setDrawRange(0, at);
+      mesh.visible = at > 0;
+      const remnant = this.remnants.get(mesh) as Mesh;
+      remnant.geometry = cut.remnant;
+      remnant.visible = cut.remnant.getAttribute("position").count > 0;
+    });
+  }
+
+  /** Frees the geometries of what regions left of the triangles they cut. */
+  dispose() {
+    for (const { remnant } of this.#cuts.values()) remnant.dispose();
+    this.#cuts.clear();
+  }
+
+  /** The points, in the world, of the triangles of the pieces `keep` keeps. */
+  *points(keep: (piece: LoadedPiece) => boolean): Generator<Vector3> {
+    for (const piece of this.pieces) {
+      if (!keep(piece)) continue;
+      const source = this.#indices.get(piece.mesh) as ArrayLike<number>;
+      const position = piece.mesh.geometry.getAttribute("position");
+      for (let i = piece.start; i < piece.start + piece.count; i++) {
+        yield new Vector3()
+          .fromBufferAttribute(position, source[i] as number)
+          .applyMatrix4(piece.mesh.matrixWorld);
+      }
+    }
+  }
+}
+
+/** The triangles of some pieces of one mesh, as regions leave them. */
+interface PieceCuts {
+  /** The corners of the triangles no region reaches. */
+  whole: number[];
+  /** What is left of the others, as a geometry with the mesh's attributes. */
+  remnant: BufferGeometry;
+}
+
+/** Cuts the triangles of some pieces of one mesh by regions. */
+function cutPieces(
+  mesh: Mesh,
+  source: ArrayLike<number>,
+  pieces: readonly LoadedPiece[],
+  regions: readonly Region[],
+): PieceCuts {
+  const left = new Remnant(mesh);
+  const whole: number[] = [];
+  for (const piece of pieces) {
+    for (let i = piece.start; i < piece.start + piece.count; i += 3) {
+      const corners = [source[i], source[i + 1], source[i + 2]] as number[];
+      if (!left.cut(corners, regions)) whole.push(...corners);
+    }
+  }
+  return { whole, remnant: left.geometry() };
+}
+
+/** What is left of one mesh's triangles where regions cut them, gathered as triangles. */
+class Remnant {
+  readonly #mesh: Mesh;
+  readonly #names: string[];
+  readonly #values: number[][];
+
+  constructor(mesh: Mesh) {
+    this.#mesh = mesh;
+    this.#names = Object.keys(mesh.geometry.attributes);
+    this.#values = this.#names.map(() => []);
+  }
+
+  /**
+   * Cuts a triangle by the regions, keeping what is left outside them, and returns whether any
+   * region reached it.
+   */
+  cut(corners: number[], regions: readonly Region[]): boolean {
+    const triangle = corners.map((corner) => this.#vertex(corner));
+    const parts = outsideRegions(triangle, regions);
+    if (parts.length === 1 && parts[0] === triangle) return false;
+    for (const part of parts) {
+      for (let k = 1; k + 1 < part.length; k++) {
+        for (const v of [part[0], part[k], part[k + 1]] as Vertex[]) {
+          this.#add(v);
+        }
+      }
+    }
+    return true;
+  }
+
+  /** The triangles gathered, as a geometry with the mesh's attributes. */
+  geometry(): BufferGeometry {
+    const geometry = new BufferGeometry();
+    this.#names.forEach((name, n) => {
+      const size = this.#mesh.geometry.getAttribute(name).itemSize;
+      geometry.setAttribute(
+        name,
+        new Float32BufferAttribute(this.#values[n] as number[], size),
+      );
+    });
+    geometry.computeBoundingSphere();
+    return geometry;
+  }
+
+  #vertex(corner: number): Vertex {
+    const { geometry, matrixWorld } = this.#mesh;
+    const world = new Vector3()
+      .fromBufferAttribute(geometry.getAttribute("position"), corner)
+      .applyMatrix4(matrixWorld);
+    const values: number[] = [];
+    for (const name of this.#names) {
+      const attribute = geometry.getAttribute(name);
+      for (let c = 0; c < attribute.itemSize; c++) {
+        values.push(attribute.getComponent(corner, c));
+      }
+    }
+    return { point: [world.x, -world.z, world.y], values };
+  }
+
+  #add(vertex: Vertex) {
+    let k = 0;
+    this.#names.forEach((name, n) => {
+      const size = this.#mesh.geometry.getAttribute(name).itemSize;
+      const values = this.#values[n] as number[];
+      for (let c = 0; c < size; c++) values.push(vertex.values[k++] as number);
+    });
+  }
+}
+
+/** How far below its height a cut clips. */
+const CLEARANCE = 0.002;
+
+/** The colour of the faces a cut makes through walls, slabs and the earth. */
+export const CAP_COLOUR = 0x3b3835;
+
+/**
+ * A cut through a model at a horizontal plane. It clips every mesh at the plane, and draws the
+ * back of every opaque face in one dark colour, so that where the cut opens a wall, a slab or the
+ * earth, the inside of its faces shows as a solid section. Faces seen from behind show nowhere
+ * else in a closed shell, so the dark faces are the sections. A view that hides walls opens the
+ * shell too, so the backs are drawn whenever a view cuts or hides. The backs of glass and water,
+ * which are seen through, are not drawn.
+ */
+export class Cut {
+  readonly plane = new Plane(new Vector3(0, -1, 0), 0);
+  readonly #backs: Mesh[] = [];
+  readonly #materials = new Set<Material>();
+
+  constructor(model: LoadedModel) {
+    for (const mesh of [...model.meshes, ...model.remnants.values()]) {
+      const material = mesh.material as Material;
+      this.#materials.add(material);
+      if (material.transparent) continue;
+      const back = new Mesh(
+        mesh.geometry,
+        // The offset lets a front face that lies in the same plane as a back face show over it.
+        new MeshBasicMaterial({
+          color: CAP_COLOUR,
+          side: BackSide,
+          polygonOffset: true,
+          polygonOffsetFactor: 1,
+          polygonOffsetUnits: 1,
+        }),
+      );
+      back.visible = false;
+      mesh.add(back);
+      this.#backs.push(back);
+      this.#materials.add(back.material as Material);
+    }
+  }
+
+  /**
+   * Cuts at a height in the world, or takes the cut away where the height is undefined, and draws
+   * the backs of faces where it cuts or `open` says a view has hidden some walls.
+   */
+  set(height: number | undefined, open: boolean) {
+    // Faces lying in the plane are clipped away whole, rather than in specks as rounding falls.
+    if (height !== undefined) this.plane.constant = height - CLEARANCE;
+    for (const back of this.#backs) {
+      // A remnant's geometry is made anew each time the model is shown.
+      back.geometry = (back.parent as Mesh).geometry;
+      back.visible = height !== undefined || open;
+    }
+    for (const material of this.#materials) {
+      material.clippingPlanes = height === undefined ? null : [this.plane];
+      material.needsUpdate = true;
+    }
+  }
+
+  /** Frees what the cut made. */
+  dispose() {
+    for (const back of this.#backs) {
+      back.removeFromParent();
+      (back.material as Material).dispose();
+    }
+  }
+}

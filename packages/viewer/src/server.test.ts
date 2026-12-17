@@ -128,7 +128,7 @@ describe("serve", () => {
       expect(script).toBeDefined();
       const bundle = await fetch(new URL(script as string, viewer.url));
       expect(bundle.status).toBe(200);
-      expect(await bundle.text()).toContain("/model.glb?id=");
+      expect(await bundle.text()).toContain("/model.glb?");
     },
     timeout,
   );
@@ -144,6 +144,14 @@ describe("serve", () => {
     }
     const other = await fetch(new URL("/model.glb?id=other", viewer.url));
     expect(other.status).toBe(404);
+    const house = await fetch(
+      new URL(`/model.glb?id=${id}&subject=house`, viewer.url),
+    );
+    expect(house.status).toBe(200);
+    const nobody = await fetch(
+      new URL(`/model.glb?id=${id}&subject=nobody`, viewer.url),
+    );
+    expect(nobody.status).toBe(404);
   });
 
   test("answers 404 for anything else", async () => {

@@ -5,9 +5,10 @@
  * - `/`, the page, which Bun bundles with Three.js when it is first asked for;
  * - `/events`, a stream of server-sent events, each a `report` event whose data is a `Report` as
  *   JSON, sent when a page connects and after each build;
- * - `/model.glb`, the model the server holds, as a binary glTF file. Asked for with `?id=`, it
+ * - `/model.glb`, the model the server holds of a subject, as a binary glTF file: of the building
+ *   `?subject=` names, built alone, or of the whole precinct without it. Asked for with `?id=`, it
  *   answers 404 unless that is the identifier of the model it holds, so that a page never pairs a
- *   model with another model's record of pieces.
+ *   model with another model's report.
  */
 
 import { existsSync, type FSWatcher, realpathSync, watch } from "node:fs";
@@ -59,12 +60,13 @@ export async function serve(
   const real = existsSync(path) ? realpathSync.native(path) : path;
   const log = options.log ?? (() => {});
   const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
-  let glb: Uint8Array | undefined;
+  let glbs = new Map<string, Uint8Array>();
   let report: Report = {
     file: name,
     built: false,
     model: null,
     pieces: [],
+    subjects: null,
     findings: [],
   };
 
@@ -86,12 +88,13 @@ export async function serve(
   const buildOnce = async (): Promise<Report> => {
     const outcome = await buildFile(path, { label });
     if (outcome.built) {
-      glb = outcome.glb;
+      glbs = outcome.glbs;
       report = {
         file: name,
         built: true,
         model: crypto.randomUUID(),
         pieces: outcome.pieces,
+        subjects: outcome.subjects,
         findings: outcome.findings,
       };
       const count = outcome.findings.length;
@@ -156,7 +159,9 @@ export async function serve(
         });
       },
       "/model.glb": (request) => {
-        const id = new URL(request.url).searchParams.get("id");
+        const query = new URL(request.url).searchParams;
+        const id = query.get("id");
+        const glb = glbs.get(query.get("subject") ?? "");
         if (glb === undefined || (id !== null && id !== report.model)) {
           return new Response("Not found", { status: 404 });
         }

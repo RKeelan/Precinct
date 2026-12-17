@@ -6,6 +6,7 @@ const built: Report = {
   built: true,
   model: "a",
   pieces: [],
+  subjects: null,
   findings: [],
 };
 
