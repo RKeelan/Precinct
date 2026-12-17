@@ -40,6 +40,8 @@ export interface Context {
   model: BuildingModel;
   lod: Lod;
   bodies: Bodies;
+  /** The spaces within walls, which the layout leaves out with everything in or on them. */
+  leftOut: ReadonlySet<Id>;
   placed: Placed[];
   /** The plot's outline in its frame, anticlockwise, at the level of detail. */
   plot: Ring;
@@ -59,15 +61,32 @@ export interface Context {
 /** The context of a model's layout at a level of detail. */
 export function contextOf(model: BuildingModel, lod: Lod): Context {
   const walls = deriveWalls(model).walls;
-  const { layout: bodies } = layoutOf(model, walls, () => {});
-  const placed = placeAll(bodies);
+  const { layout: derived } = layoutOf(model, walls, () => {});
+  // A space within a wall's body is not cut out of it yet, so the layout leaves it out: none of its
+  // faces is drawn, nothing else is found to lie in it, and nothing in or on it is placed.
+  const within = derived.plan.spaces.filter((s) => s.space.inWall);
+  const leftOut = new Set(within.map((s) => s.id));
+  const placed = placeAll(derived);
+  const spaces = derived.plan.spaces.filter((s) => !s.space.inWall);
+  const bodies: Bodies =
+    within.length === 0
+      ? derived
+      : {
+          ...derived,
+          plan: {
+            ...derived.plan,
+            spaces,
+            spaceById: new Map(spaces.map((s) => [s.id, s])),
+          },
+        };
   const unbuilts: Unbuilt[] = [];
   const seen = new Set<string>();
   const context: Context = {
     model,
     lod,
     bodies,
-    placed,
+    leftOut,
+    placed: placed.filter((p) => !leftOut.has(p.opening.on)),
     plot: plotRing(model, lod),
     openSpans: [],
     bottom: 0,
@@ -81,6 +100,13 @@ export function contextOf(model: BuildingModel, lod: Lod): Context {
     },
     unbuilts,
   };
+  for (const space of within)
+    context.unbuilt(space.id, "a space within a wall");
+  for (const { opening } of placed) {
+    if (leftOut.has(opening.on)) {
+      context.unbuilt(opening.id, "an opening on a space within a wall");
+    }
+  }
   context.bottom = earthBottom(context);
   context.openSpans = openSpansOf(context);
   context.enclosed = enclosedSpaces(context);
