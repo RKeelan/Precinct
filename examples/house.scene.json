@@ -1,0 +1,68 @@
+{
+  "$schema": "../schema/scene-v1.json",
+  "version": 1,
+  "id": "afternoon-call",
+  "name": "Afternoon call",
+  "building": "house.building.json",
+  "light": { "time": "16:30" },
+  "figures": {
+    "visitor": {
+      "name": "Visitor",
+      "in": "hall",
+      "position": [2.6, 2.6],
+      "facing": 270
+    },
+    "cook": {
+      "name": "Cook",
+      "height": 1.6,
+      "in": "kitchen",
+      "position": [3.9, 6.9],
+      "facing": 180
+    }
+  },
+  "cameras": {
+    "from-door": {
+      "name": "From the door",
+      "view": "eye",
+      "in": "hall",
+      "position": [2.0, 0.6],
+      "facing": 90
+    },
+    "ground-plan": {
+      "name": "Ground floor plan",
+      "view": "cutaway",
+      "of": "house",
+      "level": "ground"
+    },
+    "ground-floor": {
+      "name": "Ground floor",
+      "view": "three-quarters",
+      "of": "house",
+      "level": "ground",
+      "facing": 60
+    },
+    "kitchen": {
+      "name": "Kitchen",
+      "view": "three-quarters",
+      "of": "kitchen",
+      "facing": 135,
+      "pitch": -40
+    },
+    "street": {
+      "name": "From the street",
+      "view": "whole",
+      "of": "house",
+      "facing": 60,
+      "pitch": -20
+    },
+    "yard": {
+      "name": "From the yard",
+      "view": "free",
+      "frame": "house",
+      "position": [4.5, 14.5],
+      "height": { "level": "first", "offset": 1 },
+      "target": [2.75, 7.0],
+      "targetHeight": { "level": "ground", "offset": 1.2 }
+    }
+  }
+}

@@ -3,13 +3,13 @@
  * for it. The server and the page share this module, so it imports only types.
  */
 
-import type { Piece } from "precinct";
+import type { Piece, scene } from "precinct";
 
-/** What the server knows of the building file after its latest build. */
+/** What the server knows of the file it serves after its latest build. */
 export interface Report {
-  /** The building file's name, without its folder. */
+  /** The name of the file served, a building file or a scene file, without its folder. */
   file: string;
-  /** Whether the file as it stands built. */
+  /** Whether the building file as it stands built. */
   built: boolean;
   /**
    * The identifier of the model the server holds, which is the latest that built, or null when
@@ -24,9 +24,23 @@ export interface Report {
   /**
    * The findings of the file as it stands, one line each: the validator's findings, what the
    * layout does not build, the kinds the look does not have, or why the file could not be read or
-   * built.
+   * built. A scene's findings follow its building's, each after the scene file's name.
    */
   findings: string[];
+  /** The scene served, where the file is a scene file, as it last read. */
+  scene?: SceneReport;
+}
+
+/** A scene's figures and cameras, placed in the model the server holds. */
+export interface SceneReport {
+  /** The scene's name, or its identifier where it has none. */
+  label: string;
+  figures: scene.Figure[];
+  cameras: scene.Camera[];
+  /** The time of day in local solar time, `HH:MM`, where the scene states one. */
+  time?: string;
+  /** The subjects of the scene's three-quarters cameras of spaces. */
+  spaces: Subject[];
 }
 
 /**
@@ -34,7 +48,7 @@ export interface Report {
  * its walls. The page fetches the subject's model from `/model.glb?id=<model>&subject=<id>`.
  */
 export interface Subject {
-  /** The building's identifier, or null for the whole precinct. */
+  /** The building's identifier, or the space's, or null for the whole precinct. */
   id: string | null;
   label: string;
   /** The angle of the subject's +x axis in the plot's frame, in degrees. */
@@ -63,6 +77,18 @@ export interface Subject {
    * the building's own.
    */
   plot?: string;
+  /** Where the subject is a space, drawn alone from a building's model or the precinct's. */
+  space?: SpaceSubject;
+}
+
+/** What a space drawn alone needs beyond what every subject has. */
+export interface SpaceSubject {
+  /** The building that holds the space, or null for the plot. */
+  building: string | null;
+  /** The key of the model the space is drawn from. */
+  model: string;
+  /** The features the subject draws. Of the space's own pieces, its ceiling is not drawn. */
+  features: string[];
 }
 
 /** An entrance, where a walk starts in front of it, looking in. */

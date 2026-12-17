@@ -328,28 +328,42 @@ export class Walker {
   readonly foot: Vector3;
   readonly velocity = new Vector3();
   onFloor = false;
+  /** The height of the eye above the foot. */
+  eyeHeight = EYE;
+  /**
+   * Whether the walker is held where it was put, as a saved camera stands on a wall walk or a
+   * table, until it is first asked to walk.
+   */
+  held = false;
 
   constructor(foot: Vector3) {
     this.foot = foot.clone();
   }
 
-  /** The eye, `EYE` above the foot. */
+  /** The eye, `eyeHeight` above the foot. */
   get eye(): Vector3 {
-    return this.foot.clone().setY(this.foot.y + EYE);
+    return this.foot.clone().setY(this.foot.y + this.eyeHeight);
   }
 
-  /** Puts the walker at `foot`, standing still. */
-  placeAt(foot: Vector3) {
+  /** Puts the walker at `foot`, standing still, and held there where `hold` is set. */
+  placeAt(foot: Vector3, hold = false) {
     this.foot.copy(foot);
     this.velocity.set(0, 0, 0);
     this.onFloor = false;
+    this.held = hold;
   }
 
   /**
    * Moves the walker through `seconds`, walking at `wish`, a velocity in the world's horizontal
-   * plane, while it stands on a floor. In the air it keeps the way it was going.
+   * plane, while it stands on a floor. In the air it keeps the way it was going. A held walker
+   * stays put until it is asked to walk, and then walks, stands or falls from where it was put.
    */
   update(world: World, wish: Vector3, seconds: number) {
+    if (this.held) {
+      if (wish.lengthSq() === 0) return;
+      this.held = false;
+      this.onFloor = true;
+    }
     let left = Math.min(seconds, 0.1);
     while (left > 1e-9) {
       const dt = Math.min(left, TICK);

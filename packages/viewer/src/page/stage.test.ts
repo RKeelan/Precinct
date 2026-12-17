@@ -1,8 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { HemisphereLight, OrthographicCamera, Vector3 } from "three";
+import {
+  HemisphereLight,
+  OrthographicCamera,
+  PerspectiveCamera,
+  Vector3,
+} from "three";
 import {
   boundsOf,
+  boxOf,
   frameBounds,
+  framePerspective,
+  holds,
+  placeLooking,
   litScene,
   setAspect,
   sightOf,
@@ -144,5 +153,63 @@ describe("setAspect", () => {
     expect(camera.left).toBe(-4);
     expect(camera.right).toBe(4);
     expect(camera.top).toBe(2);
+  });
+});
+
+describe("boxOf and holds", () => {
+  const points = [toWorld(0, 0, 0), toWorld(4, 2, 3)];
+
+  test("hold the points of the box, to a millimetre, and no others", () => {
+    const box = boxOf(points, 0, 2);
+    expect(box).toEqual({ rotation: 0, min: [0, 0, 0], max: [4, 2, 2] });
+    if (box === undefined) return;
+    expect(holds(box, [2, 1, 1])).toBe(true);
+    expect(holds(box, [4.0005, 2, 2])).toBe(true);
+    expect(holds(box, [2, 1, 2.5])).toBe(false);
+    expect(holds(box, [-0.1, 1, 1])).toBe(false);
+  });
+
+  test("lie on the axes of a turned frame", () => {
+    const box = boxOf(points, 90);
+    if (box === undefined) throw new Error("no box");
+    expect(box.min[0]).toBeCloseTo(0);
+    expect(box.max[0]).toBeCloseTo(2);
+    expect(box.min[1]).toBeCloseTo(-4);
+    expect(holds(box, [3, 1, 1])).toBe(true);
+    expect(holds(box, [3, 3, 1])).toBe(false);
+  });
+
+  test("give no box for no points", () => {
+    expect(boxOf([], 0)).toBeUndefined();
+  });
+});
+
+describe("framePerspective", () => {
+  test("stands back along the sight until the bounds fit the image", () => {
+    const camera = new PerspectiveCamera(50, 1);
+    const corners = boundsOf([toWorld(-1, -1, -1), toWorld(1, 1, 1)], 0) ?? [];
+    const sight = sightOf(45, -30, 0);
+    const centre = framePerspective(camera, corners, sight, 0.5);
+    near(centre, new Vector3());
+    expect(camera.aspect).toBe(0.5);
+    // On a narrow image, the horizontal angle of view decides the distance.
+    const half = Math.atan(Math.tan((25 * Math.PI) / 180) * 0.5);
+    const distance = Math.sqrt(3) / Math.sin(half);
+    near(camera.position, sight.clone().multiplyScalar(-distance));
+    camera.updateMatrixWorld();
+    for (const corner of corners) {
+      const p = corner.clone().project(camera);
+      expect(Math.abs(p.x)).toBeLessThanOrEqual(1);
+      expect(Math.abs(p.y)).toBeLessThanOrEqual(1);
+    }
+  });
+});
+
+describe("placeLooking", () => {
+  test("stands a camera at a point, looking at another, upright", () => {
+    const camera = new PerspectiveCamera();
+    placeLooking(camera, new Vector3(0, 2, 5), new Vector3(0, 2, 0));
+    near(camera.position, new Vector3(0, 2, 5));
+    near(camera.getWorldDirection(new Vector3()), new Vector3(0, 0, -1));
   });
 });

@@ -101,10 +101,12 @@ describe("buildFile", () => {
     const outcome = await buildFile(join(examples, "house.building.json"), {
       look: { ...plainLook, kinds },
     });
-    expect(outcome).toEqual({
+    expect(outcome).toMatchObject({
       built: false,
       findings: ["The builder failed: no kinds"],
     });
+    // The file has no errors, so a scene can still be checked against its model.
+    expect(outcome.built ? undefined : outcome.model?.id).toBe("town-house");
   });
 });
 

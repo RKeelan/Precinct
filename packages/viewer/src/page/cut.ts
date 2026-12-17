@@ -7,12 +7,12 @@
 import type { HideableEdge, Level, Subject } from "../report.ts";
 import type { Region } from "./clip.ts";
 
-export type View = "walk" | "whole" | "cutaway" | "three-quarters";
+export type View = "walk" | "whole" | "cutaway" | "three-quarters" | "free";
 
 /** How a view is set up: the view, its subject, and the level and height of its cut. */
 export interface Choice {
   view: View;
-  /** The building shown, or null for the whole precinct. */
+  /** The building or space shown, or null for the whole precinct. */
   subject: string | null;
   /** The key of the level the cut is made above, or null for no cut. */
   level: string | null;
@@ -27,7 +27,7 @@ export const CUTAWAY_CUT = 1.2;
 const TOLERANCE = 0.001;
 
 /** The key a level is chosen by, unique within its subject. */
-export function levelKey(level: Level): string {
+export function levelKey(level: Pick<Level, "holder" | "name">): string {
   return `${level.holder}/${level.name}`;
 }
 
@@ -57,14 +57,16 @@ export function defaultCut(
   level: Level,
 ): number | undefined {
   if (view === "cutaway") return CUTAWAY_CUT;
-  if (view === "whole" || view === "walk") return undefined;
+  if (view !== "three-quarters") return undefined;
   const next = nextLevel(subject, level);
   return next === undefined ? undefined : next.height - level.height;
 }
 
 /** The height of a view's plane in the plot's z, or undefined where the view is not cut. */
 export function planeOf(choice: Choice, subject: Subject): number | undefined {
-  if (choice.view === "whole" || choice.view === "walk") return undefined;
+  if (choice.view !== "cutaway" && choice.view !== "three-quarters") {
+    return undefined;
+  }
   if (choice.level === null) return undefined;
   const level = subject.levels.find((l) => levelKey(l) === choice.level);
   if (level === undefined) return undefined;
@@ -75,8 +77,9 @@ export function planeOf(choice: Choice, subject: Subject): number | undefined {
 /**
  * A choice kept to what the subjects offer. Until a subject has been chosen, and where the one
  * chosen is gone, the subject is the first building, or the whole precinct where there is none.
- * Where the level chosen is gone, it is the subject's default; a three-quarters view may also be
- * left without a level.
+ * A space is the subject only of a three-quarters view; in another, the subject is the building
+ * that holds it. Where the level chosen is gone, it is the subject's default; a three-quarters
+ * view may also be left without a level.
  */
 export function settle(
   choice: Choice,
@@ -92,6 +95,10 @@ export function settle(
       cut: null,
     };
     chosen = false;
+  }
+  const space = subjects.find((s) => s.id === settled.subject)?.space;
+  if (space !== undefined && settled.view !== "three-quarters") {
+    settled = { ...settled, subject: space.building, level: null, cut: null };
   }
   const subject = subjects.find((s) => s.id === settled.subject);
   if (subject === undefined) return settled;
@@ -111,15 +118,34 @@ export function settle(
 /**
  * The key of the model the server holds for a subject: the building's identifier, or an empty
  * string for the whole precinct, whose model also serves a building that does not build alone.
+ * A space is drawn from the model of the building that holds it, or the precinct's.
  */
 export function modelKey(subject: Subject): string {
+  if (subject.space !== undefined) return subject.space.model;
   return subject.owners === undefined ? (subject.id ?? "") : "";
 }
 
-/** Whether a subject's model draws a piece of a feature: in a precinct's model, only its own. */
+/**
+ * Whether a subject's model draws a piece of a feature: in a precinct's model, only its own, and
+ * for a space, only the features it draws.
+ */
 export function drawsFeature(subject: Subject, feature: string): boolean {
+  if (subject.space !== undefined) {
+    return subject.space.features.includes(feature);
+  }
   if (subject.owners === undefined) return true;
   return inSubject(subject.owners[feature] ?? null, subject.id);
+}
+
+/** Whether a subject draws a piece: one of a feature it draws, other than a space's own ceiling. */
+export function drawsPiece(
+  subject: Subject,
+  piece: { feature: string; part: string },
+): boolean {
+  if (subject.space !== undefined && piece.feature === subject.id) {
+    return piece.part !== "ceiling";
+  }
+  return drawsFeature(subject, piece.feature);
 }
 
 /** The parts a cut removes whole where they reach its plane: ceilings, floors, slabs and roofs. */

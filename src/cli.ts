@@ -3,7 +3,7 @@
 
 import { mkdirSync } from "node:fs";
 import { networkInterfaces } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { checkBuilding } from "./check.ts";
 import { type Finding, formatFinding, isError } from "./findings.ts";
 import { parseBuilding, parseScene } from "./format/parse.ts";
@@ -14,6 +14,7 @@ import { build } from "./layout/build.ts";
 import { UnbuiltError } from "./layout/index.ts";
 import plain from "./looks/plain/index.ts";
 import { resolve } from "./model/resolve.ts";
+import * as scene from "./scene/index.ts";
 
 const usage = [
   "Usage: precinct validate <file>",
@@ -58,7 +59,7 @@ export async function main(
     );
     return 2;
   }
-  const findings = check(text);
+  const findings = await check(text);
   for (const finding of findings) out(formatFinding(finding));
   return findings.some(isError) ? 1 : 0;
 }
@@ -186,9 +187,9 @@ interface ViewerModule {
 const viewerPackage = "precinct-viewer";
 
 /**
- * Serves the viewer for a building file, which rebuilds the model each time the file changes. The
- * server runs until the process ends. Returns 2 when the viewer's package cannot be found or the
- * server cannot start.
+ * Serves the viewer for a building file, or for a scene file and the building file it names, which
+ * rebuilds the model each time either file changes. The server runs until the process ends.
+ * Returns 2 when the viewer's package cannot be found or the server cannot start.
  */
 async function serveFile(
   file: string,
@@ -196,8 +197,8 @@ async function serveFile(
   out: (line: string) => void,
   err: (line: string) => void,
 ): Promise<number> {
-  if (!file.endsWith(".building.json")) {
-    err("The file name must end in .building.json");
+  if (!file.endsWith(".building.json") && !file.endsWith(".scene.json")) {
+    err("The file name must end in .building.json or .scene.json");
     return 2;
   }
   try {
@@ -245,15 +246,37 @@ export function addressesOf(
   return [at("localhost"), ...lan];
 }
 
-/** The check for a file, chosen by the end of its name: a building file or a scene file. */
+/**
+ * The check for a file, chosen by the end of its name: a building file, or a scene file, which is
+ * checked against the building file it names, read from the folder that holds the scene file.
+ */
 export function checkerFor(
-  name: string,
-): ((text: string) => Finding[]) | undefined {
-  if (name.endsWith(".building.json")) return checkBuilding;
-  if (name.endsWith(".scene.json")) {
-    return (text) => {
-      const result = parseScene(text);
-      return result.ok ? [] : result.findings;
+  path: string,
+): ((text: string) => Promise<Finding[]>) | undefined {
+  if (path.endsWith(".building.json")) {
+    return (text) => Promise.resolve(checkBuilding(text));
+  }
+  if (path.endsWith(".scene.json")) {
+    return async (text) => {
+      const parsed = parseScene(text);
+      if (!parsed.ok) return parsed.findings;
+      const { building } = parsed.file;
+      let buildingText: string;
+      try {
+        buildingText = await Bun.file(join(dirname(path), building)).text();
+      } catch {
+        return scene.resolveScene(parsed.file, scene.unreadBuilding(building))
+          .findings;
+      }
+      const model = checkBuilding(buildingText).some(isError)
+        ? undefined
+        : parseBuilding(buildingText);
+      return scene.resolveScene(
+        parsed.file,
+        model?.ok
+          ? resolve(model.file).building
+          : scene.faultyBuilding(building),
+      ).findings;
     };
   }
   return undefined;

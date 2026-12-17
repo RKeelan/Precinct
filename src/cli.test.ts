@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { addressesOf, checkerFor, main } from "./cli.ts";
 import { formatFinding } from "./findings.ts";
 
@@ -159,13 +159,30 @@ describe("precinct validate", () => {
     expect(code).toBe(1);
   });
 
-  test("checks a scene file as a scene", async () => {
+  test("checks a scene file as a scene, against the building file it names", async () => {
+    scratchFile(
+      "house.building.json",
+      await Bun.file(join(root, "examples", "house.building.json")).text(),
+    );
+    const file = scratchFile(
+      "house.scene.json",
+      await Bun.file(join(root, "examples", "house.scene.json")).text(),
+    );
+    const { stdout, code } = await run("validate", file);
+    expect(stdout).toBe("");
+    expect(code).toBe(0);
+  });
+
+  test("finds a scene whose building file cannot be read", async () => {
     const file = scratchFile(
       "empty.scene.json",
       JSON.stringify({ version: 1, id: "empty", building: "x.building.json" }),
     );
-    const { code } = await run("validate", file);
-    expect(code).toBe(0);
+    const { stdout, code } = await run("validate", file);
+    expect(stdout.trim()).toBe(
+      '/building: cannot read the building file "x.building.json"',
+    );
+    expect(code).toBe(1);
   });
 
   test("exits 2 for a file name of neither format", async () => {
@@ -492,9 +509,11 @@ describe("main", () => {
     }
   });
 
-  test("returns 2 for serving a file that is not a building file", async () => {
-    const { err, code } = await runMain("serve", "a.scene.json");
-    expect(err).toEqual(["The file name must end in .building.json"]);
+  test("returns 2 for serving a file that is not a building or scene file", async () => {
+    const { err, code } = await runMain("serve", "a.json");
+    expect(err).toEqual([
+      "The file name must end in .building.json or .scene.json",
+    ]);
     expect(code).toBe(2);
   });
 });
@@ -570,8 +589,44 @@ describe("addressesOf", () => {
 });
 
 describe("checkerFor", () => {
-  test("checks a building file as a building", () => {
-    expect(checkerFor("a.building.json")?.("{")).toHaveLength(1);
+  test("checks a building file as a building", async () => {
+    expect(await checkerFor("a.building.json")?.("{")).toHaveLength(1);
+  });
+
+  test("checks a scene file against its building file", async () => {
+    const check = checkerFor(join(root, "examples", "a.scene.json"));
+    const scene = (building: string, figure: object) =>
+      JSON.stringify({
+        version: 1,
+        id: "a",
+        building,
+        figures: { it: figure },
+      });
+    expect(await check?.(scene("house.building.json", { in: "hall" }))).toEqual(
+      [],
+    );
+    expect(
+      (await check?.(scene("house.building.json", { in: "attic" })))?.map(
+        (f) => f.message,
+      ),
+    ).toEqual(['unknown space "attic"']);
+    expect(await check?.("{}")).toHaveLength(3);
+  });
+
+  test("finds a scene whose building file has errors", async () => {
+    const building = scratchFile(
+      "faulty.building.json",
+      JSON.stringify({ version: 1, id: "faulty" }),
+    );
+    const check = checkerFor(join(dirname(building), "a.scene.json"));
+    const text = JSON.stringify({
+      version: 1,
+      id: "a",
+      building: "faulty.building.json",
+    });
+    expect((await check?.(text))?.map((f) => f.message)).toEqual([
+      'the building file "faulty.building.json" has errors',
+    ]);
   });
 
   test("has no check for a file of neither format", () => {
