@@ -95,6 +95,7 @@ class Builder {
       material !== undefined && Object.hasOwn(look.materials, material);
     const [what, kind] = name.split(":") as [string, string | undefined];
     if (what === "ceiling") return has(look.ceiling) ? look.ceiling : "masonry";
+    if (what === "earth") return "earth";
     const table = what === "construction" ? look.constructions : look.surfaces;
     const fallback = what === "construction" ? "masonry" : "earth";
     if (kind === undefined) return fallback;

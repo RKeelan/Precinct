@@ -98,6 +98,7 @@ The material of each face of the shell comes from the file's kinds:
 - A shaft's barrier takes its construction.
 - A floor takes its space's surface, and a floor area its own or its space's. The sides of a floor area, and a riser, take the surface of the higher floor.
 - The ground takes the plot's surface, as do the banks where a space of the plot lowers or raises it.
+- The earth's sides and bottom take the look's `earth`, whatever the plot's surface.
 - A flat ceiling, the underside and edge of a floor slab, and the faces cut through a slab for a shaft or an oculus take the look's `ceiling`.
 
 ## Kinds
@@ -136,8 +137,11 @@ The builder makes the shell, and takes from the look only the material of each f
 - floor areas with the faces round them, and the riser on an open edge between two floors;
 - masses and podiums, with every space cut from them;
 - the ground, lowered, raised and cut as the plot's spaces and the buildings require;
+- the earth: its sides and its bottom;
 - the cuts for shafts and for an oculus;
 - at the reduced level of detail, the caps described under [Levels of detail](#levels-of-detail).
+
+The earth is the solid of the ground beneath the plot. Its sides stand on the plot's outline, from its bottom up to the ground, and face out of the plot. Its bottom is flat, faces down, covers the whole outline, and lies 1 m below the lowest of the feet of walls and junction fills, the bottoms of masses, the undersides of floor slabs and the floors that lie below the ground, or 1 m below the ground where nothing lies below it. The earth gives way to the masonry and the spaces in it, and the builder makes no face between the earth and the masonry or floor slabs it touches. A side of the earth runs across a floor slab that reaches the outline, and gives way to masonry that lies on the outline or passes through it. Beyond the outline is the open air, so a face or foot of masonry on the outline or beyond it shows, except across a space's open edge on the outline below the ground. There the earth closes the space, and the side of the earth across the edge has a second face, back to back with it, towards the space. The earth, with the masonry and slabs it touches, is therefore a closed solid.
 
 The builder also fixes every surface that kinds meet. It finds the surface of each roof and cuts it where roofs overlap and where a wall rises through one. It cuts the volume a vault takes up out of whatever lies over the space.
 
@@ -436,6 +440,7 @@ The builder marks the shell by that rule:
 - The faces cut for a shaft or an oculus are `outside` when what lies at either end is.
 - A mass's faces are `outside`, except those of an enclosed space cut from it.
 - The ground takes the mark of the space whose floor it is, and is `outside` elsewhere.
+- The earth's sides and bottom are `outside`, and the face of the earth towards a space across its open edge takes the space's mark.
 - The tops of walls, a cap, and the underside and edge of a slab over the open air are `outside`.
 
 The builder marks a placement from what it faces:
@@ -532,9 +537,10 @@ The shell's parts belong to these features:
 - `cap`: the opening or shaft it closes, or the space or roof whose oculus it closes.
 - `mass`: the mass, or for a podium the space that stands on it.
 - `ground`: the file.
+- `earth`: the file, for the earth's sides and bottom and the faces of the earth across open edges.
 
-The builder lays the shell's texture coordinates out in metres: along a wall's face and up it from height 0, and by plan position on a floor, a ceiling and the ground. For a material with a texture it divides them by `texture.metres`. The shell's vertex colours are `[1, 1, 1]`.
+The builder lays the shell's texture coordinates out in metres: along a wall's face or a side of the earth and up it from height 0, and by plan position on a floor, a ceiling, the ground and the earth's bottom. For a material with a texture it divides them by `texture.metres`. The shell's vertex colours are `[1, 1, 1]`.
 
 ### The layout
 
-`layOut` uses no look. A layout's `buffers` and `pieces` are the shell, as in a model, with two differences: each buffer is named for what gives its faces their material, as `construction:masonry.rubble`, `surface:earth` or `ceiling`, and its texture coordinates are in metres. `placements` holds every placement `build` would pass to a look.
+`layOut` uses no look. A layout's `buffers` and `pieces` are the shell, as in a model, with two differences: each buffer is named for what gives its faces their material, as `construction:masonry.rubble`, `surface:earth`, `ceiling` or `earth`, and its texture coordinates are in metres. `placements` holds every placement `build` would pass to a look.

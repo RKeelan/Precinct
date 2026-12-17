@@ -6,9 +6,6 @@
  */
 
 import type { MeshData, Piece, Vec3 } from "../look.ts";
-import { edgeToPlot } from "../model/frames.ts";
-import type { BuildingModel } from "../model/types.ts";
-import { outlinePoints } from "./facet.ts";
 
 /** An edge of a triangle, from `a` to `b`. */
 export interface OpenEdge {
@@ -130,41 +127,17 @@ export function openEdges(
 }
 
 /**
- * The edges of a building's faces that nothing meets, but for two kinds the shell leaves open by
- * design: the edges that lie along the plot's outline at ground level, where the ground and the
- * feet of walls on the plot's edge end, and the edges of the roofs. A roof's faces are left out
- * altogether, so the meeting of a roof and the tops of its walls, which belongs to the look, is not
- * tested.
+ * The edges of a building's faces that nothing meets, but for the edges of the roofs, which the
+ * shell leaves open by design. A roof's faces are left out altogether, so the meeting of a roof and
+ * the tops of its walls, which belongs to the look, is not tested.
  */
 export function shellGaps(
-  model: BuildingModel,
   built: { buffers: Record<string, MeshData>; pieces: readonly Piece[] },
   tolerance = 1e-4,
 ): OpenEdge[] {
-  const ring = outlinePoints(
-    model.plot.outline.edges.map((e) => edgeToPlot(model.plot.frame, e)),
-    "full",
-  );
-  const onSegment = (p: Vec3, a: [number, number], b: [number, number]) => {
-    const dx = b[0] - a[0];
-    const dy = b[1] - a[1];
-    const length = Math.hypot(dx, dy);
-    if (length <= tolerance) return false;
-    const t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length;
-    const off = Math.abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / length;
-    return off <= tolerance && t >= -tolerance && t <= length + tolerance;
-  };
-  // Both ends on the same segment of the outline, at ground level.
-  const alongPlot = (edge: OpenEdge) =>
-    Math.abs(edge.a[2]) <= tolerance &&
-    Math.abs(edge.b[2]) <= tolerance &&
-    ring.some((a, i) => {
-      const b = ring[(i + 1) % ring.length] as [number, number];
-      return onSegment(edge.a, a, b) && onSegment(edge.b, a, b);
-    });
   const triangles = trianglesOf(
     built.buffers,
     built.pieces.filter((p) => p.part !== "roof"),
   );
-  return openEdges(triangles, tolerance).filter((e) => !alongPlot(e));
+  return openEdges(triangles, tolerance);
 }

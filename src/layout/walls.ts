@@ -7,6 +7,9 @@
  * that lies there. Where two solids' sides meet, facing each other, neither shows; a hole takes
  * away the face it is cut through; and what is left shows where it looks onto a space or the open
  * air, and takes that space's mark. Tops and feet are treated likewise, by height.
+ *
+ * The sides of the earth are gathered with them, so that a side gives way to masonry whose face
+ * lies in it or that passes through it.
  */
 
 import type { Side, Vec3 } from "../look.ts";
@@ -24,6 +27,7 @@ import {
   beyond,
   type Context,
   heightsOfChange,
+  inEarth,
   markBeyond,
 } from "./context.ts";
 import { edgePoints, outlinePoints } from "./facet.ts";
@@ -45,8 +49,11 @@ export function mappingFor(normal: Vec3): Mapping {
 interface Maker {
   buffer: string;
   feature: Id;
-  /** The part a side is written as: a party wall's far face is `party`, any other side `wall`. */
-  part?: "party";
+  /**
+   * The part a side is written as: a party wall's far face is `party`, a side of the earth `earth`,
+   * any other side `wall`.
+   */
+  part?: "party" | "earth";
 }
 
 /** A face on a vertical plane, in the plane's coordinates: u along it, and z. */
@@ -547,6 +554,23 @@ export function makeWalls(
     gathered.level(fill.top).up.push({ ring, maker });
     gathered.level(fill.base).down.push({ ring, maker });
   }
+  // The sides of the earth stand on the plot's outline, from the earth's bottom to the ground, and
+  // are divided with the walls' faces that lie in the same planes.
+  const bottom = context.bottom;
+  const earth: Maker = {
+    buffer: "earth",
+    feature: context.model.id,
+    part: "earth",
+  };
+  const { plot } = context;
+  for (let k = 0; k < plot.length; k++) {
+    gathered.side(
+      plot[k] as Point,
+      plot[(k + 1) % plot.length] as Point,
+      constant(bottom, 0),
+      earth,
+    );
+  }
   for (const frame of holes) {
     addHole(gathered, frame);
     const plan = openToSky(frame);
@@ -638,33 +662,65 @@ function writePlane(context: Context, shell: Shell, plane: Plane): void {
       ]);
   }
   const l = left(plane.direction);
+  /** Divides the face upright wherever a ring crosses the plane. */
+  const divide = (ring: Ring, top = zMax): boolean => {
+    let crossed = false;
+    const at = (u: number) => {
+      if (u > uMin + 1e-6 && u < uMax - 1e-6) {
+        crossed = true;
+        segments.push([
+          [u, zMin],
+          [u, top],
+        ]);
+      }
+    };
+    // How far each point lies to the left of the plane, taken as 0 within a tolerance.
+    const sides = ring.map((p) => {
+      const s = dot(p, l) - plane.offset;
+      return Math.abs(s) <= 1e-7 ? 0 : s;
+    });
+    for (let i = 0; i < ring.length; i++) {
+      const p = ring[i] as Point;
+      const q = ring[(i + 1) % ring.length] as Point;
+      const sp = sides[i] as number;
+      const sq = sides[(i + 1) % ring.length] as number;
+      // A point on the plane divides it, so a ring that crosses at a corner is not missed.
+      if (sp === 0) at(uOf(plane, p));
+      if (!(sp * sq < 0)) continue;
+      const t = sp / (sp - sq);
+      at(uOf(plane, [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]));
+    }
+    return crossed;
+  };
+  const across = (z: number) => {
+    if (z > zMin + 1e-6 && z < zMax - 1e-6) {
+      segments.push([
+        [uMin, z],
+        [uMax, z],
+      ]);
+    }
+  };
   // The face divides where a floor area meets it, since what lies beyond changes there.
   for (const space of context.bodies.plan.spaces) {
-    for (const { ring } of areasIn(space)) {
-      for (let i = 0; i < ring.length; i++) {
-        const p = ring[i] as Point;
-        const q = ring[(i + 1) % ring.length] as Point;
-        const sp = dot(p, l) - plane.offset;
-        const sq = dot(q, l) - plane.offset;
-        if (!(sp * sq < 0)) continue;
-        const t = sp / (sp - sq);
-        const u = uOf(plane, [
-          p[0] + (q[0] - p[0]) * t,
-          p[1] + (q[1] - p[1]) * t,
-        ]);
-        if (u > uMin + 1e-6 && u < uMax - 1e-6) {
-          segments.push([
-            [u, zMin],
-            [u, zMax],
-          ]);
-        }
-      }
+    for (const { ring } of areasIn(space)) divide(ring);
+  }
+  // Below the ground, it divides at the plot's outline, where the earth gives way to the open air.
+  if (zMin < -1e-6) divide(context.plot, Math.min(zMax, 0));
+  // A side of the earth divides where masonry passes through it, at the masonry's sides and foot.
+  if (plane.faces.some((f) => f.maker.part === "earth")) {
+    const { pieces, fills } = context.bodies;
+    for (const piece of pieces.flat()) {
+      if (divide(outlinePoints(piece.outline, context.lod))) across(piece.base);
+    }
+    for (const fill of fills) {
+      if (divide(outlinePoints(fill.outline, context.lod))) across(fill.base);
     }
   }
   for (const face of arrange(segments)) {
     const [u, z] = face.sample;
     const holding = plane.faces.filter((f) => inRing(face.sample, f.ring));
-    const first = holding[0];
+    // A face of masonry stands for the side of the earth that lies in it.
+    const first = holding.find((f) => f.maker.part !== "earth") ?? holding[0];
     if (first === undefined) continue;
     if (holding.some((f) => f.facing !== first.facing)) continue;
     if (
@@ -676,16 +732,24 @@ function writePlane(context: Context, shell: Shell, plane: Plane): void {
     }
     const normal: Point = [l[0] * first.facing, l[1] * first.facing];
     const at = onPlane(plane, u);
-    const mark = markBeyond(
-      context,
-      [at[0] + normal[0] * 0.005, at[1] + normal[1] * 0.005],
-      z,
-    );
-    if (mark === undefined) continue;
     const to3 = (p: Point): Vec3 => {
       const q = onPlane(plane, p[0]);
       return [q[0], q[1], p[1]];
     };
+    const triangles = face.triangles.map(
+      (t) => [to3(t[0]), to3(t[1]), to3(t[2])] as [Vec3, Vec3, Vec3],
+    );
+    if (first.maker.part === "earth") {
+      writeEarth(context, shell, first.maker, at, normal, z, triangles);
+      continue;
+    }
+    const mark = markBeyond(
+      context,
+      [at[0] + normal[0] * 0.005, at[1] + normal[1] * 0.005],
+      z,
+      at,
+    );
+    if (mark === undefined) continue;
     const n3: Vec3 = [normal[0], normal[1], 0];
     shell.triangles(
       {
@@ -694,13 +758,45 @@ function writePlane(context: Context, shell: Shell, plane: Plane): void {
         part: first.maker.part ?? "wall",
         side: mark,
       },
-      face.triangles.map(
-        (t) => [to3(t[0]), to3(t[1]), to3(t[2])] as [Vec3, Vec3, Vec3],
-      ),
+      triangles,
       n3,
       mappingFor(n3),
     );
   }
+}
+
+/**
+ * Writes a face of a side of the earth, at a point `at` on it with its outward normal, where the
+ * earth lies inside it. Across a space's open edge on the plot's outline it writes two faces back to
+ * back: the side, and a face towards the space, marked by the space, which closes the edge.
+ */
+function writeEarth(
+  context: Context,
+  shell: Shell,
+  maker: Maker,
+  at: Point,
+  normal: Point,
+  z: number,
+  triangles: [Vec3, Vec3, Vec3][],
+): void {
+  const inner: Point = [at[0] - normal[0] * 0.005, at[1] - normal[1] * 0.005];
+  const owner = (side: Side): Owner => ({
+    buffer: maker.buffer,
+    feature: maker.feature,
+    part: "earth",
+    side,
+  });
+  const out: Vec3 = [normal[0], normal[1], 0];
+  if (inEarth(context, inner, z)) {
+    shell.triangles(owner("outside"), triangles, out, mappingFor(out));
+    return;
+  }
+  if (!(z < 0)) return;
+  const found = beyond(context, inner, z);
+  if (found.is !== "space" || found.space.ofPlot) return;
+  shell.triangles(owner("outside"), triangles, out, mappingFor(out));
+  const back: Vec3 = [-normal[0], -normal[1], 0];
+  shell.triangles(owner(found.side), triangles, back, mappingFor(back));
 }
 
 /** Divides the tops and feet at one height and writes what shows. */
@@ -708,6 +804,9 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
   const { z } = level;
   const rings = [...level.up, ...level.down].map((f) => f.ring);
   rings.push(...level.open);
+  // At and below the ground, a foot divides at the plot's outline, where the earth gives way to the
+  // open air.
+  if (z <= 1e-6) rings.push(context.plot);
   const segments: [Point, Point][] = [];
   for (const ring of rings) {
     for (let i = 0; i < ring.length; i++) {

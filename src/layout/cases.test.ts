@@ -5,7 +5,7 @@ import { checkMesh, checkPieces } from "../mesh/data.ts";
 import { resolve } from "../model/resolve.ts";
 import type { BuildingModel } from "../model/types.ts";
 import { buildLayout } from "./build.ts";
-import { layOut, UnbuiltError } from "./index.ts";
+import { layOut, layOutAsFarAsBuilt, UnbuiltError } from "./index.ts";
 import { shellGaps, trianglesOf } from "./test-closure.ts";
 
 function modelOf(json: unknown): BuildingModel {
@@ -161,6 +161,67 @@ const jettied = {
   },
 };
 
+/**
+ * A room over a cellar under a flat roof, on a plot with the given outline, with any walls of the
+ * plot's and any more of the cellar's and the room's entries.
+ */
+function overCellar(
+  outline: unknown,
+  origin: [number, number],
+  more: {
+    walls?: Record<string, unknown>;
+    cellar?: Record<string, unknown>;
+    room?: Record<string, unknown>;
+  } = {},
+) {
+  return {
+    version: 1,
+    id: "over-cellar",
+    plot: { ...plot(12), outline, walls: more.walls },
+    types: {
+      walls: {
+        w: { construction: "masonry.rubble", thickness: 0.5 },
+        "frame-3": { construction: "timber-frame", thickness: 0.03 },
+        "frame-5": { construction: "timber-frame", thickness: 0.05 },
+      },
+    },
+    buildings: {
+      b: {
+        origin,
+        levels: { cellar: -2.5, ground: 0, eaves: 3 },
+        defaults: { wall: "w" },
+        spaces: {
+          cellar: {
+            level: "cellar",
+            surface: "earth",
+            outline: { rect: [0, 0, 5, 4] },
+            ceiling: { kind: "flat", top: { level: "ground", offset: -0.3 } },
+            ...more.cellar,
+          },
+          room: {
+            level: "ground",
+            outline: { rect: [0, 0, 5, 4] },
+            ceiling: { kind: "flat", top: { level: "eaves", offset: -0.3 } },
+            ...more.room,
+          },
+        },
+        openings: {
+          d: {
+            on: "room",
+            edge: 0,
+            at: 2.5,
+            width: 1,
+            height: 2,
+            kind: "door",
+            entrance: true,
+          },
+        },
+        roofs: { r: { kind: "flat", over: "room", eaves: "eaves" } },
+      },
+    },
+  };
+}
+
 /** A hut under a hipped roof, with a free-standing yard wall whose gate is open to the sky. */
 function hutAndYard(shafts: Record<string, unknown>) {
   return {
@@ -272,53 +333,80 @@ const total = (list: { area: number }[]) =>
 
 /** The gaps in a building's shell, with every placement made by its fallback. */
 function unclosed(model: BuildingModel) {
-  return shellGaps(model, buildLayout(layOut(model, "full"), bare));
+  return shellGaps(buildLayout(layOut(model, "full"), bare));
 }
 
 describe("the closure check", () => {
-  test("leaves out only the edges that lie along the plot's outline at ground level", () => {
-    // One triangle in the plot's corner: two of its edges lie along the outline, and the third
-    // crosses the plot. A second, raised off the ground, lies over the outline.
-    const positions = new Float32Array([
-      0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1,
-    ]);
+  /** The gaps in faces given as corners and triangles, all in one piece. */
+  const gapsOf = (corners: Vec3[], indices: number[], part = "ground") => {
+    const positions = new Float32Array(corners.flat());
     const buffer = {
       positions,
       normals: new Float32Array(positions.length),
       uvs: new Float32Array((positions.length / 3) * 2),
       colours: new Float32Array((positions.length / 3) * 4),
-      indices: new Uint32Array([0, 1, 2, 3, 4, 5]),
+      indices: new Uint32Array(indices),
     };
-    const gaps = shellGaps(modelOf(jettied), {
+    return shellGaps({
       buffers: { earth: buffer },
       pieces: [
         {
           feature: "f",
-          part: "ground",
+          part: part as Piece["part"],
           material: "earth",
           side: "outside",
           start: 0,
-          count: 6,
+          count: indices.length,
         },
       ],
-    });
-    expect(gaps.map((g) => [g.a, g.b])).toEqual([
+    }).map((g) => [g.a, g.b]);
+  };
+  const tetrahedron: Vec3[] = [
+    [0, 0, 0],
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+  ];
+
+  test("finds every edge of a lone triangle", () => {
+    expect(gapsOf(tetrahedron, [0, 1, 2])).toEqual([
+      [
+        [0, 0, 0],
+        [1, 0, 0],
+      ],
       [
         [1, 0, 0],
         [0, 1, 0],
       ],
       [
-        [0, 0, 1],
-        [1, 0, 1],
+        [0, 1, 0],
+        [0, 0, 0],
       ],
-      [
-        [1, 0, 1],
-        [0, 1, 1],
-      ],
-      [
-        [0, 1, 1],
-        [0, 0, 1],
-      ],
+    ]);
+  });
+
+  test("finds no edge of a closed solid, nor of a roof", () => {
+    expect(gapsOf(tetrahedron, [0, 2, 1, 0, 1, 3, 1, 2, 3, 0, 3, 2])).toEqual(
+      [],
+    );
+    expect(gapsOf(tetrahedron, [0, 1, 2], "roof")).toEqual([]);
+  });
+
+  test("meets an edge with shorter edges that run back along it", () => {
+    // A square's bottom edge, met by two triangles below it that divide it at its middle.
+    const corners: Vec3[] = [
+      [0, 0, 0],
+      [2, 0, 0],
+      [2, 2, 0],
+      [0, 2, 0],
+      [1, 0, 0],
+      [1, -1, 0],
+    ];
+    const gaps = gapsOf(corners, [0, 1, 2, 0, 2, 3, 0, 5, 4, 4, 5, 1]);
+    expect(gaps).toHaveLength(5);
+    expect(gaps).not.toContainEqual([
+      [0, 0, 0],
+      [2, 0, 0],
     ]);
   });
 });
@@ -335,6 +423,305 @@ describe("a closed shell", () => {
 
   test("meets every edge of a yard wall with a gate open to the sky", () => {
     expect(unclosed(modelOf(hutAndYard({})))).toEqual([]);
+  });
+
+  test("meets every edge of a cellar whose walls stand across the plot's edge", () => {
+    expect(
+      unclosed(modelOf(overCellar({ rect: [0, 0, 12, 12] }, [0, 2]))),
+    ).toEqual([]);
+  });
+
+  test("meets every edge of a cellar on a plot with a curved edge, at both levels of detail", () => {
+    const model = modelOf(
+      overCellar(
+        {
+          points: [
+            [0, 0],
+            [12, 0],
+            [12, 12, 6],
+            [0, 12],
+          ],
+        },
+        [3.5, 4],
+      ),
+    );
+    expect(unclosed(model)).toEqual([]);
+    const reduced = layOutAsFarAsBuilt(model, "reduced").layout;
+    expect(shellGaps(buildLayout(reduced, bare))).toEqual([]);
+  });
+
+  const square = { rect: [0, 0, 12, 12] };
+  const plotWall = (path: number[][], base?: number, thickness = 0.4) => ({
+    pw: {
+      path,
+      construction: "masonry.rubble",
+      thickness,
+      top: 2,
+      base,
+    },
+  });
+
+  test("meets every edge of a wall close beside the plot's edge, inside or out", () => {
+    // Faces 1 cm beyond the edge and within it, and walls 5 mm and 1.5 cm across it.
+    for (const x of [-0.21, 0.21, -0.195, 0.185]) {
+      const walls = plotWall(
+        [
+          [x, 1],
+          [x, 10],
+        ],
+        -1,
+      );
+      expect(unclosed(modelOf(overCellar(square, [3, 3], { walls })))).toEqual(
+        [],
+      );
+    }
+  });
+
+  test("meets every edge of a thin wall that stands across the plot's edge", () => {
+    for (const x of [0, 0.01]) {
+      const walls = plotWall(
+        [
+          [x, 1],
+          [x, 10],
+        ],
+        -1,
+        0.03,
+      );
+      expect(unclosed(modelOf(overCellar(square, [3, 3], { walls })))).toEqual(
+        [],
+      );
+    }
+  });
+
+  test("meets every edge of a wall on the ground that runs out across the plot's edge", () => {
+    const walls = plotWall([
+      [-2, 1],
+      [2, 1],
+    ]);
+    expect(unclosed(modelOf(overCellar(square, [3, 3], { walls })))).toEqual(
+      [],
+    );
+  });
+
+  test("meets every edge of a wall whose path lies on the plot's edge", () => {
+    for (const base of [undefined, -1]) {
+      const walls = plotWall(
+        [
+          [0, 1],
+          [0, 10],
+        ],
+        base,
+      );
+      expect(unclosed(modelOf(overCellar(square, [3, 3], { walls })))).toEqual(
+        [],
+      );
+    }
+  });
+
+  test("meets every edge of a cellar with an open edge on the plot's edge", () => {
+    const cellar = { edges: [null, null, null, "open"] };
+    expect(unclosed(modelOf(overCellar(square, [0, 3], { cellar })))).toEqual(
+      [],
+    );
+  });
+
+  test("meets every edge of a thin wall that stands over an open edge on the plot's edge", () => {
+    const cellar = { edges: [null, null, null, "open"] };
+    for (const type of ["frame-3", "frame-5"]) {
+      const room = { edges: [null, null, null, type] };
+      expect(
+        unclosed(modelOf(overCellar(square, [0, 3], { cellar, room }))),
+      ).toEqual([]);
+    }
+  });
+});
+
+describe("a cellar with an open edge on the plot's edge", () => {
+  const layout = layOut(
+    modelOf(
+      overCellar({ rect: [0, 0, 12, 12] }, [0, 3], {
+        cellar: { edges: [null, null, null, "open"] },
+      }),
+    ),
+    "full",
+  );
+
+  test("is enclosed, with the earth beyond the edge", () => {
+    expect(
+      layout.pieces
+        .filter((p) => p.feature === "cellar")
+        .every((p) => p.side === "inside"),
+    ).toBe(true);
+  });
+
+  test("is closed across the edge by the earth, facing into the cellar and out of the plot", () => {
+    const across = (side: string, x: number) =>
+      faces(layout, (p) => p.part === "earth" && p.side === side).filter(
+        (f) =>
+          Math.abs(f.normal[0] - x) < 1e-6 &&
+          f.corners.every(
+            (c) =>
+              c[1] > 3.25 - 1e-6 && c[1] < 6.75 + 1e-6 && c[2] > -2.5 - 1e-6,
+          ),
+      );
+    // The cellar is 3.5 m wide between its walls, from its floor at −2.5 to its ceiling at −0.3.
+    expect(total(across("inside", 1))).toBeCloseTo(3.5 * 2.2, 4);
+    expect(total(across("outside", -1))).toBeCloseTo(3.5 * 2.2, 4);
+  });
+});
+
+describe("dividing faces at the plot's edge", () => {
+  test("divides a wall's faces only below the ground", () => {
+    const layout = layOut(
+      modelOf(
+        overCellar({ rect: [0, 0, 12, 12] }, [3, 3], {
+          walls: {
+            pw: {
+              path: [
+                [-2, 1],
+                [2, 1],
+              ],
+              construction: "masonry.rubble",
+              thickness: 0.4,
+              top: 2,
+              base: -1,
+            },
+          },
+        }),
+      ),
+      "full",
+    );
+    // The wall's faces cross the plot's edge at x 0, from its foot at −1 to its top at 2.
+    const corners = faces(layout, (p) => p.feature === "pw")
+      .filter((f) => Math.abs(f.normal[1]) > 0.99)
+      .flatMap((f) => f.corners);
+    const onEdge = (c: Vec3) => Math.abs(c[0]) < 1e-6;
+    expect(corners.some((c) => onEdge(c) && c[2] < -1e-6)).toBe(true);
+    expect(corners.filter((c) => onEdge(c) && c[2] > 1e-6)).toEqual([]);
+  });
+});
+
+describe("a wall on the ground beyond the plot's edge", () => {
+  test("has its foot beyond the edge, facing down", () => {
+    const layout = layOut(
+      modelOf(
+        overCellar({ rect: [0, 0, 12, 12] }, [3, 3], {
+          walls: {
+            pw: {
+              path: [
+                [-2, 1],
+                [2, 1],
+              ],
+              construction: "masonry.rubble",
+              thickness: 0.4,
+              top: 2,
+            },
+          },
+        }),
+      ),
+      "full",
+    );
+    const foot = faces(layout, (p) => p.feature === "pw").filter(
+      (f) => f.normal[2] < -0.99,
+    );
+    // The foot beyond the edge runs from x −2 to 0, and is 0.4 m wide.
+    expect(total(foot)).toBeCloseTo(2 * 0.4, 4);
+  });
+});
+
+describe("the earth", () => {
+  const earth = (layout: Layout) => faces(layout, (p) => p.part === "earth");
+
+  test("stands under the plot's outline, a metre below the lowest underside", () => {
+    const layout = layOut(
+      modelOf(overCellar({ rect: [0, 0, 12, 12] }, [3, 3])),
+      "full",
+    );
+    const all = earth(layout);
+    const bottom = all.filter((f) => f.normal[2] < -0.99);
+    // The cellar's floor is at −2.5, and its slab under it the default 0.3 m thick.
+    for (const f of bottom) {
+      for (const c of f.corners) expect(c[2]).toBeCloseTo(-3.8, 5);
+    }
+    expect(total(bottom)).toBeCloseTo(144, 4);
+    const sides = all.filter((f) => Math.abs(f.normal[2]) < 1e-6);
+    expect(total(sides)).toBeCloseTo(4 * 12 * 3.8, 4);
+    for (const f of sides) {
+      const [x, y] = f.corners.reduce<[number, number]>(
+        (s, c) => [s[0] + c[0] / 3, s[1] + c[1] / 3],
+        [0, 0],
+      );
+      // Each side faces out of the plot.
+      expect(f.normal[0] * (x - 6) + f.normal[1] * (y - 6)).toBeGreaterThan(0);
+    }
+    const pieces = layout.pieces.filter((p) => p.part === "earth");
+    expect(pieces.length).toBeGreaterThan(0);
+    for (const p of pieces) {
+      expect(p).toMatchObject({
+        feature: "over-cellar",
+        material: "earth",
+        side: "outside",
+      });
+    }
+  });
+
+  test("lies a metre under the slab of a building with no cellar", () => {
+    const bottom = earth(layOut(modelOf(jettied), "full")).filter(
+      (f) => f.normal[2] < -0.99,
+    );
+    expect(bottom.length).toBeGreaterThan(0);
+    for (const f of bottom) {
+      for (const c of f.corners) expect(c[2]).toBeCloseTo(-1.3, 5);
+    }
+  });
+
+  test("gives way to the walls that stand across the plot's edge", () => {
+    const layout = layOut(
+      modelOf(overCellar({ rect: [0, 0, 12, 12] }, [0, 2])),
+      "full",
+    );
+    // The west wall stands from x −0.25 to 0.25, so the earth's west side has a notch where it
+    // passes through, and the wall's face beyond the plot shows down to its foot.
+    const west = earth(layout).filter((f) => f.normal[0] < -0.99);
+    const inWall = west.filter((f) =>
+      f.corners.every(
+        (c) => c[1] > 1.75 + 1e-6 && c[1] < 6.25 - 1e-6 && c[2] > -2.8 + 1e-6,
+      ),
+    );
+    expect(inWall).toEqual([]);
+    const beyond = faces(
+      layout,
+      (p) => p.part === "wall" && p.side === "outside",
+    ).filter(
+      (f) =>
+        f.normal[0] < -0.99 &&
+        f.corners.every((c) => Math.abs(c[0] + 0.25) < 1e-6 && c[2] < 1e-6),
+    );
+    expect(total(beyond)).toBeGreaterThan(0);
+  });
+
+  test("lays its texture coordinates out in metres, along and up its sides and by plan on its bottom", () => {
+    const layout = layOut(modelOf(jettied), "full");
+    const buffer = layout.buffers.earth as Layout["buffers"][string];
+    for (const piece of layout.pieces.filter((p) => p.part === "earth")) {
+      for (let i = piece.start; i < piece.start + piece.count; i++) {
+        const v = buffer.indices[i] as number;
+        const [x, y, z] = [0, 1, 2].map(
+          (k) => buffer.positions[3 * v + k] as number,
+        ) as Vec3;
+        const [nx, ny] = [0, 1].map(
+          (k) => buffer.normals[3 * v + k] as number,
+        ) as [number, number];
+        const uv = [buffer.uvs[2 * v], buffer.uvs[2 * v + 1]];
+        if (Math.abs(nx) + Math.abs(ny) < 1e-6) {
+          expect(uv[0]).toBeCloseTo(x, 5);
+          expect(uv[1]).toBeCloseTo(y, 5);
+        } else {
+          expect(uv[0]).toBeCloseTo(-ny * x + nx * y, 4);
+          expect(uv[1]).toBeCloseTo(z, 5);
+        }
+      }
+    }
   });
 });
 
