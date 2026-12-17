@@ -14,10 +14,11 @@ A building file is JSON. It passes through these stages:
 
 A scene file is a second input, which the builder and the export do not use. It places figures and saved cameras in a building and may set the time of day, for the viewer and the stills command to draw.
 
-Four commands run the pipeline:
+Five commands run the pipeline:
 
 - `precinct validate` reports a file's findings.
 - `precinct build` writes the exported model.
+- `precinct plan` writes a plan of each level.
 - `precinct serve` serves the viewer.
 - `precinct render` writes a scene's stills.
 
@@ -160,6 +161,12 @@ The viewer draws a scene's figures and can take up its saved cameras. It reloads
 
 The stills command renders each of a scene's saved cameras to an image file, so a scene can be read without opening the viewer.
 
+## Plans
+
+A plan of a level is a horizontal section of the plot at a fixed height above the level, drawn as SVG. It shows the spaces the section passes through, with their names; the walls, junction fills and masses it cuts; the openings it passes through, marked by what fills them; and the stairs that serve the level. A straight wall whose top or base varies along its length, as under a gable, is drawn only where it stands at the section's height.
+
+A plan is drawn from the building model and the bodies of its walls, without the layout or a look, so any file that validates can be drawn, including one with features the layout does not build yet. `precinct plan` writes one file for each level of the plot, of each building and of each wing.
+
 ## Light
 
 A room is lit mostly by light that has bounced off its walls and floor. Precinct works that light out ahead of time, by baking, and not as each frame is drawn. Baking suits a building because the building and its furniture never move.
@@ -172,7 +179,7 @@ A room is lit mostly by light that has bounced off its walls and floor. Precinct
 
 ## Dependencies
 
-The core library holds parsing, validation, the builder, the look interface, the plain look and the glTF writer. Two rules govern it:
+The core library holds parsing, validation, the builder, the look interface, the plain look, the plans and the glTF writer. Two rules govern it:
 
 * It has no dependence on Three.js. The builder's output is plain buffers and records, and the glTF writer is Precinct's own.
 * It loads in a browser page and in a worker as well as under Bun, so it does not rely on a file system. Reading and writing files is the commands' work.

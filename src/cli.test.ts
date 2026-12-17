@@ -174,6 +174,7 @@ describe("precinct validate", () => {
     [["build", "a.building.json"]],
     [["build", "a.building.json", "--out"]],
     [["build", "a.building.json", "--to", "out"]],
+    [["plan", "a.building.json"]],
     [["validate"]],
     [["validate", "a", "b"]],
   ])("prints usage and exits 2 for %p", async (args) => {
@@ -181,6 +182,7 @@ describe("precinct validate", () => {
     expect(stderr.trim().split("\n")).toEqual([
       "Usage: precinct validate <file>",
       "       precinct build <file> --out <folder>",
+      "       precinct plan <file> --out <folder>",
     ]);
     expect(code).toBe(2);
   });
@@ -247,6 +249,41 @@ describe("precinct build", () => {
     );
     expect(stderr).toStartWith("Cannot read ");
     expect(code).toBe(2);
+  });
+});
+
+describe("precinct plan", () => {
+  test("writes a plan of each level, named for the file, the holder and the level", async () => {
+    const folder = join(scratch, "plans");
+    const { stdout, code } = await run(
+      "plan",
+      "examples/house.building.json",
+      "--out",
+      folder,
+    );
+    const names = [
+      "town-house.street",
+      "house.basement",
+      "house.ground",
+      "house.first",
+      "house.eaves",
+    ].map((n) => join(folder, `house.${n}.svg`));
+    expect(stdout.trim().split("\n")).toEqual(names.map((n) => `Wrote ${n}`));
+    expect(code).toBe(0);
+    expect(await Bun.file(names[2] as string).text()).toContain(">hall</text>");
+  });
+
+  test("prints the findings of an invalid file and exits 1", async () => {
+    const file = scratchFile(
+      "invalid-plan.building.json",
+      JSON.stringify({ version: 1, id: "bad", extra: true }),
+    );
+    const { stdout, code } = await run("plan", file, "--out", scratch);
+    expect(stdout.trim().split("\n")).toEqual([
+      '/: missing required member "plot"',
+      "/extra: unknown member",
+    ]);
+    expect(code).toBe(1);
   });
 });
 
@@ -384,6 +421,7 @@ describe("main", () => {
     expect(err).toEqual([
       "Usage: precinct validate <file>",
       "       precinct build <file> --out <folder>",
+      "       precinct plan <file> --out <folder>",
     ]);
     expect(code).toBe(2);
   });
