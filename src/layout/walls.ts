@@ -45,6 +45,8 @@ export function mappingFor(normal: Vec3): Mapping {
 interface Maker {
   buffer: string;
   feature: Id;
+  /** The part a side is written as: a party wall's far face is `party`, any other side `wall`. */
+  part?: "party";
 }
 
 /** A face on a vertical plane, in the plane's coordinates: u along it, and z. */
@@ -126,9 +128,14 @@ interface Level {
 class Gathered {
   readonly planes = new Planes();
   readonly levels = new Map<number, Level>();
-  /** The far faces of party walls, which are not made: by plane and facing, with their range along it. */
-  readonly party: { plane: Plane; facing: 1 | -1; from: number; to: number }[] =
-    [];
+  /** The far faces of party walls: by wall, plane and facing, with their range along the plane. */
+  readonly party: {
+    feature: Id;
+    plane: Plane;
+    facing: 1 | -1;
+    from: number;
+    to: number;
+  }[] = [];
 
   level(z: number): Level {
     const key = Math.round(z * 1e6);
@@ -147,17 +154,14 @@ class Gathered {
     const { plane, facing } = found;
     const ua = uOf(plane, a);
     const ub = uOf(plane, b);
-    if (
-      this.party.some(
-        (p) =>
-          p.plane === plane &&
-          p.facing === facing &&
-          Math.min(ua, ub) < p.to - 1e-6 &&
-          Math.max(ua, ub) > p.from + 1e-6,
-      )
-    ) {
-      return;
-    }
+    const far = this.party.some(
+      (p) =>
+        p.feature === maker.feature &&
+        p.plane === plane &&
+        p.facing === facing &&
+        Math.min(ua, ub) > p.from - 1e-6 &&
+        Math.max(ua, ub) < p.to + 1e-6,
+    );
     const samples = heights(a, b);
     if (samples.every((s) => s.top - s.base <= 1e-9)) return;
     const u = (w: number) => ua + (ub - ua) * w;
@@ -167,7 +171,11 @@ class Gathered {
         .reverse()
         .map((s): Point => [u(s.at), Math.max(s.top, s.base)]),
     ];
-    plane.faces.push({ ring: dedupe(ring), facing, maker });
+    plane.faces.push({
+      ring: dedupe(ring),
+      facing,
+      maker: far ? { ...maker, part: "party" } : maker,
+    });
   }
 }
 
@@ -440,7 +448,7 @@ export function makeWalls(
   const { bodies } = context;
   const gathered = new Gathered();
   const built = builtBodies(context);
-  // The far faces of party walls go first, so the sides on them are left out.
+  // The far faces of party walls go first, so the sides on them are written as such.
   for (const { body } of built) {
     const stands =
       bodies.walls.stretches[body.stretch]?.bands[body.band]?.stands;
@@ -457,12 +465,12 @@ export function makeWalls(
       if (found === undefined) continue;
       const ua = uOf(found.plane, a);
       const ub = uOf(found.plane, b);
-      const reach = body.thickness * 2;
       gathered.party.push({
+        feature: body.name,
         plane: found.plane,
         facing: found.facing,
-        from: Math.min(ua, ub) - reach,
-        to: Math.max(ua, ub) + reach,
+        from: Math.min(ua, ub),
+        to: Math.max(ua, ub),
       });
     }
   }
@@ -683,7 +691,7 @@ function writePlane(context: Context, shell: Shell, plane: Plane): void {
       {
         buffer: first.maker.buffer,
         feature: first.maker.feature,
-        part: "wall",
+        part: first.maker.part ?? "wall",
         side: mark,
       },
       face.triangles.map(

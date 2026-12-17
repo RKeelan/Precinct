@@ -521,6 +521,7 @@ A piece is a run of triangles in one material's buffer: `count` indices starting
 The shell's parts belong to these features:
 
 - `wall`: the wall, by its identifier or its derived name, or the shaft whose barrier it is.
+- `party`: the party wall whose far face it is.
 - `reveal`: the opening whose hole it lines, or the bay of an arcade.
 - `floor`: the space, or the floor area, whose floor it is.
 - `area`: the floor area whose sides they are.

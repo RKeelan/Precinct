@@ -22,6 +22,7 @@ import type { BuildingModel } from "../model/types.ts";
 import { build, buildLayout } from "./build.ts";
 import { layOut, layOutAsFarAsBuilt, UnbuiltError } from "./index.ts";
 import { seedOf } from "./placements.ts";
+import { shellGaps } from "./test-closure.ts";
 
 function modelOf(json: unknown): BuildingModel {
   const parsed = parseBuilding(json);
@@ -208,6 +209,67 @@ describe("the house's shell", () => {
       (p) => p.feature === "front-chamber" && p.part === "floor",
     );
     expect(chamber.every((p) => p.side === "inside")).toBe(true);
+  });
+
+  test("is closed, with a far face on each party wall", () => {
+    const bare: Look = {
+      interface: 1,
+      name: "Bare",
+      materials: {
+        masonry: { colour: [0.5, 0.5, 0.5] },
+        earth: { colour: [0.3, 0.2, 0.1] },
+      },
+      kinds: {},
+    };
+    expect(shellGaps(houseModel, buildLayout(houseLayout, bare))).toEqual([]);
+    // The party walls' far faces lie in the planes x = 0 and x = 6, the plot's sides, above ground.
+    const party = houseLayout.pieces.filter((p) => p.part === "party");
+    expect(new Set(party.map((p) => p.feature))).toEqual(
+      new Set([
+        "hall:1",
+        "hall:3",
+        "kitchen:1",
+        "kitchen:3",
+        "front-chamber:1",
+        "front-chamber:3",
+        "back-chamber:1",
+        "back-chamber:3",
+      ]),
+    );
+    expect(party.every((p) => p.side === "outside")).toBe(true);
+    const faces = area(houseLayout, (piece) => piece.part === "party");
+    const outward = area(
+      houseLayout,
+      (piece, normal, corners) =>
+        piece.part === "party" &&
+        (facing(normal, [-1, 0, 0]) || facing(normal, [1, 0, 0])) &&
+        corners.every((c) => near(c[0], 0) || near(c[0], 6)),
+    );
+    expect(outward).toBeCloseTo(faces, 6);
+    expect(faces).toBeGreaterThan(0);
+  });
+
+  test("leaves out the ground where masonry's top is at ground level", () => {
+    // Where the yard wall meets the back wall, the junction's fill below ground level reaches up to
+    // it beside the yard wall, from x 5.95 to 6 and y 8.75 to 9.
+    const p: [number, number] = [5.975, 8.875];
+    const holds = ([a, b, c]: [Vec3, Vec3, Vec3]) => {
+      const side = (u: Vec3, v: Vec3) =>
+        (v[0] - u[0]) * (p[1] - u[1]) - (v[1] - u[1]) * (p[0] - u[0]);
+      const s = [side(a, b), side(b, c), side(c, a)];
+      return s.every((x) => x >= 0) || s.every((x) => x <= 0);
+    };
+    const at = (part: string) =>
+      area(
+        houseLayout,
+        (piece, normal, corners) =>
+          piece.part === part &&
+          facing(normal, [0, 0, 1]) &&
+          corners.every((c) => near(c[2], 0)) &&
+          holds(corners),
+      );
+    expect(at("ground")).toBe(0);
+    expect(at("wall")).toBeGreaterThan(0);
   });
 
   test("lays the shell's texture coordinates out in metres", () => {

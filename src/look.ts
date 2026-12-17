@@ -323,6 +323,7 @@ export interface MeshData {
 /** A part of the shell, which the builder makes itself. */
 export type ShellPart =
   | "wall"
+  | "party"
   | "reveal"
   | "floor"
   | "area"
