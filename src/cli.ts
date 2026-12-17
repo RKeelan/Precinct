@@ -7,6 +7,8 @@ import type { Finding } from "./findings.ts";
 import { parseBuilding, parseScene } from "./format/parse.ts";
 import { checkBodies } from "./bodies/derive.ts";
 import { writeGltf } from "./gltf/index.ts";
+import type { BuildingModel } from "./model/types.ts";
+import { drawPlans } from "./plan/index.ts";
 import { build } from "./layout/build.ts";
 import { UnbuiltError } from "./layout/index.ts";
 import plain from "./looks/plain/index.ts";
@@ -16,6 +18,7 @@ import { deriveResolvedWalls } from "./walls/derive.ts";
 const usage = [
   "Usage: precinct validate <file>",
   "       precinct build <file> --out <folder>",
+  "       precinct plan <file> --out <folder>",
 ];
 
 /** Runs the command with the given arguments and returns its exit code. */
@@ -25,10 +28,11 @@ export async function main(
   err: (line: string) => void = console.error,
 ): Promise<number> {
   const [command, file, ...rest] = args;
-  if (command === "build" && file !== undefined) {
+  if ((command === "build" || command === "plan") && file !== undefined) {
     const [flag, folder, ...extra] = rest;
     if (flag === "--out" && folder !== undefined && extra.length === 0) {
-      return buildFile(file, folder, out, err);
+      const write = command === "build" ? buildFile : planFile;
+      return write(file, folder, out, err);
     }
   }
   if (command !== "validate" || file === undefined || rest.length > 0) {
@@ -55,16 +59,15 @@ export async function main(
 }
 
 /**
- * Builds a building file with the plain look at full detail and writes it to `folder` as a binary
- * glTF file named for the building file. Returns 1, with the findings or what is not built, when
- * the file cannot be built.
+ * Reads a building file and resolves it, or prints why it cannot be and returns the exit code: 2
+ * where the file cannot be read or is not named as a building file, and 1, with its findings,
+ * where it is not consistent.
  */
-async function buildFile(
+async function readModel(
   file: string,
-  folder: string,
   out: (line: string) => void,
   err: (line: string) => void,
-): Promise<number> {
+): Promise<BuildingModel | number> {
   if (!file.endsWith(".building.json")) {
     err("The file name must end in .building.json");
     return 2;
@@ -85,9 +88,25 @@ async function buildFile(
   }
   const parsed = parseBuilding(text);
   if (!parsed.ok) return 1;
+  return resolve(parsed.file).building;
+}
+
+/**
+ * Builds a building file with the plain look at full detail and writes it to `folder` as a binary
+ * glTF file named for the building file. Returns 1, with the findings or what is not built, when
+ * the file cannot be built.
+ */
+async function buildFile(
+  file: string,
+  folder: string,
+  out: (line: string) => void,
+  err: (line: string) => void,
+): Promise<number> {
+  const building = await readModel(file, out, err);
+  if (typeof building === "number") return building;
   let bytes: Uint8Array;
   try {
-    const model = build(resolve(parsed.file).building, plain, "full");
+    const model = build(building, plain, "full");
     for (const { feature, kind } of model.missing) {
       out(`Missing kind ${kind} (${feature})`);
     }
@@ -101,6 +120,33 @@ async function buildFile(
   mkdirSync(folder, { recursive: true });
   await Bun.write(path, bytes);
   out(`Wrote ${path}`);
+  return 0;
+}
+
+/**
+ * Draws the plan of each level of a building file and writes each to `folder` as an SVG file
+ * named for the building file, the plot, building or wing, and the level.
+ */
+async function planFile(
+  file: string,
+  folder: string,
+  out: (line: string) => void,
+  err: (line: string) => void,
+): Promise<number> {
+  const building = await readModel(file, out, err);
+  if (typeof building === "number") return building;
+  const name = basename(file, ".building.json");
+  const plans = drawPlans(building);
+  if (plans.length === 0) {
+    out("No level's section passes through a space, wall or mass");
+    return 0;
+  }
+  mkdirSync(folder, { recursive: true });
+  for (const plan of plans) {
+    const path = join(folder, `${name}.${plan.holder}.${plan.level}.svg`);
+    await Bun.write(path, plan.svg);
+    out(`Wrote ${path}`);
+  }
   return 0;
 }
 
