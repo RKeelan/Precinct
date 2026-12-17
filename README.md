@@ -14,5 +14,8 @@ See [docs/Design.md](docs/Design.md) for the design.
 - `bun check`—type check
 - `bun test`—run the tests, failing below 75% coverage
 - `bun run build`—build the package into `dist/`
+- `bun src/cli.ts serve <file>`—serve the viewer for a building file at `http://localhost:8080/`, rebuilding the model each time the file changes; `--port <n>` changes the port, and `--host 0.0.0.0` lets a phone on the same network open it at one of the addresses it prints
+
+The library is the package at the root of the repository. The viewer, which draws a building with Three.js, is the package `precinct-viewer` in `packages/viewer`.
 
 See [docs/releasing.md](docs/releasing.md) for how to cut a release and how to depend on one.

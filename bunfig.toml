@@ -1,5 +1,7 @@
 [install]
 exact = true
+# Workspace packages are linked into the root node_modules, where `precinct serve` finds the viewer.
+linker = "hoisted"
 
 [test]
 preload = ["./scripts/generate-validators.ts"]

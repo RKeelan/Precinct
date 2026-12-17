@@ -2,7 +2,8 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkerFor, formatFinding, main } from "./cli.ts";
+import { addressesOf, checkerFor, main } from "./cli.ts";
+import { formatFinding } from "./findings.ts";
 
 const root = join(import.meta.dir, "..");
 const cli = join(import.meta.dir, "cli.ts");
@@ -177,12 +178,15 @@ describe("precinct validate", () => {
     [["plan", "a.building.json"]],
     [["validate"]],
     [["validate", "a", "b"]],
+    [["serve"]],
+    [["serve", "a.building.json", "--port"]],
   ])("prints usage and exits 2 for %p", async (args) => {
     const { stderr, code } = await run(...args);
     expect(stderr.trim().split("\n")).toEqual([
       "Usage: precinct validate <file>",
       "       precinct build <file> --out <folder>",
       "       precinct plan <file> --out <folder>",
+      "       precinct serve <file> [--host <address>] [--port <n>]",
     ]);
     expect(code).toBe(2);
   });
@@ -417,14 +421,134 @@ describe("main", () => {
   });
 
   test("returns 2 for an unknown command", async () => {
-    const { err, code } = await runMain("serve");
+    const { err, code } = await runMain("unknown");
     expect(err).toEqual([
       "Usage: precinct validate <file>",
       "       precinct build <file> --out <folder>",
       "       precinct plan <file> --out <folder>",
+      "       precinct serve <file> [--host <address>] [--port <n>]",
     ]);
     expect(code).toBe(2);
   });
+
+  for (const options of [
+    [],
+    ["--port"],
+    ["--port", "eighty"],
+    ["--port", "65536"],
+    ["--port", "1", "--port", "2"],
+    ["--host", "a", "--host", "b"],
+    ["--out", "x"],
+  ]) {
+    test(`returns 2 for serve ${options.join(" ")}`.trimEnd(), async () => {
+      const args = [
+        "serve",
+        ...(options.length > 0 ? ["a.building.json"] : []),
+      ];
+      const { err, code } = await runMain(...args, ...options);
+      expect(err[0]).toBe("Usage: precinct validate <file>");
+      expect(code).toBe(2);
+    });
+  }
+
+  test("returns 2 when the viewer cannot listen on its port", async () => {
+    const taken = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => new Response(),
+    });
+    try {
+      const { err, code } = await runMain(
+        "serve",
+        join(root, "examples", "house.building.json"),
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(taken.port),
+      );
+      expect(err).toHaveLength(1);
+      expect(err[0]).toStartWith("Cannot serve: ");
+      expect(code).toBe(2);
+    } finally {
+      await taken.stop(true);
+    }
+  });
+
+  test("returns 2 for serving a file that is not a building file", async () => {
+    const { err, code } = await runMain("serve", "a.scene.json");
+    expect(err).toEqual(["The file name must end in .building.json"]);
+    expect(code).toBe(2);
+  });
+});
+
+describe("precinct serve", () => {
+  test("serves the viewer for a building file until it is stopped", async () => {
+    const child = Bun.spawn(
+      [
+        "bun",
+        cli,
+        "serve",
+        "examples/house.building.json",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "0",
+      ],
+      { cwd: root, stdout: "pipe", stderr: "pipe" },
+    );
+    try {
+      const reader = child.stdout
+        .pipeThrough(new TextDecoderStream())
+        .getReader();
+      let text = "";
+      let url: string | undefined;
+      while (url === undefined) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error(`precinct serve stopped: ${text}`);
+        text += value;
+        url = text.match(/ at (http:\/\/\S+)/)?.[1];
+      }
+      expect(text).toContain("Built house.building.json");
+      expect(text).toContain(
+        "Serving examples/house.building.json at http://127.0.0.1:",
+      );
+      const response = await fetch(new URL("/model.glb", url));
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("model/gltf-binary");
+    } finally {
+      child.kill();
+      await child.exited;
+    }
+  }, 30_000);
+});
+
+describe("addressesOf", () => {
+  const info = (address: string, family: string, internal = false) => ({
+    address,
+    family,
+    internal,
+  });
+  const interfaces = {
+    loopback: [info("127.0.0.1", "IPv4", true)],
+    ethernet: [info("192.168.1.20", "IPv4"), info("fe80::1", "IPv6")],
+    wifi: [info("10.0.0.5", "IPv4")],
+  };
+
+  test("gives the address of a server on one address", () => {
+    expect(addressesOf(new URL("http://localhost:8080/"), interfaces)).toEqual([
+      "http://localhost:8080/",
+    ]);
+  });
+
+  for (const host of ["0.0.0.0", "[::]"]) {
+    test(`gives localhost and the network addresses for ${host}`, () => {
+      expect(addressesOf(new URL(`http://${host}:8080/`), interfaces)).toEqual([
+        "http://localhost:8080/",
+        "http://192.168.1.20:8080/",
+        "http://10.0.0.5:8080/",
+      ]);
+    });
+  }
 });
 
 describe("checkerFor", () => {

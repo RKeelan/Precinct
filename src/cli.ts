@@ -2,10 +2,11 @@
 /** The `precinct` command. */
 
 import { mkdirSync } from "node:fs";
+import { networkInterfaces } from "node:os";
 import { basename, join } from "node:path";
-import type { Finding } from "./findings.ts";
+import { checkBuilding } from "./check.ts";
+import { type Finding, formatFinding } from "./findings.ts";
 import { parseBuilding, parseScene } from "./format/parse.ts";
-import { checkBodies } from "./bodies/derive.ts";
 import { writeGltf } from "./gltf/index.ts";
 import type { BuildingModel } from "./model/types.ts";
 import { drawPlans } from "./plan/index.ts";
@@ -13,12 +14,12 @@ import { build } from "./layout/build.ts";
 import { UnbuiltError } from "./layout/index.ts";
 import plain from "./looks/plain/index.ts";
 import { resolve } from "./model/resolve.ts";
-import { deriveResolvedWalls } from "./walls/derive.ts";
 
 const usage = [
   "Usage: precinct validate <file>",
   "       precinct build <file> --out <folder>",
   "       precinct plan <file> --out <folder>",
+  "       precinct serve <file> [--host <address>] [--port <n>]",
 ];
 
 /** Runs the command with the given arguments and returns its exit code. */
@@ -34,6 +35,10 @@ export async function main(
       const write = command === "build" ? buildFile : planFile;
       return write(file, folder, out, err);
     }
+  }
+  if (command === "serve" && file !== undefined) {
+    const options = serveOptions(rest);
+    if (options !== undefined) return serveFile(file, options, out, err);
   }
   if (command !== "validate" || file === undefined || rest.length > 0) {
     for (const line of usage) err(line);
@@ -150,6 +155,98 @@ async function planFile(
   return 0;
 }
 
+/** The options of `precinct serve`, or undefined when they are not valid. */
+function serveOptions(
+  args: string[],
+): { host?: string; port?: number } | undefined {
+  const options: { host?: string; port?: number } = {};
+  for (let i = 0; i < args.length; i += 2) {
+    const [flag, value] = [args[i], args[i + 1]];
+    if (value === undefined) return undefined;
+    if (flag === "--host" && options.host === undefined) {
+      options.host = value;
+    } else if (flag === "--port" && options.port === undefined) {
+      const port = Number(value);
+      if (!/^\d+$/.test(value) || port > 65535) return undefined;
+      options.port = port;
+    } else {
+      return undefined;
+    }
+  }
+  return options;
+}
+
+/** The viewer's module, which `precinct serve` loads only when it runs. */
+interface ViewerModule {
+  serve(
+    file: string,
+    options: { host?: string; port?: number; log?: (line: string) => void },
+  ): Promise<{ url: URL }>;
+}
+
+/** The viewer's package. The library does not depend on it, so it is loaded by name. */
+const viewerPackage = "precinct-viewer";
+
+/**
+ * Serves the viewer for a building file, which rebuilds the model each time the file changes. The
+ * server runs until the process ends. Returns 2 when the viewer's package cannot be found or the
+ * server cannot start.
+ */
+async function serveFile(
+  file: string,
+  options: { host?: string; port?: number },
+  out: (line: string) => void,
+  err: (line: string) => void,
+): Promise<number> {
+  if (!file.endsWith(".building.json")) {
+    err("The file name must end in .building.json");
+    return 2;
+  }
+  try {
+    Bun.resolveSync(viewerPackage, import.meta.dir);
+  } catch {
+    err(
+      `precinct serve needs the ${viewerPackage} package, which runs from the Precinct repository and is not yet released`,
+    );
+    return 2;
+  }
+  const viewer: ViewerModule = await import(viewerPackage);
+  let url: URL;
+  try {
+    ({ url } = await viewer.serve(file, { ...options, log: out }));
+  } catch (error) {
+    err(`Cannot serve: ${error instanceof Error ? error.message : error}`);
+    return 2;
+  }
+  out(`Serving ${file} at ${addressesOf(url, networkInterfaces()).join(", ")}`);
+  return 0;
+}
+
+/**
+ * The addresses at which a server listening at `url` can be opened. Where it listens on every
+ * address, these are `localhost` and the machine's IPv4 addresses on its networks, since a browser
+ * cannot open the wildcard address itself.
+ */
+export function addressesOf(
+  url: URL,
+  interfaces: Record<
+    string,
+    { address: string; family: string; internal: boolean }[] | undefined
+  >,
+): string[] {
+  if (url.hostname !== "0.0.0.0" && url.hostname !== "[::]") return [url.href];
+  const at = (host: string) => {
+    const address = new URL(url);
+    address.hostname = host;
+    return address.href;
+  };
+  const lan = Object.values(interfaces)
+    .flatMap((infos) => infos ?? [])
+    .filter((info) => info.family === "IPv4" && !info.internal)
+    .map((info) => at(info.address));
+  return [at("localhost"), ...lan];
+}
+
 /** The check for a file, chosen by the end of its name: a building file or a scene file. */
 export function checkerFor(
   name: string,
@@ -162,27 +259,6 @@ export function checkerFor(
     };
   }
   return undefined;
-}
-
-/** The findings of a building file: its schema errors, or once it matches its schema, its consistency errors. */
-function checkBuilding(text: string): Finding[] {
-  const parsed = parseBuilding(text);
-  if (!parsed.ok) return parsed.findings;
-  const resolved = resolve(parsed.file);
-  const derived = deriveResolvedWalls(resolved.building);
-  const walls = derived?.findings ?? [];
-  return [
-    ...(resolved.ok ? [] : resolved.findings),
-    ...walls,
-    ...(derived !== undefined && walls.length === 0
-      ? checkBodies(resolved.building, derived.walls)
-      : []),
-  ];
-}
-
-export function formatFinding({ path, message, feature }: Finding): string {
-  const where = path === undefined ? "" : `${path === "" ? "/" : path}: `;
-  return `${where}${message}${feature === undefined ? "" : ` (${feature})`}`;
 }
 
 if (import.meta.main) {
