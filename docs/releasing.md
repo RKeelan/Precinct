@@ -32,5 +32,6 @@ A project pins a release by the archive's URL:
 The package has these entry points:
 
 * `precinct` is `dist/index.js`, the library as one ES module for browsers and workers, with `dist/index.d.ts` for its types. It bundles what it uses, so a page without a bundler can load it directly, or through an import map that maps `precinct` to that file.
+* `precinct/looks/plain` is the plain look alone, `dist/looks/plain/index.js`, with its types. The library also exports it as `plainLook`.
 * `precinct/schema/building-v1.json` and `precinct/schema/scene-v1.json` are the JSON Schemas.
-* The `precinct` command, `dist/cli.js`, runs under Bun: `precinct validate <file>`.
+* The `precinct` command, `dist/cli.js`, runs under Bun: `precinct validate <file>` checks a building or scene file, and `precinct build <file> --out <folder>` writes a building as a binary glTF file with the plain look.
