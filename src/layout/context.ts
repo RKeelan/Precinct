@@ -10,7 +10,7 @@ import type { Layout as Bodies } from "../bodies/layout.ts";
 import { type Placed, placeAll } from "../bodies/opening-checks.ts";
 import { topAt } from "../bodies/interiors.ts";
 import { masonryAt } from "../bodies/spots.ts";
-import { lowest } from "../walls/profiles.ts";
+import { highest, lowest } from "../walls/profiles.ts";
 import { overlap, placePoint } from "../model/region.ts";
 import { type Edge, stationAt } from "../model/edges.ts";
 import { edgeToPlot } from "../model/frames.ts";
@@ -22,7 +22,7 @@ import { deriveWalls } from "../walls/derive.ts";
 import type { PlanSpace } from "../walls/plan.ts";
 import { ceilingBeneath } from "../walls/slabs.ts";
 import { type Lod, outlinePoints } from "./facet.ts";
-import { ringArea } from "./arrangement.ts";
+import { inRing, type Ring, ringArea } from "./arrangement.ts";
 
 /** Something the file uses that this layout does not build yet. */
 export interface Unbuilt {
@@ -41,6 +41,12 @@ export interface Context {
   lod: Lod;
   bodies: Bodies;
   placed: Placed[];
+  /** The plot's outline in its frame, anticlockwise, at the level of detail. */
+  plot: Ring;
+  /** The open edges of spaces that lie along the plot's outline below the ground. */
+  openSpans: OpenSpan[];
+  /** The height of the earth's bottom. */
+  bottom: number;
   /** The underside of each space's floor slab, in the plot's z. A space of the plot has none. */
   undersides: Map<Id, number>;
   /** The spaces that are enclosed: roofed, with no chain of joined spaces to the open air. */
@@ -62,6 +68,9 @@ export function contextOf(model: BuildingModel, lod: Lod): Context {
     lod,
     bodies,
     placed,
+    plot: plotRing(model, lod),
+    openSpans: [],
+    bottom: 0,
     undersides: undersidesOf(bodies),
     enclosed: new Set(),
     unbuilt(feature, what) {
@@ -72,8 +81,79 @@ export function contextOf(model: BuildingModel, lod: Lod): Context {
     },
     unbuilts,
   };
+  context.bottom = earthBottom(context);
+  context.openSpans = openSpansOf(context);
   context.enclosed = enclosedSpaces(context);
   return context;
+}
+
+/**
+ * An open edge of a space that lies along the plot's outline below the ground: from `a` to `b`, with
+ * the plot to its left, between the heights `low` and `high`. Beyond it, the earth closes the space.
+ */
+interface OpenSpan {
+  a: Point;
+  b: Point;
+  low: number;
+  high: number;
+}
+
+/**
+ * The open edges of spaces that lie along a straight part of the plot's outline below the ground,
+ * with a space on one side and none on the other.
+ */
+function openSpansOf(context: Context): OpenSpan[] {
+  const { plot } = context;
+  const spans: OpenSpan[] = [];
+  for (const stretch of context.bodies.walls.stretches) {
+    const { edge } = stretch;
+    if (edge.shape !== "segment") continue;
+    const side = plot.findIndex((a, i) => {
+      const b = plot[(i + 1) % plot.length] as Point;
+      return onSegment(edge.start, a, b) && onSegment(edge.end, a, b);
+    });
+    if (side < 0) continue;
+    const a = plot[side] as Point;
+    const b = plot[(side + 1) % plot.length] as Point;
+    // Run the span as the outline runs, with the plot to its left.
+    const forward =
+      (b[0] - a[0]) * (edge.end[0] - edge.start[0]) +
+        (b[1] - a[1]) * (edge.end[1] - edge.start[1]) >
+      0;
+    for (const band of stretch.bands) {
+      if (band.stands.is !== "open") continue;
+      if ((band.left === undefined) === (band.right === undefined)) continue;
+      const low = lowest(band.base);
+      const high = Math.min(band.top === undefined ? 0 : highest(band.top), 0);
+      if (!(high - low > 1e-6)) continue;
+      spans.push({
+        a: forward ? edge.start : edge.end,
+        b: forward ? edge.end : edge.start,
+        low,
+        high,
+      });
+    }
+  }
+  return spans;
+}
+
+/** Whether a point lies on the segment from `a` to `b`. */
+function onSegment(p: Point, a: Point, b: Point): boolean {
+  const d: Point = [b[0] - a[0], b[1] - a[1]];
+  const length = Math.hypot(d[0], d[1]);
+  if (length <= 1e-9) return false;
+  const t = ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / length;
+  const off = Math.abs((p[0] - a[0]) * d[1] - (p[1] - a[1]) * d[0]) / length;
+  return off <= 1e-6 && t >= -1e-6 && t <= length + 1e-6;
+}
+
+/** The plot's outline in its frame, anticlockwise. */
+function plotRing(model: BuildingModel, lod: Lod): Ring {
+  const ring = outlinePoints(
+    model.plot.outline.edges.map((e) => edgeToPlot(model.plot.frame, e)),
+    lod,
+  );
+  return ringArea(ring) < 0 ? ring.reverse() : ring;
 }
 
 /** The underside of the floor slab of each space of a building. */
@@ -164,7 +244,7 @@ function enclosedSpaces(context: Context): Set<Id> {
         stretch.edge.length / 2,
       );
       const away = scale(left(tangent), l === undefined ? 0.01 : -0.01);
-      const found = beyond(context, add(point, away), base + 0.01);
+      const found = beyond(context, add(point, away), base + 0.01, point);
       if (found.is === "hidden") continue;
       join(one, found.is === "space" ? found.space.id : air);
     }
@@ -178,9 +258,17 @@ function enclosedSpaces(context: Context): Set<Id> {
 
 /**
  * What lies at a point and height, seen from a face: a space whose extent holds it, the open air,
- * or something that hides the face there, such as a slab, masonry or the ground.
+ * or something that hides the face there, such as a slab, masonry or the earth. Beyond the plot's
+ * outline is the open air, but for the earth that closes a space's open edge on the outline below
+ * the ground, which a vertical face meets where `from`, the point on the face that `p` is probed
+ * from, lies on the edge.
  */
-export function beyond(context: Context, p: Point, z: number): Beyond {
+export function beyond(
+  context: Context,
+  p: Point,
+  z: number,
+  from?: Point,
+): Beyond {
   const { plan } = context.bodies;
   for (const range of masonryAt(context.bodies, p)) {
     if (range[0] < z - 1e-6 && z < range[1] - 1e-6) return { is: "hidden" };
@@ -207,7 +295,103 @@ export function beyond(context: Context, p: Point, z: number): Beyond {
       ? { is: "hidden" }
       : { is: "space", space: open, side: markOf(context, open.id) };
   }
-  return z < 0 ? { is: "hidden" } : { is: "air" };
+  if (!(z < 0)) return { is: "air" };
+  if (inRing(p, context.plot)) return { is: "hidden" };
+  // Beyond the plot's outline, the earth closes a space's open edge on the outline.
+  if (from !== undefined && acrossOpenSpan(context, p, z, from)) {
+    return { is: "hidden" };
+  }
+  return { is: "air" };
+}
+
+/**
+ * Whether a face at `from` looks across one of the open edges along the plot's outline to `p`
+ * beyond it. The earth that closes the edge is a face on the outline, so only a face that lies on
+ * the edge meets it; anything further out, such as the foot of masonry beyond the plot, sees the
+ * open air.
+ */
+function acrossOpenSpan(
+  context: Context,
+  p: Point,
+  z: number,
+  from: Point,
+): boolean {
+  return context.openSpans.some(({ a, b, low, high }) => {
+    const d: Point = [b[0] - a[0], b[1] - a[1]];
+    const length = Math.hypot(d[0], d[1]);
+    const t = ((from[0] - a[0]) * d[0] + (from[1] - a[1]) * d[1]) / length;
+    const off = ((from[0] - a[0]) * d[1] - (from[1] - a[1]) * d[0]) / length;
+    // Beyond the plot is to the right of the span.
+    const out = ((p[0] - a[0]) * d[1] - (p[1] - a[1]) * d[0]) / length;
+    if (!(
+      Math.abs(off) <= 1e-6 &&
+      t > 1e-6 &&
+      t < length - 1e-6 &&
+      out > 0 &&
+      z > low - 1e-6 &&
+      z < high + 1e-6
+    )) {
+      return false;
+    }
+    // The earth closes the edge only where it is open: not across the walls at its ends.
+    const inward: Point = [
+      a[0] + (d[0] * t) / length - (d[1] / length) * 0.005,
+      a[1] + (d[1] * t) / length + (d[0] / length) * 0.005,
+    ];
+    return !inSolid(context, inward, z);
+  });
+}
+
+/** Whether a point lies in masonry: the body of a wall, the fill of a junction or a mass. */
+function inSolid(context: Context, p: Point, z: number): boolean {
+  const { bodies } = context;
+  const solid = masonryAt(bodies, p);
+  for (const fill of bodies.fills) {
+    if (holds(fill.outline, fill.box, p)) {
+      solid.push([fill.base, fill.top ?? Number.POSITIVE_INFINITY]);
+    }
+  }
+  return solid.some(([a, b]) => a <= z + 1e-6 && z <= b + 1e-6);
+}
+
+/** Whether a space has a floor of its own, rather than the plot's floor running on under it. */
+export function hasFloor(space: PlanSpace): boolean {
+  if (space.ofPlot) return true;
+  return !(Math.abs(space.floor) <= 1e-6 && space.space.surface === undefined);
+}
+
+/**
+ * Whether a point lies in the earth, or in a floor slab, which the earth meets with no face between
+ * them: below the ground and within the plot's outline, and in no masonry and no space.
+ */
+export function inEarth(context: Context, p: Point, z: number): boolean {
+  if (!(z < -1e-6) || !inRing(p, context.plot)) return false;
+  return !inSolid(context, p, z) && beyond(context, p, z).is === "hidden";
+}
+
+/** How far the earth's bottom lies below the lowest thing the buildings put below the ground. */
+export const EARTH_BELOW = 1;
+
+/**
+ * The height of the earth's bottom: `EARTH_BELOW` under the lowest foot of masonry, underside of a
+ * slab or floor below the ground, or under the ground where nothing lies below it.
+ */
+export function earthBottom(context: Context): number {
+  const { pieces, fills, plan } = context.bodies;
+  let lowest = 0;
+  for (const list of pieces) {
+    for (const piece of list) lowest = Math.min(lowest, piece.base);
+  }
+  for (const fill of fills) lowest = Math.min(lowest, fill.base);
+  for (const mass of plan.masses) lowest = Math.min(lowest, mass.bottom);
+  for (const space of plan.spaces) {
+    lowest = Math.min(lowest, space.floor);
+    for (const area of areasIn(space)) lowest = Math.min(lowest, area.floor);
+  }
+  for (const underside of context.undersides.values()) {
+    lowest = Math.min(lowest, underside);
+  }
+  return lowest - EARTH_BELOW;
 }
 
 /** A floor area of a space, in the plot's frame and z. */
@@ -256,8 +440,9 @@ export function markBeyond(
   context: Context,
   p: Point,
   z: number,
+  from?: Point,
 ): Side | undefined {
-  const found = beyond(context, p, z);
+  const found = beyond(context, p, z, from);
   if (found.is === "hidden") return undefined;
   return found.is === "space" ? found.side : "outside";
 }

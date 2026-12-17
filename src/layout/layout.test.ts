@@ -114,6 +114,7 @@ describe("the house's shell", () => {
       "ceiling",
       "construction:masonry.brick",
       "construction:timber-frame",
+      "earth",
       "surface:earth",
       "surface:stone.cobbles",
       "surface:stone.flags",
@@ -122,7 +123,8 @@ describe("the house's shell", () => {
   });
 
   test("cuts the front door and the hall window out of the front wall's face", () => {
-    // The face runs 6 m along the front and 2.75 m up to the first floor's band.
+    // The face runs 6 m along the front, on the plot's edge, and 2.8 m up from the cellar's ceiling
+    // at −0.05 to the first floor's band.
     const face = area(
       houseLayout,
       (piece, normal) =>
@@ -131,7 +133,7 @@ describe("the house's shell", () => {
         piece.side === "outside" &&
         facing(normal, [0, -1, 0]),
     );
-    expect(face).toBeCloseTo(6 * 2.75 - 0.9 * 2 - 1 * 1.2, 6);
+    expect(face).toBeCloseTo(6 * 2.8 - 0.9 * 2 - 1 * 1.2, 6);
   });
 
   test("lines each hole with reveals the size of its sides, marked by the side of the filling", () => {
@@ -211,7 +213,7 @@ describe("the house's shell", () => {
     expect(chamber.every((p) => p.side === "inside")).toBe(true);
   });
 
-  test("is closed, with a far face on each party wall", () => {
+  test("is closed with the earth, with a far face on each party wall", () => {
     const bare: Look = {
       interface: 1,
       name: "Bare",
@@ -221,11 +223,16 @@ describe("the house's shell", () => {
       },
       kinds: {},
     };
-    expect(shellGaps(houseModel, buildLayout(houseLayout, bare))).toEqual([]);
-    // The party walls' far faces lie in the planes x = 0 and x = 6, the plot's sides, above ground.
+    expect(shellGaps(buildLayout(houseLayout, bare))).toEqual([]);
+    // The party walls' far faces lie in the planes x = 0 and x = 6, the plot's sides, the cellar's
+    // below ground.
     const party = houseLayout.pieces.filter((p) => p.part === "party");
     expect(new Set(party.map((p) => p.feature))).toEqual(
       new Set([
+        "cellar:1:stretch-0",
+        "cellar:1:stretch-1",
+        "cellar:3:stretch-0",
+        "cellar:3:stretch-1",
         "hall:1",
         "hall:3",
         "kitchen:1",

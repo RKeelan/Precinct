@@ -23,7 +23,13 @@ import {
   ringArea,
   ringSegments,
 } from "./arrangement.ts";
-import { beyond, type Context, markBeyond, markOf } from "./context.ts";
+import {
+  beyond,
+  type Context,
+  hasFloor,
+  markBeyond,
+  markOf,
+} from "./context.ts";
 import { outlinePoints } from "./facet.ts";
 import { byPlan, type Owner, type Shell } from "./shell.ts";
 import { mappingFor } from "./walls.ts";
@@ -78,12 +84,6 @@ function ringEdges(ring: Ring) {
 /** The surface of a space's floor: its own, or the default of its holder. */
 function surfaceOf(space: PlanSpace): string {
   return space.space.surface ?? space.holder.defaults.surface;
-}
-
-/** Whether a space has a floor of its own, rather than the plot's floor running on under it. */
-export function hasFloor(space: PlanSpace): boolean {
-  if (space.ofPlot) return true;
-  return !(Math.abs(space.floor) <= 1e-6 && space.space.surface === undefined);
 }
 
 /** Writes faces of a plan region at a height. */
@@ -460,7 +460,12 @@ function makeUnderside(
           (sign * -(b[0] - a[0])) / length,
         ];
         const probe = add(scale(add(a, b), 0.5), scale(out, 0.005));
-        const mark = markBeyond(context, probe, (underside + space.floor) / 2);
+        const mark = markBeyond(
+          context,
+          probe,
+          (underside + space.floor) / 2,
+          scale(add(a, b), 0.5),
+        );
         if (mark === undefined) continue;
         writeUpright(
           shell,
@@ -548,19 +553,16 @@ function makeRisers(context: Context, shell: Shell): void {
 /**
  * The ground: flat at height 0 over the plot's outline, giving way to whatever of the buildings
  * stands in it or passes through it. It carries the floors of the plot's spaces, and those of the
- * buildings' spaces that have no floor of their own, with their areas.
+ * buildings' spaces that have no floor of their own, with their areas. Below it is the earth, whose
+ * bottom is made here.
  */
 export function makeGround(
   context: Context,
   shell: Shell,
   shafts: PlanShaft[],
 ): void {
-  const { model, lod } = context;
+  const { model, lod, plot } = context;
   const { plan, pieces, fills } = context.bodies;
-  const plot = outlinePoints(
-    model.plot.outline.edges.map((e) => edgeToPlot(model.plot.frame, e)),
-    lod,
-  );
   const removed: Ring[] = [];
   for (const space of plan.spaces) {
     if (space.ofPlot || !hasFloor(space)) continue;
@@ -659,6 +661,17 @@ export function makeGround(
       rings,
       (p) => inPlot(p) && carrierOf(p) === c,
       c.space.ofPlot ? undefined : ground,
+    );
+  }
+  // The earth's bottom, under the whole plot. Its sides stand with the walls, in `makeWalls`.
+  for (const face of arrange(ringSegments([plot]))) {
+    if (!inRing(face.sample, plot)) continue;
+    writeFlat(
+      shell,
+      { buffer: "earth", feature: model.id, part: "earth", side: "outside" },
+      face.triangles,
+      context.bottom,
+      false,
     );
   }
 }

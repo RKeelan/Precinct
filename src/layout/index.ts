@@ -3,10 +3,10 @@
  * in `docs/specs/look.md`.
  *
  * This layout builds the shell of walls, holes, floors, flat ceilings, the undersides of slabs that
- * overhang, floor areas, risers, shaft cuts and the ground, and every placement. It does not yet
- * build masses and podiums, the openings of arcades and the wall above them, holes in curved walls
- * or cut into masonry, the cutting of roofs where they overlap, where a wall rises through them or
- * where a shaft passes through them, a shaft into the solid ground, a shaft's barrier of any
+ * overhang, floor areas, risers, shaft cuts, the ground and the earth, and every placement. It does
+ * not yet build masses and podiums, the openings of arcades and the wall above them, holes in curved
+ * walls or cut into masonry, the cutting of roofs where they overlap, where a wall rises through
+ * them or where a shaft passes through them, a shaft into the solid ground, a shaft's barrier of any
  * construction but `railing`, lowered or raised ground, or the caps of the reduced level of detail.
  * Where a file uses one of these, `layOut` throws an `UnbuiltError` that names each feature and
  * what of it is not built.

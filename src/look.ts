@@ -333,7 +333,8 @@ export type ShellPart =
   | "cut"
   | "cap"
   | "mass"
-  | "ground";
+  | "ground"
+  | "earth";
 
 /** A run of triangles in one material's buffer. */
 export interface Piece {
