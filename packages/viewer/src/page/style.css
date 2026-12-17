@@ -3,6 +3,22 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* A pinch on the controls or the findings would zoom the page, which the canvas cannot undo. */
+#controls,
+#findings {
+  touch-action: pan-x pan-y;
+}
+
+/* A thumb held on the joystick is a long press, which would select text or open a callout. */
+#view,
+#stick,
+#walk-hint {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 body {
