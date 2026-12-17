@@ -570,7 +570,10 @@ export function makeGround(
       removed.push(outlinePoints(space.outline, lod));
     }
   }
-  const through = (base: number, top: number) => base <= 1e-6 && top > 1e-6;
+  // Masonry that reaches ground level takes the ground's place there: where its top is at ground
+  // level, its top stands for the ground.
+  const through = (base: number, top: number) =>
+    base <= 1e-6 && top >= -1e-6 && top - base > 1e-6;
   for (const list of pieces) {
     for (const piece of list) {
       if (through(piece.base, piece.top)) {

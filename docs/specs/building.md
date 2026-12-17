@@ -327,7 +327,7 @@ A space belongs to one level. It is also found from every other level of its bui
     - `wall` (required): a wall type.
     - `base`: the height the wall starts from.
     - `top`: the height the wall stops at.
-    - `party`: when `true`, the wall is a party wall: its far face is built against something outside the file, such as a neighbour or a town wall, and the builder makes no far face. No space of the file lies on the far side. An entry that names a wall type with `party` is a party wall, and states no `party` of its own.
+    - `party`: when `true`, the wall is a party wall: its far face is built against something outside the file, such as a neighbour or a town wall. The builder makes the far face as a part of its own, so that a program showing the building beside its neighbour can leave it out. No space of the file lies on the far side. An entry that names a wall type with `party` is a party wall, and states no `party` of its own.
 - an arcade or colonnade: `{ "arcade": { ... } }`. See [Arcades and colonnades](#arcades-and-colonnades).
 
 When `edges` is absent, every entry is `null`. How entries become walls is described under [Walls](#walls).
