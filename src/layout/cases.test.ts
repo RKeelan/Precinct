@@ -174,6 +174,7 @@ function overCellar(
     room?: Record<string, unknown>;
     spaces?: Record<string, unknown>;
     roofs?: Record<string, unknown>;
+    masses?: Record<string, unknown>;
   } = {},
 ) {
   return {
@@ -224,6 +225,7 @@ function overCellar(
           r: { kind: "flat", over: "room", eaves: "eaves" },
           ...more.roofs,
         },
+        masses: more.masses,
       },
     },
   };
@@ -1177,6 +1179,156 @@ describe("a round room over a round cellar", () => {
     const height = 3;
     expect(total(outer)).toBeGreaterThan(0.99 * 2 * Math.PI * 3.25 * height);
     expect(total(outer)).toBeLessThan(2 * Math.PI * 3.25 * height);
+  });
+});
+
+describe("a space within a wall", () => {
+  const json = overCellar({ rect: [0, 0, 12, 12] }, [3, 3], {
+    spaces: {
+      passage: {
+        level: "ground",
+        inWall: true,
+        edges: "open",
+        outline: { rect: [1, -0.4, 3, 0.8] },
+        ceiling: { kind: "flat", top: { level: "ground", offset: 2.2 } },
+      },
+    },
+    roofs: {
+      "passage-roof": { kind: "flat", over: "passage", eaves: "eaves" },
+    },
+  });
+  json.types.walls.w.thickness = 1.4;
+  const building: Record<string, unknown> = json.buildings.b;
+  building.openings = {
+    ...json.buildings.b.openings,
+    "passage-door": {
+      on: "passage",
+      edge: 1,
+      at: 0.4,
+      width: 0.6,
+      height: 1.8,
+      kind: "door",
+    },
+  };
+  building.stairs = {
+    newel: {
+      kind: "newel",
+      in: "passage",
+      position: [2, 0],
+      diameter: 0.7,
+      clockwise: true,
+      exits: [0, 0],
+      serves: ["ground", "eaves"],
+    },
+  };
+  building.fixtures = {
+    cross: {
+      kind: "monument.cross",
+      in: "passage",
+      position: [3.5, 0],
+      width: 0.4,
+      depth: 0.4,
+      height: 1,
+    },
+  };
+  const model = modelOf(json);
+  const inPassage = [
+    "passage",
+    "passage-door",
+    "newel",
+    "cross",
+    "passage-roof",
+  ];
+
+  test("is reported as not built, with what is in or on it", () => {
+    expect(() => layOut(model, "full")).toThrow(UnbuiltError);
+    const { unbuilt } = layOutAsFarAsBuilt(model, "full");
+    expect(unbuilt.filter((u) => inPassage.includes(u.feature))).toEqual([
+      { feature: "passage", what: "a space within a wall" },
+      { feature: "passage-door", what: "an opening on a space within a wall" },
+      { feature: "cross", what: "a fixture in a space within a wall" },
+      { feature: "newel", what: "a stair in a space within a wall" },
+      { feature: "passage-roof", what: "a roof over a space within a wall" },
+    ]);
+  });
+
+  test("draws and places nothing of it and leaves the shell closed", () => {
+    for (const lod of ["full", "reduced"] as const) {
+      const { layout } = layOutAsFarAsBuilt(model, lod);
+      const features = [
+        ...layout.pieces.map((p) => p.feature),
+        ...layout.placements.map((p) => p.feature),
+      ];
+      expect(features.filter((f) => inPassage.includes(f))).toEqual([]);
+      expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
+    }
+  });
+});
+
+describe("a mass that meets a wall", () => {
+  /** The gaps in the shell, given a mass, which is not built, with its box in the plot's frame. */
+  function gapsBeside(
+    origin: [number, number],
+    rect: [number, number, number, number],
+    bottom: number,
+    top: number,
+  ) {
+    const model = modelOf(
+      overCellar({ rect: [0, 0, 12, 12] }, origin, {
+        masses: {
+          m: { outline: { rect }, bottom, top, construction: "masonry.rubble" },
+        },
+      }),
+    );
+    const x = [origin[0] + rect[0], origin[0] + rect[0] + rect[2]];
+    const y = [origin[1] + rect[1], origin[1] + rect[1] + rect[3]];
+    const near = (v: number, list: number[]) =>
+      list.some((w) => Math.abs(v - w) < 1e-6);
+    const inBox = (p: Vec3) =>
+      [x, y, [bottom, top]].every(
+        ([lo, hi], k) =>
+          (p[k] as number) > (lo as number) - 1e-6 &&
+          (p[k] as number) < (hi as number) + 1e-6,
+      );
+    // A gap the mass would close lies in one of the sides, the foot or the top of its box.
+    const onBox = ({ a, b }: { a: Vec3; b: Vec3 }) =>
+      inBox(a) &&
+      inBox(b) &&
+      ((near(a[0], x) && near(b[0], [a[0]])) ||
+        (near(a[1], y) && near(b[1], [a[1]])) ||
+        (near(a[2], [bottom, top]) && near(b[2], [a[2]])));
+    return (["full", "reduced"] as const).map((lod) => {
+      const { layout } = layOutAsFarAsBuilt(model, lod);
+      const gaps = shellGaps(buildLayout(layout, bare));
+      return { gaps: gaps.length, off: gaps.filter((g) => !onBox(g)) };
+    });
+  }
+
+  test("divides the wall's face where the mass meets it", () => {
+    // The mass runs from the ground to 2 m, halfway into the room's south wall.
+    for (const { gaps, off } of gapsBeside(
+      [1, 3],
+      [3.4, -1.5, 1.2, 1.75],
+      0,
+      2,
+    )) {
+      expect(gaps).toBeGreaterThan(0);
+      expect(off).toEqual([]);
+    }
+  });
+
+  test("divides the wall's top where the mass rises past it", () => {
+    // The mass runs from below the cellar's floor to above the wall's top, against the outer face of
+    // the room's east wall.
+    for (const { gaps, off } of gapsBeside(
+      [3, 3],
+      [5.25, 1, 0.6, 1.5],
+      -2,
+      3.5,
+    )) {
+      expect(gaps).toBeGreaterThan(0);
+      expect(off).toEqual([]);
+    }
   });
 });
 

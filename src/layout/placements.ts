@@ -202,19 +202,32 @@ export function makePlacements(
     if (opening !== undefined) placements.push(opening);
   }
   placements.push(...arcadePlacements(context));
+  /** Whether a feature is in or on a space the layout leaves out, which it then reports. */
+  const leftOut = (feature: Id, what: string, space: Id | undefined) => {
+    if (space === undefined || !context.leftOut.has(space)) return false;
+    context.unbuilt(feature, `${what} a space within a wall`);
+    return true;
+  };
   for (const holder of allHolders(context.model)) {
     for (const support of holder.supports.values()) {
+      const space = support.placing === "free" ? support.in : support.on;
+      if (leftOut(support.id, "a support in", space)) continue;
       const placement = supportPlacement(context, holder, support);
       if (placement !== undefined) placements.push(placement);
     }
     for (const fixture of holder.fixtures.values()) {
+      const { placing } = fixture;
+      const space = placing.by === "edge" ? placing.on : fixture.in;
+      if (leftOut(fixture.id, "a fixture in", space)) continue;
       const placement = fixturePlacement(context, holder, fixture);
       if (placement !== undefined) placements.push(placement);
     }
     for (const stair of holder.stairs.values()) {
+      if (leftOut(stair.id, "a stair in", stair.in)) continue;
       placements.push(stairPlacement(context, holder, stair));
     }
     for (const course of holder.courses.values()) {
+      if (leftOut(course.id, "a course on", course.on)) continue;
       const placement = coursePlacement(context, holder, course);
       if (placement !== undefined) placements.push(placement);
     }
@@ -223,6 +236,7 @@ export function makePlacements(
       if (placement !== undefined) placements.push(placement);
     }
     for (const roof of holder.roofs.values()) {
+      if (leftOut(roof.id, "a roof over", roof.over)) continue;
       placements.push(...roofPlacements(context, holder, roof));
     }
     for (const wall of holder.walls.values()) {
@@ -303,6 +317,10 @@ function arcadePlacements(context: Context): Placement[] {
   const { bodies } = context;
   const placements: Placement[] = [];
   for (const bays of bodies.arcades) {
+    if (context.leftOut.has(bays.space)) {
+      context.unbuilt(bays.name, "an arcade on a space within a wall");
+      continue;
+    }
     const space = bodies.plan.spaceById.get(bays.space);
     const edge = space?.outline[bays.edge];
     const found = arcadeStanding(bodies, bays.space, bays.edge);

@@ -708,6 +708,14 @@ function writePlane(context: Context, shell: Shell, plane: Plane): void {
     }
     for (const { ring } of areasIn(space, context.lod)) divide(ring);
   }
+  // It divides where a mass meets it, at the mass's sides, foot and top, since what lies beyond is
+  // masonry within them.
+  for (const mass of context.bodies.plan.masses) {
+    if (divide(outlinePoints(mass.outline, context.lod))) {
+      across(mass.bottom);
+      across(mass.top);
+    }
+  }
   // Below the ground, it divides at the plot's outline, where the earth gives way to the open air.
   if (zMin < -1e-6) divide(context.plot, Math.min(zMax, 0));
   // A side of the earth divides where masonry passes through it, at the masonry's sides and foot.
@@ -815,6 +823,12 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
   // At and below the ground, a foot divides at the plot's outline, where the earth gives way to the
   // open air.
   if (z <= 1e-6) rings.push(context.plot);
+  // It divides at the outline of a mass it meets, since what lies beyond is masonry within it.
+  for (const mass of context.bodies.plan.masses) {
+    if (mass.bottom <= z + 1e-6 && z <= mass.top + 1e-6) {
+      rings.push(outlinePoints(mass.outline, context.lod));
+    }
+  }
   const segments: [Point, Point][] = [];
   for (const ring of rings) {
     for (let i = 0; i < ring.length; i++) {
