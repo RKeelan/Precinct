@@ -72,13 +72,10 @@ export function resolved(file: BuildingFile): ResolveResult {
   return resolve(parsed.file);
 }
 
-/** The findings of a file, each as `path: message (feature)`. */
+/** The findings of a file, each as `path: message (feature)`, with `warning: ` before a warning's message. */
 export function findingsOf(file: BuildingFile): string[] {
-  const result = resolved(file);
-  return result.ok
-    ? []
-    : result.findings.map(
-        (f) =>
-          `${f.path}: ${f.message}${f.feature === undefined ? "" : ` (${f.feature})`}`,
-      );
+  return resolved(file).findings.map(
+    (f) =>
+      `${f.path}: ${f.severity === "warning" ? "warning: " : ""}${f.message}${f.feature === undefined ? "" : ` (${f.feature})`}`,
+  );
 }

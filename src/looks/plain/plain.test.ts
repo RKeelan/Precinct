@@ -276,6 +276,182 @@ const box6 = [
   [0, 4],
 ] as Vec2[];
 
+/** A rectangle in plan from `x0`, `y0` to `x1`, `y1`. */
+function span(x0: number, y0: number, x1: number, y1: number): Vec2[] {
+  return [
+    [x0, y0],
+    [x1, y0],
+    [x1, y1],
+    [x0, y1],
+  ];
+}
+
+/** Holes through a beamed ceiling over `box6`, whose beams lie at x = 1.5, 3 and 4.5. */
+const holed: Record<string, Vec2[][]> = {
+  // Across the beam at 3.
+  hole: [span(2, 1, 3.2, 2.5)],
+  // Across the beam at 1.5, with no beam to the west.
+  "hole-west": [span(0.3, 1, 1.8, 2.5)],
+  // Across the beam at 1.5 and into the wall.
+  "hole-wall": [span(-0.5, 1, 1.8, 2.5)],
+  // One across the beam at 3, and one across the beam at 4.5 in the way of its north trimmer.
+  holes: [span(2.5, 1, 3.4, 2), span(4.2, 1.5, 4.8, 2.5)],
+  // One across the beam at 3, and one between beams, in the way of its south trimmer.
+  "hole-between": [span(2.7, 1, 3.4, 2), span(3.6, 0.5, 4.1, 1.5)],
+  // One across the beam at 3, and one 0.1 to the north.
+  "hole-near": [span(2.7, 1, 3.4, 2), span(2.5, 2.1, 3.5, 2.6)],
+  // Two that overlap.
+  "hole-over": [span(2.7, 1, 3.4, 2), span(3.2, 1.5, 4.2, 2.5)],
+};
+
+/**
+ * What is wrong with the framing of a beamed ceiling over `outline` round `holes`: each bar of
+ * timber that reaches into a hole or leaves the outline, and each end of a bar that does not meet
+ * other bars or the wall across the whole of its width.
+ */
+function misframed(
+  outline: readonly Vec2[],
+  holes: readonly Vec2[][],
+  made: Context,
+): string[] {
+  // Each bar is a box whose corners no other bar shares.
+  const key = (p: Vec3) => p.map((v) => v.toFixed(5)).join(",");
+  const parent = new Map<string, string>();
+  const find = (k: string): string => {
+    let at = k;
+    while (parent.get(at) !== at) at = parent.get(at) as string;
+    return at;
+  };
+  const corners = new Map<string, Vec3>();
+  for (const { material, corners: c } of faces(made)) {
+    if (material !== "timber") continue;
+    for (const q of c) {
+      if (!parent.has(key(q))) parent.set(key(q), key(q));
+      corners.set(key(q), q);
+    }
+    parent.set(find(key(c[1])), find(key(c[0])));
+    parent.set(find(key(c[2])), find(key(c[0])));
+  }
+  const bars = new Map<string, { min: Vec2; max: Vec2 }>();
+  for (const [k, q] of corners) {
+    const bar = bars.get(find(k)) ?? { min: [q[0], q[1]], max: [q[0], q[1]] };
+    bar.min = [Math.min(bar.min[0], q[0]), Math.min(bar.min[1], q[1])];
+    bar.max = [Math.max(bar.max[0], q[0]), Math.max(bar.max[1], q[1])];
+    bars.set(find(k), bar);
+  }
+  const onWall = (q: Vec2) =>
+    outline.some((a, i) => {
+      const b = outline[(i + 1) % outline.length] as Vec2;
+      const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+      const t = ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / (dx * dx + dy * dy);
+      if (t < -1e-9 || t > 1 + 1e-9) return false;
+      return Math.hypot(a[0] + t * dx - q[0], a[1] + t * dy - q[1]) < 1e-6;
+    });
+  const inOutline = (q: Vec2) => {
+    let crossings = 0;
+    outline.forEach((a, i) => {
+      const b = outline[(i + 1) % outline.length] as Vec2;
+      if (a[1] > q[1] !== b[1] > q[1]) {
+        const x = a[0] + ((q[1] - a[1]) * (b[0] - a[0])) / (b[1] - a[1]);
+        if (q[0] < x) crossings++;
+      }
+    });
+    return crossings % 2 === 1;
+  };
+  const found: string[] = [];
+  const all = [...bars.values()];
+  for (const bar of all) {
+    const name = `${bar.min.map((v) => v.toFixed(2))}..${bar.max.map((v) => v.toFixed(2))}`;
+    for (const hole of holes) {
+      const { min, max } = {
+        min: [
+          Math.min(...hole.map((q) => q[0])),
+          Math.min(...hole.map((q) => q[1])),
+        ],
+        max: [
+          Math.max(...hole.map((q) => q[0])),
+          Math.max(...hole.map((q) => q[1])),
+        ],
+      };
+      if (
+        [0, 1].every(
+          (k) =>
+            (bar.min[k] as number) < (max[k] as number) - 1e-6 &&
+            (bar.max[k] as number) > (min[k] as number) + 1e-6,
+        )
+      ) {
+        found.push(`${name} reaches into a hole`);
+      }
+    }
+    const long = bar.max[0] - bar.min[0] >= bar.max[1] - bar.min[1] ? 0 : 1;
+    const box: Vec2[] = [
+      bar.min,
+      [bar.max[0], bar.min[1]],
+      bar.max,
+      [bar.min[0], bar.max[1]],
+    ];
+    const centre: Vec2 = [
+      (bar.min[0] + bar.max[0]) / 2,
+      (bar.min[1] + bar.max[1]) / 2,
+    ];
+    const inside = (q: Vec2) =>
+      [0, 1].every(
+        (k) =>
+          (bar.min[k] as number) + 1e-6 < (q[k] as number) &&
+          (q[k] as number) < (bar.max[k] as number) - 1e-6,
+      );
+    if (
+      ![...box, centre].every((q) => onWall(q) || inOutline(q)) ||
+      outline.some(inside)
+    ) {
+      found.push(`${name} leaves the outline`);
+    }
+    const [across0, across1] = [
+      bar.min[1 - long],
+      bar.max[1 - long],
+    ] as number[];
+    for (const at of [bar.min[long], bar.max[long]] as number[]) {
+      // An end rests where the whole of its width meets other bars or the wall.
+      const points = [0, 0.25, 0.5, 0.75, 1].map((f): Vec2 => {
+        const across =
+          (across0 as number) + f * ((across1 as number) - (across0 as number));
+        return long === 0 ? [at, across] : [across, at];
+      });
+      const rests = points.every(
+        (end) =>
+          onWall(end) ||
+          all.some(
+            (other) =>
+              other !== bar &&
+              [0, 1].every(
+                (k) =>
+                  (other.min[k] as number) - 1e-6 <= (end[k] as number) &&
+                  (end[k] as number) <= (other.max[k] as number) + 1e-6,
+              ),
+          ),
+      );
+      if (!rests) {
+        found.push(
+          `${name} has a loose end at ${long === 0 ? "x" : "y"} = ${at.toFixed(2)}`,
+        );
+      }
+    }
+  }
+  return found;
+}
+
+/** A T-shaped outline, with its bar along the south. */
+const tee = [
+  [0, 0],
+  [7, 0],
+  [7, 1.5],
+  [4.5, 1.5],
+  [4.5, 4],
+  [2.5, 4],
+  [2.5, 1.5],
+  [0, 1.5],
+] as Vec2[];
+
 /** An L-shaped outline, which has points that see the whole of every edge. */
 const ell = [
   [0, 0],
@@ -650,10 +826,23 @@ const cases: Case[] = [
         variant,
         outline,
         top: 4,
+        holes: [],
       } satisfies FlatCeilingPlacement,
       empty: variant === "beamed" ? ["reduced"] : ["full", "reduced"],
     })),
   ),
+  ...Object.entries(holed).map(([name, holes]): Case => ({
+    placement: {
+      ...common(`ceiling-flat-beamed-${name}`, [0, 0, 3.5], [6, 4, 4]),
+      group: "ceiling",
+      kind: "flat",
+      variant: "beamed",
+      outline: box6,
+      top: 4,
+      holes,
+    } satisfies FlatCeilingPlacement,
+    empty: ["reduced"],
+  })),
   ...[
     vault("barrel", box6, {
       axis: 0,
@@ -858,10 +1047,11 @@ const cases: Case[] = [
       group: "stair",
       kind: "newel",
       clockwise,
+      // Half a turn to the first exit, then on to the second through one more whole turn or two.
       stops: [
-        { height: 0, direction: 0 },
-        { height: 3, direction: 180 },
-        { height: 9, direction: 90 },
+        { height: 0, direction: 0, sweep: 0, steps: 0 },
+        { height: 3, direction: 180, sweep: 180, steps: 14 },
+        { height: 9, direction: 90, sweep: clockwise ? 810 : 630, steps: 28 },
       ],
     } satisfies NewelPlacement,
   })),
@@ -1593,5 +1783,214 @@ describe("the plain look", () => {
       maxIssues: 0,
     });
     expect(report.issues.messages).toEqual([]);
+  });
+});
+
+/** The heights at which faces facing `way` in z cross the vertical line through `x`, `y`, each once. */
+function heightsAt(
+  context: Context,
+  x: number,
+  y: number,
+  way: 1 | -1,
+): number[] {
+  const out: number[] = [];
+  for (const { corners, normal } of faces(context)) {
+    if (normal[2] * way < 0.5) continue;
+    const [a, b, c] = corners;
+    const d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+    if (Math.abs(d) < 1e-12) continue;
+    const u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / d;
+    const v = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / d;
+    if (u < -1e-9 || v < -1e-9 || u + v > 1 + 1e-9) continue;
+    const z = u * a[2] + v * b[2] + (1 - u - v) * c[2];
+    // A line along the edge two triangles share crosses both.
+    if (!out.some((w) => Math.abs(w - z) < 1e-9)) out.push(z);
+  }
+  return out;
+}
+
+describe("the plain look's stairs and beams", () => {
+  const flight = (path: Vec3[]): FlightPlacement => ({
+    ...common("flight", [0, -0.5, 0], [3.5, 3.5, 3.6], { width: 1 }),
+    group: "stair",
+    kind: "flight",
+    path,
+  });
+
+  test.each(lods)(
+    "leave the space under a flight open, under a soffit its waist below the roots of its steps, at %s detail",
+    (lod) => {
+      const made = make(
+        flight([
+          [0, 0, 0],
+          [3, 0, 1.8],
+        ]),
+        lod,
+      );
+      // At x = 2 the roots of the steps are at 1.2, and a waist of 0.15 square to a pitch of 3
+      // in 1.8 lies 0.175 below them.
+      expect(heightsAt(made, 2, 0, -1)).toEqual([expect.closeTo(1.025, 3)]);
+      expect(Math.min(...heightsAt(made, 2, 0, 1))).toBeGreaterThan(1.2 - 1e-6);
+      // Near its foot, where the soffit would reach below the floor, the flight stands on it.
+      expect(heightsAt(made, 0.1, 0, -1)).toEqual([expect.closeTo(0, 6)]);
+    },
+  );
+
+  test("make a newel's steps as many as each stop gives", () => {
+    const made = make(
+      {
+        ...common("newel-steps", [-0.7, -0.7, 0], [0.7, 0.7, 2.8], {
+          diameter: 1.4,
+        }),
+        group: "stair",
+        kind: "newel",
+        clockwise: false,
+        stops: [
+          { height: 0, direction: 0, sweep: 0, steps: 0 },
+          { height: 2.8, direction: 0, sweep: 360, steps: 13 },
+        ],
+      } satisfies NewelPlacement,
+      "full",
+    );
+    const treads = new Set(
+      faces(made)
+        .filter(({ normal }) => normal[2] > 0.5)
+        .map(({ corners }) => corners[0][2].toFixed(4)),
+    );
+    expect(treads.size).toBe(13);
+  });
+
+  test("make a landing a slab as deep as the flights' soffits", () => {
+    const made = make(
+      flight([
+        [0, 0, 0],
+        [3, 0, 1.8],
+        [3, 3, 3.6],
+      ]),
+      "full",
+    );
+    expect(heightsAt(made, 3, 0, -1)).toEqual([expect.closeTo(1.625, 3)]);
+    expect(heightsAt(made, 3, 0, 1)).toEqual([expect.closeTo(1.8, 6)]);
+  });
+
+  const beamed = (name: string) =>
+    make(
+      cases.find((c) => c.placement.feature === `ceiling-flat-beamed-${name}`)
+        ?.placement as Placement,
+      "full",
+    );
+
+  test("stop beams at the edge of a hole, and trim the hole on the sides they stop at", () => {
+    const made = beamed("hole");
+    const inside = faces(made).filter(({ corners }) => {
+      const x = (corners[0][0] + corners[1][0] + corners[2][0]) / 3;
+      const y = (corners[0][1] + corners[1][1] + corners[2][1]) / 3;
+      return x > 2 + 1e-6 && x < 3.2 - 1e-6 && y > 1 + 1e-6 && y < 2.5 - 1e-6;
+    });
+    expect(inside).toEqual([]);
+    // The beam at x = 3 stops at y = 1 and y = 2.5, where trimmers run from the beam at 1.5 to the
+    // one at 4.5.
+    expect(heightsAt(made, 3, 0.5, -1)).toEqual([expect.closeTo(3.75, 6)]);
+    expect(heightsAt(made, 2.5, 0.9, -1)).toEqual([expect.closeTo(3.75, 6)]);
+    expect(heightsAt(made, 4, 2.6, -1)).toEqual([expect.closeTo(3.75, 6)]);
+    expect(heightsAt(made, 3, 1.75, -1)).toEqual([]);
+  });
+
+  test.each(["hole-west", "hole-wall"])(
+    "run a trimmer to the wall where no beam passes it, at a %s",
+    (name) => {
+      const made = beamed(name);
+      expect(heightsAt(made, 0.05, 0.9, -1)).toEqual([expect.closeTo(3.75, 6)]);
+      expect(heightsAt(made, -0.05, 0.9, -1)).toEqual([]);
+      expect(heightsAt(made, 2.5, 2.6, -1)).toEqual([expect.closeTo(3.75, 6)]);
+    },
+  );
+
+  test("grow an opening to the end of a wall that would bear only part of its trimmer", () => {
+    // The hole's south trimmer would straddle the end of the U's west arm at y = 1.
+    const holes = [span(1.3, 1.01, 1.8, 1.8)];
+    const made = make(
+      {
+        ...common("ceiling-flat-beamed-corner", [0, 0, 3.5], [6, 4, 4]),
+        group: "ceiling",
+        kind: "flat",
+        variant: "beamed",
+        outline: you,
+        top: 4,
+        holes,
+      } satisfies FlatCeilingPlacement,
+      "full",
+    );
+    expect(misframed(you, holes, made)).toEqual([]);
+    // The trimmer lies south of y = 1 and runs on to the beam at 3.
+    expect(heightsAt(made, 2.5, 0.9, -1)).toEqual([expect.closeTo(3.75, 6)]);
+    expect(heightsAt(made, 1.9, 1.005, -1)).toEqual([]);
+  });
+
+  test("frame holes whose framing would meet as one opening", () => {
+    const made = beamed("holes");
+    // The first hole's north trimmer would end in the second hole, so the two are framed as one,
+    // with trimmers from the beam at 1.5 to the wall.
+    for (const [x, y] of [
+      [1.6, 0.9],
+      [5.9, 0.9],
+      [1.6, 2.6],
+      [5.9, 2.6],
+    ]) {
+      expect(heightsAt(made, x as number, y as number, -1)).toEqual([
+        expect.closeTo(3.75, 6),
+      ]);
+    }
+    for (const [x, y] of [
+      [3, 1.5],
+      [4.5, 2],
+      [4.5, 1.2],
+    ]) {
+      expect(heightsAt(made, x as number, y as number, -1)).toEqual([]);
+    }
+  });
+
+  test.each(Object.keys(holed))(
+    "keep timber out of the holes and rest every beam and trimmer on another or a wall, at %s",
+    (name) => {
+      expect(misframed(box6, holed[name] as Vec2[][], beamed(name))).toEqual(
+        [],
+      );
+    },
+  );
+
+  test("keep timber out of the holes and rest every beam and trimmer on another or a wall, for holes anywhere", () => {
+    let seed = 7;
+    const random = () => {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    };
+    for (const outline of [box6, ell, you, tee] as Vec2[][]) {
+      for (let trial = 0; trial < 200; trial++) {
+        const holes = Array.from(
+          { length: 1 + Math.floor(random() * 6) },
+          () => {
+            const [x, y] = [random() * 6.4 - 0.4, random() * 4.4 - 0.4];
+            return span(
+              x,
+              y,
+              x + 0.3 + random() * 1.2,
+              y + 0.3 + random() * 1.2,
+            );
+          },
+        );
+        const placement: FlatCeilingPlacement = {
+          ...common("ceiling-flat-beamed-random", [0, 0, 3.5], [6, 4, 4]),
+          group: "ceiling",
+          kind: "flat",
+          variant: "beamed",
+          outline,
+          top: 4,
+          holes,
+        };
+        const found = misframed(outline, holes, make(placement, "full"));
+        expect({ holes, found }).toEqual({ holes, found: [] });
+      }
+    }
   });
 });

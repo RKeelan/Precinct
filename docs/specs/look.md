@@ -265,6 +265,7 @@ A ceiling kind is made in its holder's frame.
 - `compartments`: with a division, one polygon in plan for each compartment.
 - `open`: the edges of `outline` with nothing standing on them between `springing` and `top`. Each has `edge`, its number, and `side`, the mark of what lies beyond it.
 - `oculus`: the polygon of the hole at the crown.
+- `holes`: for `flat`, the outline in plan of each shaft that passes through the ceiling. The builder leaves them out of the ceiling, and the kind keeps out of them.
 
 The bounds of a vault are the clear interior from `springing` to `top`. The builder makes the walls round that volume and the slab or mass over it. The kind makes the underside, which meets the walls and spans the whole clear interior, and a face over each edge in `open`, from the underside up to `top`. Together these close the volume above the underside.
 
@@ -335,8 +336,10 @@ A `flight` or a `ladder` is made in its holder's frame.
 
 A `newel` has its origin at its centre, at its lowest height, with +x towards its first exit.
 
-- `stops`: for each height served, its `height` above the origin and the `direction` of its exit, in degrees.
+- `stops`: for each height served, its `height` above the origin, the `direction` of its exit, in degrees, `sweep`, the angle in degrees the stair winds through to it from the stop before, as the building format gives it, and `steps`, the number of steps it takes to it from the stop before, as few as keep each step's rise within 0.22 m, which the building format's check of the depth of the treads assumes. Both are 0 at the first.
 - `clockwise`: `true` when the stair turns clockwise as it climbs.
+
+A newel's kind makes the stair above each tread no more than 0.2 m thick, which leaves the headroom the building format allows for. Where it makes steps, it makes as many as `steps` gives, so that its treads are as deep as the building format's check finds them.
 
 The bounds are those the building format gives.
 

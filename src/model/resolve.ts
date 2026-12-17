@@ -6,11 +6,12 @@
  * meaning, such as a reference to a level that does not exist or a position off its edge, leaves
  * that feature out of the model, and features that depend on it are left out without a finding
  * of their own. Every other finding leaves the feature in. So one run reports as much as it can,
- * and the model is complete only when there are no findings.
+ * and the model is complete only when no finding is an error. A warning, such as a newel whose
+ * treads are shallow, leaves the model complete.
  */
 
 import type * as File from "../format/building.ts";
-import type { Finding } from "../findings.ts";
+import { type Finding, isError } from "../findings.ts";
 import { checkModel } from "./checks.ts";
 import type { HolderContext } from "./context.ts";
 import { resolveFeatures } from "./features.ts";
@@ -22,11 +23,11 @@ import { allHolders } from "./queries.ts";
 import type { BuildingModel, Holder, Id } from "./types.ts";
 
 /**
- * The model, complete where there are no findings. Where there are, it holds every feature that
- * resolved, so later checks can report on them too.
+ * The model, complete where no finding is an error, with its findings. Where one is, it holds
+ * every feature that resolved, so later checks can report on them too.
  */
 export type ResolveResult =
-  | { ok: true; building: BuildingModel }
+  | { ok: true; building: BuildingModel; findings: Finding[] }
   | { ok: false; building: BuildingModel; findings: Finding[] };
 
 /** Resolves a building file that matches its schema. */
@@ -76,9 +77,7 @@ export function resolve(file: File.BuildingFile): ResolveResult {
   for (const context of contexts) resolvePlacements(context);
   checkModel(model, file, findings);
   markResolved(model);
-  return findings.length === 0
-    ? { ok: true, building: model }
-    : { ok: false, building: model, findings };
+  return { ok: !findings.some(isError), building: model, findings };
 }
 
 /** Marks in the index each feature that is in the model, with the feature each copy copies. */

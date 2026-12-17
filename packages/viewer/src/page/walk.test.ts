@@ -538,53 +538,65 @@ describe("a walk through the house", () => {
     expect(walker.onFloor).toBe(true);
   });
 
-  test("goes round and up a newel stair", async () => {
-    for (const clockwise of [false, true]) {
+  test("goes round and up a newel stair under the hall's beamed ceiling", async () => {
+    for (const [clockwise, exits] of [
+      [false, [270, 270]],
+      [true, [270, 270]],
+      [false, [270, 90]],
+      [true, [270, 90]],
+    ] as const) {
       const file = await house();
       const building = file.buildings?.house;
-      if (building === undefined) throw new Error("the house is missing");
-      // A newel stair 1.4 across in the hall, making one turn from its foot on the south to its head above it,
-      // its centre at (3.75, 2.75) in the plot, from the building's origin at (0.25, 0.25).
-      building.stairs = {
+      if (building?.stairs === undefined || building.shafts === undefined) {
+        throw new Error("the house has no stair");
+      }
+      // A newel stair 1.4 across in the hall, from its foot on the south to its head above it or
+      // on the north, its centre at (2.45, 2.75) in the plot, from the building's origin at
+      // (0.25, 0.25), in a well through the beamed ceiling and the chamber's floor.
+      Object.assign(building.stairs, {
         newel: {
           kind: "newel",
           in: "hall",
-          position: [3.5, 2.5],
+          position: [2.2, 2.5],
           diameter: 1.4,
           clockwise,
-          exits: [270, 270],
+          exits,
           serves: ["ground", "first"],
         },
-      } as typeof building.stairs;
-      building.shafts = {
+      });
+      Object.assign(building.shafts, {
         well: {
-          outline: { rect: [2.8, 1.8, 1.4, 1.4] },
+          outline: { rect: [1.5, 1.8, 1.4, 1.4] },
           from: "ground",
           to: "first",
         },
-      } as typeof building.shafts;
-      // The plain look runs a beamed ceiling's beams across a shaft, so the hall's ceiling is plain,
-      // and the bed in the chamber above would stand over the well.
-      delete building.fixtures?.bed;
-      Object.assign(building.spaces?.hall as object, {
-        ceiling: { kind: "flat", top: { level: "first", offset: -0.25 } },
       });
       const world = worldOf(file);
       const turn = clockwise ? -1 : 1;
-      const walker = new Walker(toWorld(3.75 - turn * 0.2, 1.65, 0.2));
+      const walker = new Walker(toWorld(2.45 - turn * 0.2, 1.65, 0.2));
       let highest = 0;
       for (let t = 0; t < 12; t += 1 / 60) {
         // Steer round the stair, half-way between the post and the outside.
         const [x, y] = toPlot(walker.foot);
-        const angle = Math.atan2(y - 2.75, x - 3.75) + turn * 0.6;
+        const angle = Math.atan2(y - 2.75, x - 2.45) + turn * 0.6;
         const heading = Math.atan2(
           2.75 + 0.4 * Math.sin(angle) - y,
-          3.75 + 0.4 * Math.cos(angle) - x,
+          2.45 + 0.4 * Math.cos(angle) - x,
         );
         walker.update(world, wishOf(forward, heading), 1 / 60);
         highest = Math.max(highest, toPlot(walker.foot)[2]);
       }
       expect(highest).toBeCloseTo(3);
     }
+  });
+
+  test("goes from the hall down the cellar stair, under the main stair, to the cellar floor", async () => {
+    const world = worldOf(await house());
+    // The cellar stair falls south from the hall's floor at 0.2, at y = 4.25 in the plot, to the
+    // cellar's floor at -2.3, under the main stair, which rises south to north over it.
+    const { walker, at } = walkFor(world, [0.95, 4.9, 0.2], -Math.PI / 2, 4);
+    expect(at[2]).toBeCloseTo(-2.3);
+    expect(at[1]).toBeLessThan(1.25);
+    expect(walker.onFloor).toBe(true);
   });
 });

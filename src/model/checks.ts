@@ -1,8 +1,9 @@
 /**
  * The consistency checks that need only the resolved model: heights in order, holes whose sizes
- * agree, walls whose thickness the edge entry states, floor areas within their spaces, and
- * fixtures within their roofs. The checks of identifiers, references, outlines, divisions and
- * positions are made as the file resolves.
+ * agree, walls whose thickness the edge entry states, floor areas within their spaces, fixtures
+ * within their roofs, and newels that climb enough in a whole turn for headroom, with a warning
+ * for a newel whose treads are shallow. The checks of identifiers, references, outlines,
+ * divisions and positions are made as the file resolves.
  *
  * The rules of building.md's Consistency section that need the stretches and roof surfaces are
  * checked as the walls are derived, in `src/walls`: entries that differ on a stretch, a stretch
@@ -36,6 +37,7 @@ import type { Finding } from "../findings.ts";
 import { round } from "./divisions.ts";
 import { circleEdge, type Edge, pathEdges } from "./edges.ts";
 import { baseKind } from "./holders.ts";
+import { LEAST_GOING, leastGoing, TURN_CLIMB, windingOf } from "./newel.ts";
 import { pointer, valueAt } from "./pointer.ts";
 import { allHolders, isBuilt } from "./queries.ts";
 import { partlyOverlap, within } from "./region.ts";
@@ -60,6 +62,14 @@ export function checkModel(
 ): void {
   const report = (feature: Id, path: string, message: string) =>
     findings.push({ category: "consistency", message, feature, path });
+  const warn = (feature: Id, path: string, message: string) =>
+    findings.push({
+      category: "consistency",
+      message,
+      feature,
+      path,
+      severity: "warning",
+    });
 
   for (const [id, hole] of model.types.openings) {
     const path = pointer("/types/openings", id);
@@ -68,7 +78,7 @@ export function checkModel(
     );
   }
   for (const holder of allHolders(model)) {
-    checkHolder(holder, file, report);
+    checkHolder(holder, file, report, warn);
   }
 }
 
@@ -78,6 +88,7 @@ function checkHolder(
   holder: Holder,
   file: File.BuildingFile,
   report: Report,
+  warn: Report,
 ): void {
   for (const space of holder.spaces.values()) {
     const { ceiling } = space;
@@ -132,6 +143,27 @@ function checkHolder(
         `${stair.path}/exits`,
         `has ${stair.exits.length} exits, but the stair serves ${stair.serves.length} heights`,
       );
+    } else if ("exits" in stair) {
+      const { climb, sweeps } = windingOf(
+        stair.serves,
+        stair.exits,
+        stair.clockwise,
+      );
+      const going = leastGoing(stair.diameter, stair.serves, sweeps);
+      if (going < LEAST_GOING - TOLERANCE) {
+        warn(
+          stair.id,
+          `${stair.path}/exits`,
+          `the stair's treads are ${round(going)} m deep at their centre line, less than ${LEAST_GOING} m; make the stair wider or give it more turn between its exits`,
+        );
+      }
+      if (climb < TURN_CLIMB - TOLERANCE) {
+        report(
+          stair.id,
+          `${stair.path}/serves`,
+          `the stair climbs only ${round(climb)} m in a whole turn, which leaves less than 2 m of headroom; it must climb at least ${TURN_CLIMB} m`,
+        );
+      }
     }
   }
   for (const space of holder.spaces.values()) checkAreas(space, report);

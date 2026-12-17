@@ -28,9 +28,21 @@ import {
 /** The usual rise of one step. */
 const riser = 0.18;
 
+/** The least thickness of a flight beneath its steps, square to its pitch: its waist. */
+const waist = 0.15;
+
+/**
+ * How far below the line through the roots of its steps a flight's soffit lies, for a flight that
+ * rises `rise` over `run`: its waist, measured square to its pitch.
+ */
+function soffitDepth(run: number, rise: number): number {
+  return (waist * Math.hypot(run, rise)) / run;
+}
+
 /**
  * The side profile of one flight, in distance along it and height: steps from `za` at `s0` to `zb`
- * at `s1` at full detail, or a slope at reduced, standing on `floor`.
+ * at `s1` at full detail, or a slope at reduced, over a soffit `depth` below the line through the
+ * roots of the steps, which stands on `floor` where it would reach below it.
  */
 function profile(
   s0: number,
@@ -38,12 +50,15 @@ function profile(
   za: number,
   zb: number,
   floor: number,
+  depth: number,
   steps: boolean,
 ): Vec2[] {
-  const points: Vec2[] = [
-    [s0, floor],
-    [s1, floor],
-  ];
+  const soffit = (s: number) => za - depth + ((zb - za) * (s - s0)) / (s1 - s0);
+  const points: Vec2[] = [[s0, Math.max(floor, soffit(s0))]];
+  if (soffit(s0) < floor && soffit(s1) > floor) {
+    points.push([s0 + ((floor - soffit(s0)) * (s1 - s0)) / (zb - za), floor]);
+  }
+  points.push([s1, Math.max(floor, soffit(s1))]);
   const count = steps ? Math.max(1, Math.round(Math.abs(zb - za) / riser)) : 1;
   for (let k = count; k >= 1; k--) {
     const tread = za + ((zb - za) * k) / count;
@@ -56,7 +71,10 @@ function profile(
 
 /**
  * A flight: each segment of the path a run of steps, or a slope at reduced detail, and each turn
- * a level landing, the square of the stair's width, all solid down to the stair's foot.
+ * a level landing, the square of the stair's width. Beneath the steps is a soffit, at the depth
+ * the steepest flight needs for its waist below the roots of its steps, and each landing is a
+ * slab of that depth, so the space beneath the stair is open; where the soffit would reach below
+ * the stair's foot, the stair stands on the foot's floor instead.
  */
 function flight(
   p: FlightPlacement,
@@ -79,6 +97,14 @@ function flight(
   const turns = path.map((_, i) =>
     i > 0 && i < last ? landing(direction(i - 1), direction(i), w) : undefined,
   );
+  // One depth for every flight and landing, so that each meets the next face to face.
+  const depth = Math.max(
+    ...path.slice(0, last).map((a, i) => {
+      const b = path[i + 1] as Vec3;
+      const run = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      return run < tiny ? waist : soffitDepth(run, Math.abs(b[2] - a[2]));
+    }),
+  );
   for (let i = 0; i < last; i++) {
     const a = path[i] as Vec3;
     const b = path[i + 1] as Vec3;
@@ -88,10 +114,17 @@ function flight(
     const s1 = i < last - 1 ? length - w : length;
     if (s1 - s0 < tiny) continue;
     const frame = turned([a[0], a[1], 0], direction(i));
-    const steps = profile(s0, s1, a[2], b[2], floor, context.lod === "full");
+    const steps = profile(
+      s0,
+      s1,
+      a[2],
+      b[2],
+      floor,
+      depth,
+      context.lod === "full",
+    );
     prism(sink, steps, (q, e) => frame([q[0], e, q[1]]), -w, w, {
       side: (q, r) =>
-        (q[1] === floor && r[1] === floor) ||
         (from?.exit !== undefined &&
           q[0] === s0 &&
           r[0] === s0 &&
@@ -104,9 +137,9 @@ function flight(
     const point = path[i] as Vec3;
     box(
       sink,
-      [-w, -w, floor],
+      [-w, -w, Math.max(floor, point[2] - depth)],
       [w, w, point[2]],
-      ["-z", "-x", ...(turn.exit ? [turn.exit] : [])],
+      ["-x", ...(turn.exit ? [turn.exit] : [])],
       turned([point[0], point[1], 0], direction(i - 1)),
     );
   });
@@ -262,9 +295,8 @@ function winder(
 }
 
 /**
- * A newel stair: a centre post, and winders from each stop to the next. Between two stops the
- * stair turns from one exit's direction to the next, with as many whole turns as give about
- * 2.8 m of rise to a turn. At full detail each winder is a step; at reduced the winders slope.
+ * A newel stair: a centre post, and winders from each stop to the next, through the angle the
+ * stop gives. At full detail each winder is one of the stop's steps; at reduced the winders slope.
  */
 function newel(
   p: NewelPlacement,
@@ -283,15 +315,11 @@ function newel(
   const inner = post * Math.cos(Math.PI / sides) - 0.005;
   const turn = p.clockwise ? -1 : 1;
   for (let k = 0; k + 1 < p.stops.length; k++) {
-    const from = p.stops[k] as { height: number; direction: number };
-    const to = p.stops[k + 1] as { height: number; direction: number };
+    const from = p.stops[k] as NewelPlacement["stops"][number];
+    const to = p.stops[k + 1] as NewelPlacement["stops"][number];
     const rise = to.height - from.height;
-    const part = (((turn * (to.direction - from.direction)) % 360) + 360) % 360;
-    let sweep = part + 360 * Math.max(0, Math.round(rise / 2.8 - part / 360));
-    if (sweep < 1) sweep += 360;
-    const count = full
-      ? Math.max(1, Math.round(rise / riser))
-      : Math.max(1, Math.ceil(sweep / 45));
+    const { sweep } = to;
+    const count = full ? to.steps : Math.max(1, Math.ceil(sweep / 45));
     const angle = (j: number) =>
       ((from.direction + (turn * sweep * j) / count) * Math.PI) / 180;
     const height = (j: number) => from.height + (rise * j) / count;

@@ -1,4 +1,4 @@
-export { type Finding, formatFinding } from "./findings.ts";
+export { type Finding, formatFinding, isError } from "./findings.ts";
 export { checkBuilding } from "./check.ts";
 export type * from "./format/building.ts";
 export { type ParseResult, parseBuilding, parseScene } from "./format/parse.ts";
