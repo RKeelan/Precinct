@@ -2,8 +2,14 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { plainLook } from "precinct";
-import { buildFile } from "./build.ts";
+import {
+  type BuildingFile,
+  build,
+  parseBuilding,
+  plainLook,
+  resolve,
+} from "precinct";
+import { aloneFile, buildAlone, buildFile } from "./build.ts";
 
 const examples = join(import.meta.dir, "..", "..", "..", "examples");
 const scratch = mkdtempSync(join(tmpdir(), "precinct-viewer-build-"));
@@ -20,7 +26,12 @@ describe("buildFile", () => {
   test("builds the house as a binary glTF file with its record of pieces", async () => {
     const outcome = await buildFile(join(examples, "house.building.json"));
     if (!outcome.built) throw new Error(outcome.findings.join("\n"));
-    expect(new TextDecoder().decode(outcome.glb.subarray(0, 4))).toBe("glTF");
+    for (const key of ["", "house"]) {
+      const glb = outcome.glbs.get(key) as Uint8Array;
+      expect(new TextDecoder().decode(glb.subarray(0, 4))).toBe("glTF");
+    }
+    expect(outcome.subjects.map((s) => s.id)).toEqual([null, "house"]);
+    expect(outcome.subjects.every((s) => s.owners === undefined)).toBe(true);
     expect(outcome.pieces.length).toBeGreaterThan(0);
     expect(outcome.pieces).toContainEqual(
       expect.objectContaining({ feature: "cellar", part: "ceiling" }),
@@ -93,6 +104,175 @@ describe("buildFile", () => {
     expect(outcome).toEqual({
       built: false,
       findings: ["The builder failed: no kinds"],
+    });
+  });
+});
+
+const fileOf = async (name: string) =>
+  (await Bun.file(join(examples, name)).json()) as BuildingFile;
+
+/**
+ * Two terraced houses on one plot, each with a party wall on the plot's edge and an ordinary wall
+ * between them, since a party wall has no space on its far side, and a door to the street in each
+ * building that `doors` names.
+ */
+function terrace(doors: readonly string[]): string {
+  const house = (id: string, x: number, party: number) => {
+    const edges: (string | null)[] = [null, null, null, null];
+    edges[party] = "party";
+    return {
+      origin: [x, 1],
+      levels: { ground: 0, eaves: 3 },
+      spaces: {
+        [`${id}-room`]: {
+          level: "ground",
+          outline: { rect: [0, 0, 4.8, 5] },
+          edges,
+          ceiling: "roof",
+        },
+      },
+      roofs: {
+        [`${id}-roof`]: {
+          kind: "flat.lead",
+          outline: { rect: [0, 0, 4.8, 5] },
+          eaves: "eaves",
+        },
+      },
+      ...(doors.includes(id)
+        ? {
+            openings: {
+              [`${id}-door`]: {
+                on: `${id}-room`,
+                edge: 0,
+                at: 2.4,
+                width: 0.9,
+                height: 2,
+                kind: "door.plank",
+                entrance: true,
+              },
+            },
+          }
+        : {}),
+    };
+  };
+  return JSON.stringify({
+    version: 1,
+    id: "terrace",
+    types: {
+      walls: {
+        brick: { construction: "masonry.brick", thickness: 0.4 },
+        party: { construction: "masonry.brick", thickness: 0.4, party: true },
+      },
+    },
+    defaults: { wall: "brick", surface: "timber" },
+    plot: {
+      outline: { rect: [0, 0, 10, 8] },
+      frontage: [0],
+      surface: "earth",
+      levels: { street: 0 },
+    },
+    buildings: { west: house("west", 0.2, 3), east: house("east", 5, 1) },
+  });
+}
+
+describe("buildFile's buildings alone", () => {
+  test("builds each of two buildings that share a wall alone, with its party wall's far face", async () => {
+    const text = terrace(["west", "east"]);
+    const outcome = await buildFile(scratchFile("terrace.building.json", text));
+    if (!outcome.built) throw new Error(outcome.findings.join("\n"));
+    expect(outcome.findings).toEqual([]);
+    expect([...outcome.glbs.keys()]).toEqual(["", "west", "east"]);
+    expect(outcome.subjects.every((s) => s.owners === undefined)).toBe(true);
+    for (const [id, party, shared] of [
+      ["west", "west-room:3", "west-room:1"],
+      ["east", "east-room:1", "east-room:3"],
+    ] as const) {
+      const file = JSON.parse(text) as BuildingFile;
+      const alone = await buildAlone(file, id, plainLook);
+      if ("reason" in alone) throw new Error(alone.reason);
+      expect(alone.subject.plot).toBe("terrace");
+      const parsed = parseBuilding(JSON.stringify(aloneFile(file, id)));
+      if (!parsed.ok) throw new Error("The file does not parse");
+      const model = build(resolve(parsed.file).building, plainLook, "full");
+      const parts = model.pieces
+        .filter((p) => p.feature === party || p.feature === shared)
+        .map((p) => `${p.feature} ${p.part} ${p.side}`);
+      // The party wall's far face on the plot's edge, and both faces of the wall between the two
+      // houses, which nothing stands against without the other.
+      expect(parts).toContain(`${party} party outside`);
+      expect(parts).toContain(`${shared} wall inside`);
+      expect(parts).toContain(`${shared} wall outside`);
+    }
+  });
+
+  test("draws a building from the whole precinct where it does not build alone", async () => {
+    const outcome = await buildFile(
+      scratchFile("terrace-one.building.json", terrace(["west"])),
+    );
+    if (!outcome.built) throw new Error(outcome.findings.join("\n"));
+    expect(outcome.findings).toEqual([
+      expect.stringMatching(
+        /^Showing east from the whole precinct: it does not build alone \(.*no entrance/,
+      ),
+    ]);
+    expect([...outcome.glbs.keys()]).toEqual(["", "west"]);
+    const east = outcome.subjects.find((s) => s.id === "east");
+    expect(east?.owners?.["east-room:1"]).toBe("east");
+    expect(east?.owners?.["west-room:3"]).toBe("west");
+    expect(east?.plot).toBeUndefined();
+    expect(
+      outcome.subjects.find((s) => s.id === "west")?.owners,
+    ).toBeUndefined();
+  });
+});
+
+describe("aloneFile", () => {
+  test("keeps the plot's ground and levels and the one building, and nothing else", async () => {
+    const file = await fileOf("house.building.json");
+    const alone = aloneFile(file, "house");
+    expect(alone.plot).toEqual({
+      outline: file.plot.outline,
+      frontage: file.plot.frontage,
+      surface: "earth",
+      levels: { street: 0 },
+    });
+    expect(Object.keys(alone.buildings ?? {})).toEqual(["house"]);
+    expect(alone.types).toEqual(file.types);
+  });
+
+  test("keeps the plot's name and north, and holds no building it does not have", async () => {
+    const file = await fileOf("house.building.json");
+    const named = { ...file, plot: { ...file.plot, name: "Lot", north: 10 } };
+    expect(aloneFile(named, "house").plot).toMatchObject({
+      name: "Lot",
+      north: 10,
+    });
+    expect(aloneFile(file, "shed").buildings).toEqual({});
+  });
+});
+
+describe("buildAlone", () => {
+  test("says why a building does not build alone", async () => {
+    const church = await buildAlone(
+      await fileOf("parish-church.building.json"),
+      "church",
+      plainLook,
+    );
+    expect(church).toEqual({
+      reason: expect.stringMatching(/^not built yet: /),
+    });
+    const house = await fileOf("house.building.json");
+    const leaning = {
+      ...house,
+      buildings: {
+        house: {
+          ...house.buildings?.house,
+          openings: { gate: { on: "yard-wall", width: 1 } },
+        },
+      },
+    } as unknown as BuildingFile;
+    expect(await buildAlone(leaning, "house", plainLook)).toEqual({
+      reason: expect.any(String),
     });
   });
 });

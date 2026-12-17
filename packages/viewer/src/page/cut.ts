@@ -1,0 +1,206 @@
+/**
+ * The page's views of a subject, without a browser or Three.js: which levels a cut is made above,
+ * where its plane lies, which pieces it removes whole, and which walls a three-quarters view hides.
+ * See "Cameras" in `docs/specs/scene.md`.
+ */
+
+import type { HideableEdge, Level, Subject } from "../report.ts";
+import type { Region } from "./clip.ts";
+
+export type View = "whole" | "cutaway" | "three-quarters";
+
+/** How a view is set up: the view, its subject, and the level and height of its cut. */
+export interface Choice {
+  view: View;
+  /** The building shown, or null for the whole precinct. */
+  subject: string | null;
+  /** The key of the level the cut is made above, or null for no cut. */
+  level: string | null;
+  /** The height of the cut above the level, or null for the view's default. */
+  cut: number | null;
+}
+
+/** A cutaway's plane, without `cut`: this far above its level. */
+export const CUTAWAY_CUT = 1.2;
+
+/** How close two heights may lie and count as one, in metres: the resolution of the formats. */
+const TOLERANCE = 0.001;
+
+/** The key a level is chosen by, unique within its subject. */
+export function levelKey(level: Level): string {
+  return `${level.holder}/${level.name}`;
+}
+
+/**
+ * The level the page chooses for a subject until one is chosen: the lowest at or above the
+ * plot's zero, which is the lowest storey above ground, or the lowest where none is.
+ */
+export function defaultLevel(subject: Subject): Level | undefined {
+  return (
+    subject.levels.find((level) => level.height >= -TOLERANCE) ??
+    subject.levels[0]
+  );
+}
+
+/** The lowest level higher than this one, among the subject's. */
+export function nextLevel(subject: Subject, level: Level): Level | undefined {
+  return subject.levels.find((l) => l.height > level.height + TOLERANCE);
+}
+
+/**
+ * The height of the cut above its level where none is chosen: 1.2 in a cutaway, and in a
+ * three-quarters view up to the next level, or none where no level is higher.
+ */
+export function defaultCut(
+  view: View,
+  subject: Subject,
+  level: Level,
+): number | undefined {
+  if (view === "cutaway") return CUTAWAY_CUT;
+  if (view === "whole") return undefined;
+  const next = nextLevel(subject, level);
+  return next === undefined ? undefined : next.height - level.height;
+}
+
+/** The height of a view's plane in the plot's z, or undefined where the view is not cut. */
+export function planeOf(choice: Choice, subject: Subject): number | undefined {
+  if (choice.view === "whole" || choice.level === null) return undefined;
+  const level = subject.levels.find((l) => levelKey(l) === choice.level);
+  if (level === undefined) return undefined;
+  const cut = choice.cut ?? defaultCut(choice.view, subject, level);
+  return cut === undefined ? undefined : level.height + cut;
+}
+
+/**
+ * A choice kept to what the subjects offer. Until a subject has been chosen, and where the one
+ * chosen is gone, the subject is the first building, or the whole precinct where there is none.
+ * Where the level chosen is gone, it is the subject's default; a three-quarters view may also be
+ * left without a level.
+ */
+export function settle(
+  choice: Choice,
+  subjects: readonly Subject[],
+  chosen: boolean,
+): Choice {
+  let settled = choice;
+  if (!chosen || !subjects.some((s) => s.id === settled.subject)) {
+    settled = {
+      ...settled,
+      subject: subjects[1]?.id ?? null,
+      level: null,
+      cut: null,
+    };
+    chosen = false;
+  }
+  const subject = subjects.find((s) => s.id === settled.subject);
+  if (subject === undefined) return settled;
+  const level = subject.levels.find((l) => levelKey(l) === settled.level);
+  const none = settled.level === null && settled.view === "three-quarters";
+  if (level === undefined && (!none || !chosen)) {
+    const first = defaultLevel(subject);
+    settled = {
+      ...settled,
+      level: first === undefined ? null : levelKey(first),
+      cut: null,
+    };
+  }
+  return settled;
+}
+
+/**
+ * The key of the model the server holds for a subject: the building's identifier, or an empty
+ * string for the whole precinct, whose model also serves a building that does not build alone.
+ */
+export function modelKey(subject: Subject): string {
+  return subject.owners === undefined ? (subject.id ?? "") : "";
+}
+
+/** Whether a subject's model draws a piece of a feature: in a precinct's model, only its own. */
+export function drawsFeature(subject: Subject, feature: string): boolean {
+  if (subject.owners === undefined) return true;
+  return inSubject(subject.owners[feature] ?? null, subject.id);
+}
+
+/** The parts a cut removes whole where they reach its plane: ceilings, floors, slabs and roofs. */
+const WHOLE = new Set([
+  "floor",
+  "area",
+  "riser",
+  "ceiling",
+  "slab",
+  "cut",
+  "cap",
+  "roof",
+]);
+
+/**
+ * Whether a cut at `plane` removes a piece whole: a ceiling, a floor slab or a roof that reaches
+ * the plane or lies above it. A ceiling reaches as high as the slab over it. Anything else that
+ * stands through the plane is cut off at it, and is not removed.
+ */
+export function removedByCut(
+  piece: { feature: string; part: string },
+  top: number,
+  plane: number,
+  slabTops: Readonly<Record<string, number>>,
+): boolean {
+  if (!WHOLE.has(piece.part)) return false;
+  const reach =
+    piece.part === "ceiling"
+      ? Math.max(top, slabTops[piece.feature] ?? top)
+      : top;
+  return reach >= plane - TOLERANCE;
+}
+
+/** Whether a subject draws a piece of a feature belonging to `owner`. */
+export function inSubject(owner: string | null, subject: string | null) {
+  return subject === null || owner === subject;
+}
+
+/** What a three-quarters view hides. */
+export interface Hidden {
+  /** The features standing on the hidden stretches. */
+  features: Set<string>;
+  /** The regions of the hidden straight stretches, in the plot's frame. */
+  regions: Region[];
+}
+
+/**
+ * What a three-quarters view of a subject hides, given the direction in plan, in the plot's frame,
+ * from the subject back towards the camera. A stretch is hidden when it is on the edge of a roofed
+ * space of the subject with no roofed space of the subject on its far side, and its outward normal
+ * and that direction are less than 90 degrees apart.
+ */
+export function hiddenBy(
+  edges: readonly HideableEdge[],
+  subject: string | null,
+  back: readonly [number, number],
+): Hidden {
+  const hidden: Hidden = { features: new Set(), regions: [] };
+  for (const edge of edges) {
+    if (!inSubject(edge.owner, subject)) continue;
+    if (edge.far !== undefined && inSubject(edge.far, subject)) continue;
+    const along = edge.normal[0] * back[0] + edge.normal[1] * back[1];
+    if (along <= 1e-9) continue;
+    for (const feature of edge.features) hidden.features.add(feature);
+    const { region, base, top } = edge;
+    if (region === undefined) continue;
+    hidden.regions.push({
+      plan: region,
+      ...(base === undefined ? {} : { base }),
+      ...(top === undefined ? {} : { top }),
+    });
+  }
+  return hidden;
+}
+
+/**
+ * The parts whose faces a hidden stretch's region cuts away: the walls' own faces. A party wall's
+ * far face is left, since it closes the shell at the plot's edge, where the earth has no side.
+ */
+const WALL_PARTS = new Set(["wall", "reveal"]);
+
+/** Whether a hidden stretch's region cuts away the faces of a piece within it. */
+export function cutByRegions(piece: { part: string; kind?: string }): boolean {
+  return piece.kind === undefined && WALL_PARTS.has(piece.part);
+}

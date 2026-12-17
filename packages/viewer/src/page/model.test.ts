@@ -1,0 +1,260 @@
+import { describe, expect, test } from "bun:test";
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Group,
+  type Material,
+  Mesh,
+  type MeshBasicMaterial,
+  MeshStandardMaterial,
+} from "three";
+import { Cut, LoadedModel } from "./model.ts";
+
+/**
+ * A model of one mesh with two pieces, as GLTFLoader gives Precinct's glTF file: a floor of two
+ * triangles at a height of 1 and a wall of one triangle reaching 4, the mesh raised by 1.
+ */
+function loaded() {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute(
+    "position",
+    new BufferAttribute(
+      new Float32Array([0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 3, 0]),
+      3,
+    ),
+  );
+  geometry.setIndex(
+    new BufferAttribute(new Uint16Array([0, 1, 2, 0, 2, 3, 0, 4, 1]), 1),
+  );
+  const mesh = new Mesh(geometry, new MeshStandardMaterial());
+  mesh.position.y = 1;
+  mesh.userData.pieces = [
+    ["hall", "floor", "inside", 0, 6],
+    ["hall:0", "wall", "inside", 6, 3, "plain/panel"],
+  ];
+  const root = new Group();
+  root.add(mesh);
+  return { root, mesh, model: new LoadedModel(root) };
+}
+
+describe("LoadedModel", () => {
+  test("lists the pieces with the height of each one's top in the world", () => {
+    const { model } = loaded();
+    expect(
+      model.pieces.map(({ feature, part, kind, top }) => ({
+        feature,
+        part,
+        kind,
+        top,
+      })),
+    ).toEqual([
+      { feature: "hall", part: "floor", kind: undefined, top: 1 },
+      { feature: "hall:0", part: "wall", kind: "plain/panel", top: 4 },
+    ]);
+  });
+
+  test("draws the pieces it keeps and leaves the others out", () => {
+    const { model, mesh } = loaded();
+    model.show((piece) => piece.part === "wall");
+    expect(mesh.geometry.drawRange.count).toBe(3);
+    expect([...(mesh.geometry.index?.array ?? []).slice(0, 3)]).toEqual([
+      0, 4, 1,
+    ]);
+    expect(mesh.visible).toBe(true);
+
+    model.show(() => false);
+    expect(mesh.visible).toBe(false);
+
+    model.show(() => true);
+    expect(mesh.geometry.drawRange.count).toBe(9);
+    expect([...(mesh.geometry.index?.array ?? [])]).toEqual([
+      0, 1, 2, 0, 2, 3, 0, 4, 1,
+    ]);
+  });
+
+  test("gives the points of the pieces it keeps in the world", () => {
+    const { model } = loaded();
+    const points = [...model.points((piece) => piece.part === "wall")];
+    expect(points.map((p) => p.toArray())).toEqual([
+      [0, 1, 0],
+      [0, 4, 0],
+      [1, 1, 0],
+    ]);
+  });
+});
+
+describe("LoadedModel's regions", () => {
+  test("cuts away what lies within a region of the pieces it picks, keeping the rest", () => {
+    const { model, mesh } = loaded();
+    const remnant = model.remnants.get(mesh) as Mesh;
+    // The floor runs from 0 to 1 in x and 0 to 1 in plan y (the world's −z); the region takes x
+    // from 0.5 on.
+    const region = {
+      plan: [
+        [0.5, -2],
+        [2, -2],
+        [2, 2],
+        [0.5, 2],
+      ] as [number, number][],
+    };
+    model.show(
+      () => true,
+      [region],
+      (piece) => piece.part === "floor",
+    );
+    // The wall, not picked, is drawn whole; the floor's two triangles are cut.
+    expect(mesh.geometry.drawRange.count).toBe(3);
+    expect(remnant.visible).toBe(true);
+    const position = remnant.geometry.getAttribute("position");
+    for (let i = 0; i < position.count; i++) {
+      expect(position.getX(i)).toBeLessThanOrEqual(0.5 + 1e-6);
+    }
+    let area = 0;
+    for (let i = 0; i < position.count; i += 3) {
+      const [a, b, c] = [i, i + 1, i + 2].map(
+        (k) => [position.getX(k), position.getZ(k)] as const,
+      ) as [
+        readonly [number, number],
+        readonly [number, number],
+        readonly [number, number],
+      ];
+      area +=
+        Math.abs(
+          (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]),
+        ) / 2;
+    }
+    expect(area).toBeCloseTo(0.5);
+
+    model.show(() => true);
+    expect(mesh.geometry.drawRange.count).toBe(9);
+    expect(remnant.visible).toBe(false);
+  });
+
+  test("cuts only between a region's heights", () => {
+    const { model, mesh } = loaded();
+    const plan: [number, number][] = [
+      [-1, -2],
+      [2, -2],
+      [2, 2],
+      [-1, 2],
+    ];
+    // The floor lies at a height of 1, the wall from 1 to 4.
+    model.show(
+      () => true,
+      [{ plan, base: 2 }],
+      () => true,
+    );
+    expect(mesh.geometry.drawRange.count).toBe(6);
+    const position = model.remnants
+      .get(mesh)
+      ?.geometry.getAttribute("position");
+    // What is left of the wall below the region is a trapezoid of two triangles.
+    expect(position?.count).toBe(6);
+    for (let i = 0; i < (position?.count ?? 0); i++) {
+      expect(position?.getY(i)).toBeLessThanOrEqual(1 + 1e-6);
+    }
+    model.show(
+      () => true,
+      [{ plan, top: 0.5 }],
+      () => true,
+    );
+    expect(mesh.geometry.drawRange.count).toBe(9);
+  });
+
+  test("makes nothing new when it shows the same again, and frees what it made", () => {
+    const { model, mesh } = loaded();
+    const remnant = model.remnants.get(mesh) as Mesh;
+    const regions = [
+      {
+        plan: [
+          [0.5, -2],
+          [2, -2],
+          [2, 2],
+          [0.5, 2],
+        ] as [number, number][],
+      },
+    ];
+    model.show(
+      () => true,
+      regions,
+      () => true,
+    );
+    const first = remnant.geometry;
+    model.show(() => true);
+    model.show(
+      () => true,
+      regions,
+      () => true,
+    );
+    expect(remnant.geometry).toBe(first);
+    let freed = false;
+    first.addEventListener("dispose", () => {
+      freed = true;
+    });
+    model.dispose();
+    expect(freed).toBe(true);
+  });
+});
+
+describe("Cut", () => {
+  test("clips every material at the plane, just below its height, and draws the backs of faces", () => {
+    const { model, mesh } = loaded();
+    const cut = new Cut(model);
+    const material = mesh.material as Material;
+    const back = mesh.children[0] as Mesh;
+    const backMaterial = back.material as MeshBasicMaterial;
+    expect(backMaterial.polygonOffset).toBe(true);
+    expect(backMaterial.polygonOffsetFactor).toBe(1);
+
+    cut.set(2, false);
+    expect(material.clippingPlanes).toEqual([cut.plane]);
+    expect(cut.plane.constant).toBeLessThan(2);
+    expect(cut.plane.constant).toBeGreaterThan(1.99);
+    expect(back.visible).toBe(true);
+
+    cut.set(undefined, true);
+    expect(material.clippingPlanes).toBeNull();
+    expect(back.visible).toBe(true);
+
+    cut.set(undefined, false);
+    expect(back.visible).toBe(false);
+  });
+
+  test("draws the backs of a remnant's latest geometry", () => {
+    const { model, mesh } = loaded();
+    const cut = new Cut(model);
+    const remnant = model.remnants.get(mesh) as Mesh;
+    model.show(
+      () => true,
+      [
+        {
+          plan: [
+            [0.5, -2],
+            [2, -2],
+            [2, 2],
+            [0.5, 2],
+          ],
+        },
+      ],
+      () => true,
+    );
+    cut.set(2, false);
+    expect((remnant.children[0] as Mesh).geometry).toBe(remnant.geometry);
+  });
+
+  test("draws no backs for glass and water, which are seen through", () => {
+    const { model, mesh } = loaded();
+    (mesh.material as Material).transparent = true;
+    const cut = new Cut(model);
+    expect(mesh.children).toEqual([]);
+    cut.set(2, false);
+    expect((mesh.material as Material).clippingPlanes).toEqual([cut.plane]);
+  });
+
+  test("takes away the backs it made", () => {
+    const { model, mesh } = loaded();
+    const cut = new Cut(model);
+    cut.dispose();
+    expect(mesh.children).toEqual([]);
+  });
+});

@@ -2,6 +2,7 @@
 
 import { basename } from "node:path";
 import {
+  type BuildingFile,
   build,
   checkBuilding,
   formatFinding,
@@ -11,17 +12,29 @@ import {
   plainLook,
   resolve,
   UnbuiltError,
+  walls,
   writeGltf,
 } from "precinct";
+import type { Subject } from "./report.ts";
+import { subjectOf } from "./subjects.ts";
 
 /** The outcome of building a building file. */
 export type Outcome =
   | {
       built: true;
-      /** The model as a binary glTF file. */
-      glb: Uint8Array;
+      /**
+       * The model of each subject as a binary glTF file, keyed by the building's identifier, or by
+       * an empty string for the whole precinct. A building that could not be built alone has none.
+       */
+      glbs: Map<string, Uint8Array>;
+      /** The whole precinct's record of pieces. */
       pieces: Piece[];
-      /** The kinds the look does not have, one line each. */
+      /** The whole precinct first, then each building. */
+      subjects: Subject[];
+      /**
+       * The kinds the look does not have, and the buildings that could not be built alone, one
+       * line each.
+       */
       findings: string[];
     }
   | {
@@ -61,20 +74,39 @@ export async function buildFile(
   }
   try {
     // A file with no findings always parses.
-    const findings = checkBuilding(text);
+    const checked = checkBuilding(text);
     const parsed = parseBuilding(text);
-    if (findings.length > 0 || !parsed.ok) {
-      return { built: false, findings: findings.map(formatFinding) };
+    if (checked.length > 0 || !parsed.ok) {
+      return { built: false, findings: checked.map(formatFinding) };
     }
-    const model = build(resolve(parsed.file).building, look, "full");
-    const glb = await writeGltf(model);
-    return {
-      built: true,
-      glb,
-      pieces: model.pieces,
-      findings: model.missing.map(
+    const building = resolve(parsed.file).building;
+    const model = build(building, look, "full");
+    const derived = walls.deriveWalls(building).walls;
+    const glbs = new Map([["", await writeGltf(model)]]);
+    const subjects = [subjectOf(building, null, derived)];
+    const findings = new Set(
+      model.missing.map(
         ({ feature, kind }) => `Missing kind ${kind} (${feature})`,
       ),
+    );
+    for (const id of building.buildings.keys()) {
+      const alone = await buildAlone(parsed.file, id, look);
+      if ("reason" in alone) {
+        findings.add(
+          `Showing ${id} from the whole precinct: it does not build alone (${alone.reason})`,
+        );
+        subjects.push(subjectOf(building, id, derived, model.pieces));
+        continue;
+      }
+      glbs.set(id, alone.glb);
+      subjects.push(alone.subject);
+    }
+    return {
+      built: true,
+      glbs,
+      pieces: model.pieces,
+      subjects,
+      findings: [...findings],
     };
   } catch (error) {
     if (error instanceof UnbuiltError) {
@@ -86,6 +118,60 @@ export async function buildFile(
       };
     }
     return failed(`The builder failed: ${messageOf(error)}`);
+  }
+}
+
+/**
+ * A file of one building, built without the rest of the precinct: the plot keeps its outline,
+ * frontage, north, surface and levels, so the building stands on the plot's earth, and loses its
+ * features; the other buildings are left out.
+ */
+export function aloneFile(file: BuildingFile, id: string): BuildingFile {
+  const { outline, frontage, north, surface, name, levels } = file.plot;
+  const entry = file.buildings?.[id];
+  return {
+    ...file,
+    plot: {
+      outline,
+      frontage,
+      ...(name === undefined ? {} : { name }),
+      ...(north === undefined ? {} : { north }),
+      ...(surface === undefined ? {} : { surface }),
+      ...(levels === undefined ? {} : { levels }),
+    },
+    buildings: entry === undefined ? {} : { [id]: entry },
+  };
+}
+
+/**
+ * Builds one building of a file alone, as `aloneFile` gives it, or says why it cannot: the first
+ * finding of the file it makes, or what the layout does not build.
+ */
+export async function buildAlone(
+  file: BuildingFile,
+  id: string,
+  look: Look,
+): Promise<{ glb: Uint8Array; subject: Subject } | { reason: string }> {
+  const text = JSON.stringify(aloneFile(file, id));
+  // A file with no findings always parses.
+  const [finding] = checkBuilding(text);
+  const parsed = parseBuilding(text);
+  if (finding !== undefined || !parsed.ok) {
+    return { reason: finding === undefined ? "" : formatFinding(finding) };
+  }
+  const building = resolve(parsed.file).building;
+  try {
+    const model = build(building, look, "full");
+    return {
+      glb: await writeGltf(model),
+      subject: subjectOf(building, id, walls.deriveWalls(building).walls),
+    };
+  } catch (error) {
+    if (error instanceof UnbuiltError) {
+      const [first] = error.unbuilt;
+      return { reason: `not built yet: ${first?.what} (${first?.feature})` };
+    }
+    throw error;
   }
 }
 

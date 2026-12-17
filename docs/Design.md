@@ -131,7 +131,7 @@ The first is the mesh buffers, one for each named material. Every face goes to a
 
 The second is the record of pieces. It says what each piece of geometry is (a wall, a door, a space) and which identified feature it belongs to. A feature's faces may be spread over several material buffers, so the builder keeps the association between faces and features across buffers. A program can then find one door's faces, hide one wall, or make walls solid and doors open.
 
-The record relates each piece to its feature, and the building model relates the feature to its levels and spaces. A program can therefore select the geometry of one level, as the viewer's cutaway does. How a piece that spans several levels is treated is not decided here.
+The record relates each piece to its feature, and the building model relates the feature to its levels and spaces. A program can therefore select the geometry of one level. The builder does not divide a piece that spans several levels; the viewer's cuts clip it at their plane, and remove only the ceilings, floors and roofs that reach the plane whole.
 
 Every face is also marked as inside or outside. The reduced export depends on this mark.
 
@@ -160,7 +160,7 @@ The viewer is a served web page that draws the builder's output with Three.js, s
 
 The viewer draws a scene's figures and can take up its saved cameras. It reloads when the building file or the scene file changes.
 
-The viewer's server builds the building file with the plain look when it starts and each time the file changes, and sends the page the model, its record of pieces and the findings. The page puts each new model in place of the last without reloading. When the file does not build, the page lists why and keeps the last model that did.
+The viewer's server builds the building file with the plain look when it starts and each time the file changes, once for the whole precinct and once for each building built without the rest of the precinct. It sends the page the findings and, for each of these subjects, its model and what the page needs of the building model to cut it and hide its walls: its levels and the walls a three-quarters view may hide. The page puts each new model in place of the last without reloading. When the file does not build, the page lists why and keeps the last model that did.
 
 The stills command renders each of a scene's saved cameras to an image file, so a scene can be read without opening the viewer.
 

@@ -10,6 +10,29 @@
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
+    <form id="controls" hidden>
+      <label>
+        View
+        <select id="view-select">
+          <option value="whole">Whole</option>
+          <option value="cutaway">Cutaway</option>
+          <option value="three-quarters">Three-quarters</option>
+        </select>
+      </label>
+      <label>
+        Building
+        <select id="subject-select"></select>
+      </label>
+      <label id="level-field">
+        Level
+        <select id="level-select"></select>
+      </label>
+      <label id="cut-field">
+        Cut height
+        <input id="cut-range" type="range" min="0.05" step="0.05" />
+        <output id="cut-value" for="cut-range"></output>
+      </label>
+    </form>
     <canvas id="view"></canvas>
     <aside id="findings" aria-live="polite">
       <details open>

@@ -1,17 +1,15 @@
-/** The page's scene without a browser: its fill light and the outside view that frames a model. */
+/** The page's scene without a browser: its fill light, and the cameras of its views. */
 
 import {
-  Box3,
   Color,
   DirectionalLight,
   HemisphereLight,
   MathUtils,
-  type Object3D,
-  type PerspectiveCamera,
+  type OrthographicCamera,
   Scene,
-  Sphere,
   Vector3,
 } from "three";
+import type { View } from "./cut.ts";
 
 /** The colour behind the model, which the page's background matches. */
 export const sky = new Color(0xc9d6e0);
@@ -30,25 +28,139 @@ export function litScene(): Scene {
   return scene;
 }
 
-/** The direction from the model to the camera of the outside view: from above one corner. */
-const outside = new Vector3(1, 0.7, 1.2).normalize();
+/** The facing and pitch each view takes until the user moves the camera. */
+export const VIEW_CAMERAS: Record<View, { facing: number; pitch: number }> = {
+  whole: { facing: 45, pitch: -30 },
+  cutaway: { facing: 90, pitch: -90 },
+  "three-quarters": { facing: 45, pitch: -45 },
+};
 
 /**
- * Places a camera to see the whole of a model from outside, from above one corner, and returns the
- * point it looks at. The camera's aspect must be set first.
+ * A point or direction in the plot's frame, z up, in the page's world, which is glTF's frame, y
+ * up: (x, y, z) becomes (x, z, −y), as the glTF writer turns it.
  */
-export function frame(camera: PerspectiveCamera, model: Object3D): Vector3 {
-  const sphere = new Box3()
-    .setFromObject(model)
-    .getBoundingSphere(new Sphere());
-  const radius = Math.max(sphere.radius, 1);
-  const vertical = MathUtils.degToRad(camera.fov) / 2;
-  const horizontal = Math.atan(Math.tan(vertical) * camera.aspect);
-  const distance = (radius / Math.sin(Math.min(vertical, horizontal))) * 1.05;
-  camera.position.copy(sphere.center).addScaledVector(outside, distance);
-  camera.near = distance / 1000;
-  camera.far = distance * 10;
-  camera.lookAt(sphere.center);
+export function toWorld(x: number, y: number, z: number): Vector3 {
+  return new Vector3(x, z, -y);
+}
+
+/** A point or direction in the page's world in the plot's frame, z up. */
+export function toPlot(v: Vector3): [number, number, number] {
+  return [v.x, -v.z, v.y];
+}
+
+/**
+ * The line of sight of a camera that looks in plan at `facing` degrees, in a subject's frame
+ * turned `rotation` degrees in the plot's, pitched `pitch` degrees above the horizontal. A camera
+ * that looks straight down is tilted a hair towards its facing, so that the top of its image lies
+ * that way.
+ */
+export function sightOf(
+  facing: number,
+  pitch: number,
+  rotation: number,
+): Vector3 {
+  const a = MathUtils.degToRad(facing + rotation);
+  const p = MathUtils.degToRad(Math.max(pitch, -89.999));
+  return toWorld(
+    Math.cos(p) * Math.cos(a),
+    Math.cos(p) * Math.sin(a),
+    Math.sin(p),
+  ).normalize();
+}
+
+/**
+ * The corners, in the world, of the smallest upright box on the axes of a subject's frame, turned
+ * `rotation` degrees in the plot's, that holds these points of the world, with its top no higher
+ * than `top` in the plot's z where a cut gives one. Undefined where there are no points.
+ */
+export function boundsOf(
+  points: Iterable<Vector3>,
+  rotation: number,
+  top = Number.POSITIVE_INFINITY,
+): Vector3[] | undefined {
+  const c = Math.cos(MathUtils.degToRad(rotation));
+  const s = Math.sin(MathUtils.degToRad(rotation));
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (const point of points) {
+    const [x, y, z] = toPlot(point);
+    const uvz = [x * c + y * s, -x * s + y * c, z];
+    for (let i = 0; i < 3; i++) {
+      min[i] = Math.min(min[i] as number, uvz[i] as number);
+      max[i] = Math.max(max[i] as number, uvz[i] as number);
+    }
+  }
+  if (!Number.isFinite(min[0])) return undefined;
+  max[2] = Math.max(min[2] as number, Math.min(max[2] as number, top));
+  const corners: Vector3[] = [];
+  for (const u of [min[0], max[0]] as number[]) {
+    for (const v of [min[1], max[1]] as number[]) {
+      for (const z of [min[2], max[2]] as number[]) {
+        corners.push(toWorld(u * c - v * s, u * s + v * c, z));
+      }
+    }
+  }
+  return corners;
+}
+
+/** The margin between the bounds and each side of the image, as a share of its shorter side. */
+const MARGIN = 0.05;
+
+/**
+ * Places an orthographic camera to look along `sight` through the centre of the bounds, as large
+ * in scale as it can be with every corner inside the image, clear of each side by 5% of the
+ * image's shorter side, and returns the centre. The camera's image has the given aspect. It
+ * stands back far enough, and sees far enough, that nothing within `reach` of the centre is
+ * clipped as it turns about the centre.
+ */
+export function frameBounds(
+  camera: OrthographicCamera,
+  corners: readonly Vector3[],
+  sight: Vector3,
+  aspect: number,
+  reach = 0,
+): Vector3 {
+  const centre = new Vector3();
+  for (const corner of corners) centre.add(corner);
+  centre.divideScalar(Math.max(corners.length, 1));
+  const radius = Math.max(
+    1,
+    ...corners.map((corner) => corner.distanceTo(centre)),
+  );
+  const far = Math.max(radius, reach) + 1;
+  const distance = Math.max(radius * 3, far);
+  camera.up.set(0, 1, 0);
+  camera.position.copy(centre).addScaledVector(sight, -distance);
+  camera.lookAt(centre);
+  camera.updateMatrixWorld();
+  let width = 0;
+  let height = 0;
+  for (const corner of corners) {
+    const p = corner.clone().applyMatrix4(camera.matrixWorldInverse);
+    width = Math.max(width, Math.abs(p.x));
+    height = Math.max(height, Math.abs(p.y));
+  }
+  const margin = MARGIN * Math.min(aspect, 1);
+  // The world's length of the image's height.
+  const scale = Math.max(
+    width / (aspect / 2 - margin),
+    height / (1 / 2 - margin),
+    1e-3,
+  );
+  camera.top = scale / 2;
+  camera.bottom = -scale / 2;
+  setAspect(camera, aspect);
+  camera.zoom = 1;
+  camera.near = 0.01;
+  camera.far = distance + far;
   camera.updateProjectionMatrix();
-  return sphere.center.clone();
+  return centre;
+}
+
+/** Fits an orthographic camera's image to an aspect, keeping its height. */
+export function setAspect(camera: OrthographicCamera, aspect: number) {
+  const half = (camera.top - camera.bottom) / 2;
+  camera.left = -half * aspect;
+  camera.right = half * aspect;
+  camera.updateProjectionMatrix();
 }
