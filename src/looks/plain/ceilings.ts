@@ -16,14 +16,17 @@ import {
   clip,
   down,
   extent,
+  type Fit,
   into,
   material,
   plane,
   pieces,
-  rods,
+  type BoxFace,
+  box,
   type Sink,
   tiny,
   viewpoint,
+  within,
 } from "./geometry.ts";
 
 /** The underside of a vault along the outline's edge `edge`, from its start to its end. */
@@ -279,7 +282,63 @@ function vault(
   }
 }
 
-/** For `flat.beamed`, beams across the shorter direction of the space, under the ceiling. */
+/** A rectangle in plan, from its least corner to its greatest. */
+interface Rect {
+  min: Vec2;
+  max: Vec2;
+}
+
+/** Whether two rectangles overlap once each is grown by `gap` all round. */
+function near(a: Rect, b: Rect, gap: number): boolean {
+  return ([0, 1] as const).every(
+    (k) =>
+      (a.min[k] as number) < (b.max[k] as number) + 2 * gap - tiny &&
+      (b.min[k] as number) < (a.max[k] as number) + 2 * gap - tiny,
+  );
+}
+
+/** The least rectangle that holds both `a` and `b`. */
+function union(a: Rect, b: Rect): Rect {
+  return {
+    min: [Math.min(a.min[0], b.min[0]), Math.min(a.min[1], b.min[1])],
+    max: [Math.max(a.max[0], b.max[0]), Math.max(a.max[1], b.max[1])],
+  };
+}
+
+/** The rectangles, with any two that lie within `gap` of each other made one, until none do. */
+function merged(rects: Rect[], gap: number): Rect[] {
+  const out = [...rects];
+  for (let i = 0; i < out.length; i++) {
+    for (let j = i + 1; j < out.length; j++) {
+      if (!near(out[i] as Rect, out[j] as Rect, gap)) continue;
+      out[i] = union(out[i] as Rect, out[j] as Rect);
+      out.splice(j, 1);
+      j = i;
+    }
+  }
+  return out;
+}
+
+/** A bar from `a` to `b` across the beams, and from `lo` to `hi` along them. */
+interface Bar {
+  a: number;
+  b: number;
+  lo: number;
+  hi: number;
+  /** Its faces against the wall, which are left out. */
+  omit: BoxFace[];
+}
+
+/**
+ * For `flat.beamed`, beams across the shorter direction of the space, under the ceiling, framed
+ * round the holes. The framing treats as one opening the rectangle round any holes that lie
+ * within a beam's width of each other, or whose framing would otherwise meet, grown where need be
+ * to the end of a wall that would otherwise bear only part of a trimmer. A beam that meets
+ * an opening stops at its edge, leaving out any piece shorter than its width, and a trimmer
+ * across each side of the opening that beams stop at carries them, one for each part of the space
+ * across that side. A trimmer runs on from the beams it carries to the nearest beam either side
+ * that passes it whole, or else to the wall.
+ */
 function beams(
   p: FlatCeilingPlacement,
   context: Context,
@@ -288,9 +347,145 @@ function beams(
   if (context.lod === "reduced" || p.variant !== "beamed") return;
   const { min, max } = extent(p.outline);
   const axis = max[0] - min[0] >= max[1] - min[1] ? 0 : 1;
-  const positions = between(min[axis], max[axis], 1.5);
   const sink = into(material(buffers, "timber"));
-  rods(sink, p.outline, axis, positions, 0.2, p.top - 0.25, p.top, ["+z"]);
+  const [z0, z1] = [p.top - 0.25, p.top];
+  let openings = merged(p.holes.map(extent), width / 2);
+  for (;;) {
+    const framing = frame(p.outline, axis, openings);
+    if ("bars" in framing) {
+      for (const { a, b, lo, hi, omit } of framing.bars) {
+        const leave: BoxFace[] = ["+z", ...omit];
+        if (axis === 0) box(sink, [a, lo, z0], [b, hi, z1], leave);
+        else box(sink, [lo, a, z0], [hi, b, z1], leave);
+      }
+      return;
+    }
+    const { drop, add } = framing.redo;
+    openings = merged(
+      [...openings.filter((_, k) => !drop.includes(k)), add],
+      width / 2,
+    );
+  }
+}
+
+/** The width of a beam or trimmer. */
+const width = 0.2;
+
+/**
+ * The beams and trimmers of a beamed ceiling over `outline`, round `openings`, with the beams
+ * lying along the coordinate other than `axis`; or else the openings to put in place of others
+ * and frame again: an opening grown to a corner its trimmer would end at with too little bearing,
+ * or two openings whose framing would meet made one.
+ */
+function frame(
+  outline: readonly Vec2[],
+  axis: 0 | 1,
+  openings: readonly Rect[],
+): { bars: Bar[] } | { redo: { drop: number[]; add: Rect } } {
+  const other = (1 - axis) as 0 | 1;
+  const { min, max } = extent(outline);
+  const [loFace, hiFace]: BoxFace[] = axis === 0 ? ["-y", "+y"] : ["-x", "+x"];
+  const [startFace, endFace]: BoxFace[] =
+    axis === 0 ? ["-x", "+x"] : ["-y", "+y"];
+  const low = (r: Rect, k: 0 | 1) => r.min[k] as number;
+  const high = (r: Rect, k: 0 | 1) => r.max[k] as number;
+  const bars: Bar[] = [];
+  /** For each opening, the centres of the beams that stop at its low and its high side. */
+  const cut = openings.map((): [number[], number[]] => [[], []]);
+  for (const c of between(min[axis], max[axis], 1.5)) {
+    const [a, b] = [c - width / 2, c + width / 2];
+    for (const fit of within(outline, axis, a, b)) {
+      let runs: Fit[] = [fit];
+      openings.forEach((o, i) => {
+        if (high(o, axis) <= a + tiny || low(o, axis) >= b - tiny) return;
+        runs = runs.flatMap((run) => {
+          if (high(o, other) <= run.lo + tiny) return [run];
+          if (low(o, other) >= run.hi - tiny) return [run];
+          const kept: Fit[] = [];
+          if (low(o, other) - run.lo >= width - tiny) {
+            kept.push({ ...run, hi: low(o, other), flushHi: false });
+            cut[i]?.[0].push(c);
+          }
+          if (run.hi - high(o, other) >= width - tiny) {
+            kept.push({ ...run, lo: high(o, other), flushLo: false });
+            cut[i]?.[1].push(c);
+          }
+          return kept;
+        });
+      });
+      for (const run of runs) {
+        bars.push({
+          a,
+          b,
+          lo: run.lo,
+          hi: run.hi,
+          omit: [
+            ...(run.flushLo ? [loFace as BoxFace] : []),
+            ...(run.flushHi ? [hiFace as BoxFace] : []),
+          ],
+        });
+      }
+    }
+  }
+  const beamBars = [...bars];
+  for (const [i, o] of openings.entries()) {
+    for (const side of [0, 1] as const) {
+      const centres = cut[i]?.[side] ?? [];
+      const edge = side === 0 ? low(o, other) : high(o, other);
+      const [lo, hi] = side === 0 ? [edge - width, edge] : [edge, edge + width];
+      for (const fit of within(outline, other, lo, hi)) {
+        const carried = centres.filter((c) => fit.lo < c && c < fit.hi);
+        if (carried.length === 0) continue;
+        const [first, last] = [Math.min(...carried), Math.max(...carried)];
+        let [start, end] = [fit.lo, fit.hi];
+        let [flushStart, flushEnd] = [fit.flushLo, fit.flushHi];
+        for (const beam of beamBars) {
+          if (beam.lo > lo + tiny || beam.hi < hi - tiny) continue;
+          const c = (beam.a + beam.b) / 2;
+          if (c < first && c > start) [start, flushStart] = [c, false];
+          if (c > last && c < end) [end, flushEnd] = [c, false];
+        }
+        // A wall that ends within the trimmer's width would bear only part of it. The opening
+        // grows to the wall's end, so that its trimmer lies wholly to one side.
+        const corner = outline.find(
+          (v) =>
+            (v[other] as number) > lo + tiny &&
+            (v[other] as number) < hi - tiny &&
+            (v[axis] as number) > start - tiny &&
+            (v[axis] as number) < end + tiny,
+        );
+        if (corner !== undefined) {
+          const add: Rect = { min: [...o.min], max: [...o.max] };
+          if (side === 0) add.min[other] = corner[other] as number;
+          else add.max[other] = corner[other] as number;
+          return { redo: { drop: [i], add } };
+        }
+        const trimmer: Rect = { min: [0, 0], max: [0, 0] };
+        trimmer.min[axis] = start;
+        trimmer.max[axis] = end;
+        trimmer.min[other] = lo;
+        trimmer.max[other] = hi;
+        const j = openings.findIndex(
+          (q, k) => k !== i && near(q, trimmer, width / 2),
+        );
+        if (j >= 0) {
+          const add = union(o, openings[j] as Rect);
+          return { redo: { drop: [i, j], add } };
+        }
+        bars.push({
+          a: start,
+          b: end,
+          lo,
+          hi,
+          omit: [
+            ...(flushStart ? [startFace as BoxFace] : []),
+            ...(flushEnd ? [endFace as BoxFace] : []),
+          ],
+        });
+      }
+    }
+  }
+  return { bars };
 }
 
 export const ceiling: Kind<FlatCeilingPlacement | VaultPlacement> = {

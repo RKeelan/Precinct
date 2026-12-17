@@ -8,7 +8,7 @@ Three specifications carry the detail: the building format, the scene format, an
 
 A building file is JSON. It passes through these stages:
 
-* Parsing and validation check the file against the format's JSON Schema, then check that the building it describes is consistent. The result is a building model, or a list of findings.
+* Parsing and validation check the file against the format's JSON Schema, then check that the building it describes is consistent. The result is a building model, with any warnings, or a list of findings.
 * The builder takes a building model, a look and a level of detail, and produces geometry: mesh buffers, and a record of what each piece of the geometry is. It works in two steps. It first lays the building out, which needs no look, and then has the look make each kind the layout places.
 * The builder's output goes one of three ways. The viewer draws it. The export writes it as glTF, and takes the building model as well, for the data it writes beside the model. The stills command renders a scene's saved cameras to image files.
 
@@ -93,6 +93,8 @@ Consistency errors include:
 - a space that refers to a level that does not exist.
 
 Spaces that overlap in plan at different heights are allowed, since a gallery over an aisle and a room over a cellar both do so. Whether two spaces occupy the same volume depends on each space's vertical extent, which is not obvious for a floor at a height of its own or under a vault. The building format specification defines a space's extent and the overlap rule.
+
+A consistency finding may instead be a warning, which does not stop the file being built, such as a newel whose treads are too shallow to walk comfortably. `precinct validate` prints warnings and exits 0 when they are all it finds.
 
 A finding about a feature names the feature by its identifier. Other findings, such as a malformed file, give the place in the file.
 

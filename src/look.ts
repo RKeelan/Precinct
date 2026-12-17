@@ -164,6 +164,8 @@ export interface FlatCeilingPlacement extends PlacementBase {
   /** The space's clear interior, in plan. */
   outline: Vec2[];
   top: number;
+  /** The outlines in plan of the shafts that pass through the ceiling. */
+  holes: Vec2[][];
 }
 
 export interface VaultPlacement extends PlacementBase {
@@ -241,8 +243,12 @@ export interface FlightPlacement extends PlacementBase {
 export interface NewelPlacement extends PlacementBase {
   group: "stair";
   kind: "newel";
-  /** For each height served, its height above the origin and its exit's direction in degrees. */
-  stops: { height: number; direction: number }[];
+  /**
+   * For each height served, its height above the origin, its exit's direction in degrees, the
+   * angle in degrees the stair winds through to it from the stop before, and the number of steps
+   * it takes from the stop before; the last two are 0 at the first.
+   */
+  stops: { height: number; direction: number; sweep: number; steps: number }[];
   clockwise: boolean;
 }
 

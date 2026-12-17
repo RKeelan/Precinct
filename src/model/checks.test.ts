@@ -5,7 +5,7 @@ import type {
   Plot,
   Space,
 } from "../format/building.ts";
-import { changed, findingsOf } from "./test-file.ts";
+import { changed, findingsOf, resolved } from "./test-file.ts";
 
 type Change = (file: BuildingFile, house: BuildingEntry, plot: Plot) => void;
 
@@ -1013,6 +1013,36 @@ describe("roofs, shafts, masses and stairs", () => {
       `${H}/stairs/newel/exits: has 2 exits, but the stair serves 3 heights (newel)`,
     ],
     [
+      "a newel that climbs too little in a whole turn for headroom",
+      (_, h) => {
+        h.stairs = {
+          newel: {
+            kind: "newel",
+            position: [2, 2],
+            diameter: 1.4,
+            exits: [0, 0],
+            serves: [1, 3],
+          },
+        };
+      },
+      `${H}/stairs/newel/serves: the stair climbs only 2 m in a whole turn, which leaves less than 2 m of headroom; it must climb at least 2.2 m (newel)`,
+    ],
+    [
+      "a newel whose treads are too shallow to walk, as a warning",
+      (_, h) => {
+        h.stairs = {
+          newel: {
+            kind: "newel",
+            position: [2, 2],
+            diameter: 1.4,
+            exits: [270, 90],
+            serves: [0, 2.8],
+          },
+        };
+      },
+      `${H}/stairs/newel/exits: warning: the stair's treads are 0.085 m deep at their centre line, less than 0.145 m; make the stair wider or give it more turn between its exits (newel)`,
+    ],
+    [
       "a ladder whose path has more than one segment",
       (_, h) => {
         h.stairs = {
@@ -1286,5 +1316,37 @@ describe("one fault, one finding", () => {
     expect(findingsOf(file)).toEqual([
       `${H}/spaces/hall/ceiling/top: unknown level "attic" (hall)`,
     ]);
+  });
+});
+
+describe("newel treads", () => {
+  test("finds nothing for a newel whose treads are deep enough", () => {
+    const file = changed((_, h) => {
+      h.stairs = {
+        newel: {
+          kind: "newel",
+          position: [2, 2],
+          diameter: 1.4,
+          exits: [270, 270],
+          serves: [0, 2.8],
+        },
+      };
+    });
+    expect(findingsOf(file)).toEqual([]);
+  });
+
+  test("leaves the model complete for a newel whose treads are shallow", () => {
+    const file = changed((_, h) => {
+      h.stairs = {
+        newel: {
+          kind: "newel",
+          position: [2, 2],
+          diameter: 1.4,
+          exits: [270, 90],
+          serves: [0, 2.8],
+        },
+      };
+    });
+    expect(resolved(file).ok).toBe(true);
   });
 });

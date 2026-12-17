@@ -7,13 +7,26 @@ export interface Finding {
   feature?: string;
   /** The place in the file, as a JSON Pointer. */
   path?: string;
+  /** `warning` for a finding that does not stop the file being built; any other finding does. */
+  severity?: "warning";
+}
+
+/** Whether a finding stops the file being built. */
+export function isError(finding: Finding): boolean {
+  return finding.severity !== "warning";
 }
 
 /**
- * A finding as one line of text: its place in the file, its message, and the feature concerned,
- * as `precinct validate` prints it.
+ * A finding as one line of text: its place in the file, `warning: ` for a warning, its message,
+ * and the feature concerned, as `precinct validate` prints it.
  */
-export function formatFinding({ path, message, feature }: Finding): string {
+export function formatFinding({
+  path,
+  message,
+  feature,
+  severity,
+}: Finding): string {
   const where = path === undefined ? "" : `${path === "" ? "/" : path}: `;
-  return `${where}${message}${feature === undefined ? "" : ` (${feature})`}`;
+  const warning = severity === "warning" ? "warning: " : "";
+  return `${where}${warning}${message}${feature === undefined ? "" : ` (${feature})`}`;
 }

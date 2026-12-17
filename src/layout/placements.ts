@@ -82,6 +82,7 @@ import {
   markOf,
   masonryAt,
 } from "./context.ts";
+import { stepsOf, windingOf } from "../model/newel.ts";
 import { outlinePoints, pathPoints } from "./facet.ts";
 import { cutsFloor, type PlanShaft } from "./floors.ts";
 import { type HoleFrame, profile } from "./holes.ts";
@@ -232,7 +233,7 @@ export function makePlacements(
       if (placement !== undefined) placements.push(placement);
     }
     for (const space of holder.spaces.values()) {
-      const placement = ceilingPlacement(context, holder, space);
+      const placement = ceilingPlacement(context, holder, space, shafts);
       if (placement !== undefined) placements.push(placement);
     }
     for (const roof of holder.roofs.values()) {
@@ -779,6 +780,7 @@ function stairPlacement(
     const first = newel.exits[0] ?? 0;
     const top = (newel.serves[newel.serves.length - 1] ?? lowest) - lowest;
     const r = newel.diameter / 2;
+    const { sweeps } = windingOf(newel.serves, newel.exits, newel.clockwise);
     return {
       ...common(
         "stair",
@@ -798,6 +800,8 @@ function stairPlacement(
       stops: newel.serves.map((height, i) => ({
         height: height - lowest,
         direction: normaliseDegrees((newel.exits[i] ?? first) - first),
+        sweep: i === 0 ? 0 : (sweeps[i - 1] ?? 0),
+        steps: i === 0 ? 0 : stepsOf(height - (newel.serves[i - 1] ?? height)),
       })),
       clockwise: newel.clockwise,
     };
@@ -1025,6 +1029,7 @@ function ceilingPlacement(
   context: Context,
   holder: Holder,
   space: Space,
+  shafts: PlanShaft[],
 ): FlatCeilingPlacement | VaultPlacement | undefined {
   const { ceiling } = space;
   if (typeof ceiling !== "object") return undefined;
@@ -1039,7 +1044,8 @@ function ceilingPlacement(
     const top = heightOut(holder.frame, ceiling.top);
     const slice = sliceAt(interior, top - 1e-4);
     if (slice === undefined) return undefined;
-    const outline = toHolder(outlinePoints(slice.outline, context.lod));
+    const ring = outlinePoints(slice.outline, context.lod);
+    const outline = toHolder(ring);
     return {
       ...common(
         "ceiling",
@@ -1058,6 +1064,15 @@ function ceilingPlacement(
       kind: "flat",
       outline,
       top: ceiling.top,
+      // As the builder leaves them out of the ceiling: those that reach above it from below it.
+      holes: shafts
+        .filter(
+          (s) =>
+            s.from < top - 1e-6 &&
+            s.to > top + 1e-6 &&
+            s.ring.some((q) => inRing(q, ring)),
+        )
+        .map((s) => toHolder(s.ring)),
     };
   }
   const springing = heightOut(holder.frame, ceiling.springing);

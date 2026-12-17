@@ -8,8 +8,8 @@ import { deriveResolvedWalls } from "./walls/derive.ts";
 
 /**
  * The findings of a building file: its schema errors, or once it matches its schema, its
- * consistency errors, including those of its walls and bodies. A file with no findings can be
- * built.
+ * consistency errors and warnings, including those of its walls and bodies. A file whose findings
+ * are all warnings can be built.
  */
 export function checkBuilding(text: string): Finding[] {
   const parsed = parseBuilding(text);
@@ -18,7 +18,7 @@ export function checkBuilding(text: string): Finding[] {
   const derived = deriveResolvedWalls(resolved.building);
   const walls = derived?.findings ?? [];
   return [
-    ...(resolved.ok ? [] : resolved.findings),
+    ...resolved.findings,
     ...walls,
     ...(derived !== undefined && walls.length === 0
       ? checkBodies(resolved.building, derived.walls)

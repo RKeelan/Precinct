@@ -41,6 +41,24 @@ describe("precinct validate", () => {
     expect(code).toBe(0);
   });
 
+  test("prints each warning and exits 0 for a file with only warnings", async () => {
+    const house = await Bun.file(
+      join(root, "examples/house.building.json"),
+    ).json();
+    house.buildings.house.stairs.newel = {
+      kind: "newel",
+      in: "kitchen",
+      position: [1.5, 6.5],
+      diameter: 1.4,
+      exits: [270, 90],
+      serves: ["ground", "first"],
+    };
+    const file = scratchFile("shallow.building.json", JSON.stringify(house));
+    const { stdout, code } = await run("validate", file);
+    expect(stdout).toContain("/buildings/house/stairs/newel/exits: warning: ");
+    expect(code).toBe(0);
+  });
+
   test("prints each finding and exits 1 for an invalid file", async () => {
     const file = scratchFile(
       "bad.building.json",
@@ -571,6 +589,20 @@ describe("formatFinding", () => {
         path: "/buildings/house/spaces/hall/colour",
       }),
     ).toBe("/buildings/house/spaces/hall/colour: unknown member (hall)");
+  });
+
+  test("marks a warning", () => {
+    expect(
+      formatFinding({
+        category: "consistency",
+        message: "the stair's treads are shallow",
+        feature: "newel",
+        path: "/buildings/house/stairs/newel/exits",
+        severity: "warning",
+      }),
+    ).toBe(
+      "/buildings/house/stairs/newel/exits: warning: the stair's treads are shallow (newel)",
+    );
   });
 
   test("gives the message alone where there is no path", () => {

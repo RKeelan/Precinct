@@ -6,6 +6,7 @@ import {
   build,
   checkBuilding,
   formatFinding,
+  isError,
   type Look,
   type Piece,
   parseBuilding,
@@ -73,10 +74,10 @@ export async function buildFile(
     return failed(`Cannot read ${label}${reason}`);
   }
   try {
-    // A file with no findings always parses.
+    // A file with no errors always parses.
     const checked = checkBuilding(text);
     const parsed = parseBuilding(text);
-    if (checked.length > 0 || !parsed.ok) {
+    if (checked.some(isError) || !parsed.ok) {
       return { built: false, findings: checked.map(formatFinding) };
     }
     const building = resolve(parsed.file).building;
@@ -84,11 +85,12 @@ export async function buildFile(
     const derived = walls.deriveWalls(building).walls;
     const glbs = new Map([["", await writeGltf(model)]]);
     const subjects = [subjectOf(building, null, derived)];
-    const findings = new Set(
-      model.missing.map(
+    const findings = new Set([
+      ...checked.map(formatFinding),
+      ...model.missing.map(
         ({ feature, kind }) => `Missing kind ${kind} (${feature})`,
       ),
-    );
+    ]);
     for (const id of building.buildings.keys()) {
       const alone = await buildAlone(parsed.file, id, look);
       if ("reason" in alone) {
@@ -153,8 +155,8 @@ export async function buildAlone(
   look: Look,
 ): Promise<{ glb: Uint8Array; subject: Subject } | { reason: string }> {
   const text = JSON.stringify(aloneFile(file, id));
-  // A file with no findings always parses.
-  const [finding] = checkBuilding(text);
+  // A file with no errors always parses.
+  const [finding] = checkBuilding(text).filter(isError);
   const parsed = parseBuilding(text);
   if (finding !== undefined || !parsed.ok) {
     return { reason: finding === undefined ? "" : formatFinding(finding) };

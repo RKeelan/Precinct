@@ -820,7 +820,9 @@ A `newel` winds round a centre:
 - `clockwise`: when `true`, the stair turns clockwise as it climbs, seen from above. The default is `false`.
 - `exits` (required): for each height in `serves`, in the same order, the direction from the centre to the middle of the stair's exit at that height.
 
-A newel serves two or more heights, and the kind winds it from each exit to the next. Its footprint is a circle of its diameter, and its bounds are that circle from the lowest height to the highest. Its exit at a height is the part of its rim within 30 degrees either side of the direction given.
+A newel serves two or more heights, and winds from each exit to the next. Its footprint is a circle of its diameter, and its bounds are that circle from the lowest height to the highest. Its exit at a height is the part of its rim within 30 degrees either side of the direction given.
+
+Between two exits a newel turns, in its direction, through the angle from the first exit's direction to the second's, or through a whole turn where the two are the same, and through as many whole turns more as bring its climb in a whole turn nearest to 2.8 m. It climbs evenly from each exit to the next. It must climb at least 2.2 m in every whole turn, so that each tread has 2.0 m of headroom, the least that England's Approved Document K allows over a stair, under the stair above it, which a kind makes no more than 0.2 m thick; it makes no whole turn more that would bring any whole turn's climb below that.
 
 A stair arrives at floors. A floor here is the clear floor of a space, a floor area, a walkable roof, the top of a wall with a walk, or the ground. The edge of a floor includes an edge a shaft makes in it, so a flight that stands over another in one shaft arrives.
 
@@ -1122,4 +1124,9 @@ Roofs, shafts, masses and stairs:
 - A dormer on an edge with no slope, or beyond the slope.
 - A shaft whose `to` is not above its `from`, a shaft that passes through a vault, or a mass whose `top` is not above its `bottom`.
 - A stair that does not arrive at each height it serves, a `flight` or `ladder` that serves more or fewer than two heights, a `ladder` whose path has more than one segment, `serves` out of order, or `exits` that do not number the same as `serves`.
+- A newel that climbs less than 2.2 m in some whole turn, even with no whole turns more than its exits need.
 - A floor that is not open over the whole footprint of a stair that rises through it.
+
+A warning is a finding that does not stop the file being built. Each of the following is a warning:
+
+- A newel whose treads are less than 0.145 m deep at their centre line, the circle midway between its centre and its rim, taking as few steps to each rise as keep each step within 0.22 m. These are the least going and the most rise BS 5395-2 allows for a small private spiral stair. Making the stair wider, or giving it more turn between its exits, deepens its treads.

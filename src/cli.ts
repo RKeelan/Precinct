@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { basename, join } from "node:path";
 import { checkBuilding } from "./check.ts";
-import { type Finding, formatFinding } from "./findings.ts";
+import { type Finding, formatFinding, isError } from "./findings.ts";
 import { parseBuilding, parseScene } from "./format/parse.ts";
 import { writeGltf } from "./gltf/index.ts";
 import type { BuildingModel } from "./model/types.ts";
@@ -60,13 +60,13 @@ export async function main(
   }
   const findings = check(text);
   for (const finding of findings) out(formatFinding(finding));
-  return findings.length > 0 ? 1 : 0;
+  return findings.some(isError) ? 1 : 0;
 }
 
 /**
  * Reads a building file and resolves it, or prints why it cannot be and returns the exit code: 2
  * where the file cannot be read or is not named as a building file, and 1, with its findings,
- * where it is not consistent.
+ * where it is not consistent. It prints any warnings either way.
  */
 async function readModel(
   file: string,
@@ -87,10 +87,8 @@ async function readModel(
     return 2;
   }
   const findings = checkBuilding(text);
-  if (findings.length > 0) {
-    for (const finding of findings) out(formatFinding(finding));
-    return 1;
-  }
+  for (const finding of findings) out(formatFinding(finding));
+  if (findings.some(isError)) return 1;
   const parsed = parseBuilding(text);
   if (!parsed.ok) return 1;
   return resolve(parsed.file).building;
