@@ -1,7 +1,7 @@
 /**
- * The page: draws the model the server holds in one of three views (the whole subject from
- * outside, a cutaway from above, or a three-quarters view with its nearest walls hidden) and lists
- * the findings. It follows the server's reports and loads each new model in place of the last,
+ * The page: draws the model the server holds in one of four views (a walk at eye height, the whole
+ * subject from outside, a cutaway from above, or a three-quarters view with its nearest walls
+ * hidden) and lists the findings. It follows the server's reports and loads each new model in place of the last,
  * keeping the view, subject and level where they still exist.
  */
 
@@ -10,6 +10,7 @@ import {
   type Mesh,
   type Object3D,
   OrthographicCamera,
+  PerspectiveCamera,
   Vector3,
   WebGLRenderer,
 } from "three";
@@ -39,8 +40,24 @@ import {
   setAspect,
   sightOf,
   toPlot,
+  toWorld,
   VIEW_CAMERAS,
 } from "./stage.ts";
+import {
+  canStand,
+  climbs,
+  collides,
+  type Held,
+  isLadder,
+  letGo,
+  octreeOf,
+  press,
+  START,
+  startOf,
+  Walker,
+  type World,
+  wishOf,
+} from "./walk.ts";
 
 const element = <T extends HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -57,11 +74,13 @@ const levelSelect = element<HTMLSelectElement>("level-select");
 const cutField = element("cut-field");
 const cutRange = element<HTMLInputElement>("cut-range");
 const cutValue = element<HTMLOutputElement>("cut-value");
+const walkHint = element("walk-hint");
 
 const renderer = new WebGLRenderer({ canvas, antialias: true });
 renderer.localClippingEnabled = true;
 const scene = litScene();
 const camera = new OrthographicCamera(-1, 1, 1, -1, 0.01, 1000);
+const walkCamera = new PerspectiveCamera(60, 1, 0.05, 2000);
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
 const loader = new GLTFLoader();
@@ -99,6 +118,10 @@ function draw() {
   drawing = true;
   requestAnimationFrame(() => {
     drawing = false;
+    if (choice.view === "walk") {
+      renderer.render(scene, walkCamera);
+      return;
+    }
     controls.update();
     renderer.render(scene, camera);
   });
@@ -122,6 +145,8 @@ function resize() {
   renderer.setSize(width, height, false);
   if (moved || shown === undefined) setAspect(camera, aspect());
   else frame();
+  walkCamera.aspect = aspect();
+  walkCamera.updateProjectionMatrix();
   draw();
 }
 // The canvas changes size with the window, and with the controls above it as they wrap.
@@ -148,6 +173,11 @@ function inView(at: Shown, piece: LoadedPiece): boolean {
 
 /** Draws the pieces the view draws, less what the hidden walls take away. */
 function show(at: Shown) {
+  if (choice.view === "walk") {
+    at.model.show(() => true);
+    at.cut.set(undefined, false);
+    return;
+  }
   at.model.show(
     (piece) => inView(at, piece) && !hidden.features.has(piece.feature),
     hidden.regions,
@@ -173,10 +203,10 @@ function hideNearest() {
 
 /** Frames the view's camera on the subject, as the view takes it up. */
 function frame() {
-  if (shown === undefined) return;
+  if (shown === undefined || choice.view === "walk") return;
   const at = shown;
-  const { facing, pitch } = VIEW_CAMERAS[choice.view];
-  const sight = sightOf(facing, pitch, at.subject.rotation);
+  const { facing, pitch: tilt } = VIEW_CAMERAS[choice.view];
+  const sight = sightOf(facing, tilt, at.subject.rotation);
   const corners = boundsOf(
     at.model.points(
       (piece) => inView(at, piece) && piece.feature !== at.subject.plot,
@@ -204,10 +234,200 @@ function apply(reframe: boolean) {
   if (shown === undefined) return;
   const at = shown;
   hidden = nothingHidden();
-  if (reframe) frame();
+  controls.enabled = choice.view !== "walk";
+  if (choice.view === "walk") {
+    walk(at);
+  } else if (reframe) {
+    frame();
+  }
   if (choice.view === "three-quarters") hideNearest();
   show(at);
   draw();
+}
+
+/** A walk through the model shown: the octree of what the walker collides with, and the walker. */
+interface Walking {
+  model: LoadedModel;
+  /** The subject the walk is through, by the key of its model and its identifier. */
+  subject: string;
+  world: World;
+  walker: Walker;
+  /** The height in the world below which a walker has fallen out of the model. */
+  floor: number;
+  /** Whether the walk started where the walker could stand. */
+  stands: boolean;
+}
+
+let walking: Walking | undefined;
+/** The walker's heading in plan, in radians from +x of the plot, and the pitch of its eye. */
+let heading = 0;
+let pitch = 0;
+const keys: Held = { forward: false, back: false, left: false, right: false };
+/** The time of the last frame of a walk, or null while no walk is drawn. */
+let lastFrame: number | null = null;
+
+/**
+ * Takes up a walk through the model shown. A new model gets a new octree, built here rather than
+ * as each frame is drawn; the walker keeps its place where it can still stand there, and otherwise
+ * starts again in front of the subject's entrance.
+ */
+function walk(at: Shown) {
+  const subject = `${at.key}/${at.subject.id ?? ""}`;
+  if (walking?.model !== at.model) {
+    const began = performance.now();
+    const world = octreeOf(
+      at.model.triangles((piece) => collides(piece) && piece.part !== "stair"),
+      at.model.triangles(climbs),
+      at.model.triangles(isLadder),
+    );
+    console.info(
+      `Built the collision octree in ${Math.round(performance.now() - began)} ms`,
+    );
+    const corners =
+      boundsOf(
+        at.model.points(() => true),
+        0,
+      ) ?? [];
+    const floor = Math.min(...corners.map((c) => c.y)) - 10;
+    const before = walking;
+    walking = {
+      model: at.model,
+      subject,
+      world,
+      walker: before?.walker ?? new Walker(new Vector3()),
+      floor,
+      stands: before?.stands ?? false,
+    };
+    const kept =
+      before !== undefined &&
+      before.subject === subject &&
+      canStand(world, before.walker.foot, 2);
+    if (!kept) startAgain(at);
+  } else if (walking.subject !== subject) {
+    walking.subject = subject;
+    startAgain(at);
+  }
+  if (lastFrame === null) {
+    lastFrame = performance.now();
+    requestAnimationFrame(walkFrame);
+  }
+  showWalkHint();
+}
+
+/** Puts the walker where a walk through the model shown starts. */
+function startAgain(at: Shown) {
+  if (walking === undefined) return;
+  const own = boundsOf(
+    at.model.points(
+      (piece) =>
+        drawsFeature(at.subject, piece.feature) &&
+        piece.feature !== at.subject.plot,
+    ),
+    at.subject.rotation,
+  );
+  const centre = (own ?? []).reduce((sum, c) => sum.add(c), new Vector3());
+  centre.divideScalar(Math.max(own?.length ?? 0, 1));
+  const [x, y] = toPlot(centre);
+  // The bounds' diagonal in plan, from the lowest corner to its opposite on the same height.
+  const across =
+    own === undefined ? 0 : (own[0] as Vector3).distanceTo(own[6] as Vector3);
+  const start = startOf(at.subject.entrances, walking.world, {
+    centre: [x, y],
+    floor: defaultLevel(at.subject)?.height ?? 0,
+    rotation: at.subject.rotation,
+    reach: across + START,
+  });
+  walking.stands = start.stands;
+  walking.walker.placeAt(start.foot);
+  heading = start.heading;
+  pitch = 0;
+}
+
+/** Moves the walker on to the time of this frame and draws it, while the walk is the view. */
+function walkFrame(time: number) {
+  if (choice.view !== "walk" || walking === undefined) {
+    lastFrame = null;
+    return;
+  }
+  const seconds = (time - (lastFrame ?? time)) / 1000;
+  lastFrame = time;
+  const { walker, world } = walking;
+  walker.update(world, wishOf(keys, heading), seconds);
+  if (walker.foot.y < walking.floor && shown !== undefined) {
+    // A walker that fell from where it could stand starts again; one that never could stays put.
+    if (walking.stands) startAgain(shown);
+    else {
+      walker.foot.y = walking.floor;
+      walker.velocity.set(0, 0, 0);
+    }
+  }
+  const eye = walker.eye;
+  walkCamera.position.copy(eye);
+  walkCamera.up.set(0, 1, 0);
+  walkCamera.lookAt(
+    eye.add(
+      toWorld(
+        Math.cos(pitch) * Math.cos(heading),
+        Math.cos(pitch) * Math.sin(heading),
+        Math.sin(pitch),
+      ),
+    ),
+  );
+  renderer.render(scene, walkCamera);
+  requestAnimationFrame(walkFrame);
+}
+
+function showWalkHint() {
+  walkHint.hidden =
+    choice.view !== "walk" || document.pointerLockElement === canvas;
+}
+
+/** How far the eye turns for each pixel the mouse moves, in radians. */
+const TURN = 0.0025;
+
+function look(dx: number, dy: number) {
+  heading -= dx * TURN;
+  pitch = Math.max(-1.5, Math.min(1.5, pitch - dy * TURN));
+}
+
+// A click locks the pointer, so that the mouse looks around until Esc releases it. Until then, or
+// where the pointer cannot be locked, dragging looks around.
+let dragFrom: [number, number] | null = null;
+canvas.addEventListener("pointerdown", (event) => {
+  if (choice.view !== "walk") return;
+  dragFrom = [event.clientX, event.clientY];
+});
+canvas.addEventListener("pointermove", (event) => {
+  if (choice.view !== "walk") return;
+  if (document.pointerLockElement === canvas) {
+    look(event.movementX, event.movementY);
+  } else if (dragFrom !== null) {
+    look(event.clientX - dragFrom[0], event.clientY - dragFrom[1]);
+    dragFrom = [event.clientX, event.clientY];
+  }
+});
+canvas.addEventListener("pointerup", () => {
+  dragFrom = null;
+});
+canvas.addEventListener("click", () => {
+  if (choice.view !== "walk" || document.pointerLockElement === canvas) return;
+  // A browser that cannot lock the pointer rejects the request, and dragging still looks around.
+  Promise.resolve(canvas.requestPointerLock()).catch(() => {});
+});
+document.addEventListener("pointerlockchange", showWalkHint);
+
+document.addEventListener("keydown", (event) => onKey(event, true));
+document.addEventListener("keyup", (event) => onKey(event, false));
+window.addEventListener("blur", () => letGo(keys));
+
+function onKey(event: KeyboardEvent, down: boolean) {
+  const { target } = event;
+  // A menu does not keep the walk's keys: taking them here stops it choosing with them.
+  const inField =
+    target instanceof Element && !!target.closest("input, textarea");
+  if (press(keys, event.code, down, choice.view === "walk", inField)) {
+    event.preventDefault();
+  }
 }
 
 /**
@@ -256,9 +476,10 @@ function showControls() {
     ...subject.levels.map((l) => option(levelKey(l), l.label)),
   );
   levelSelect.value = choice.level ?? "";
-  levelField.hidden = choice.view === "whole";
+  const above = choice.view !== "whole" && choice.view !== "walk";
+  levelField.hidden = !above;
   const level = subject.levels.find((l) => levelKey(l) === choice.level);
-  cutField.hidden = choice.view === "whole";
+  cutField.hidden = !above;
   cutRange.disabled = level === undefined;
   if (level === undefined) {
     cutValue.textContent = "None";
@@ -280,6 +501,15 @@ function showControls() {
 viewSelect.addEventListener("change", () => {
   choice = { ...choice, view: viewSelect.value as View, cut: null };
   moved = false;
+  if (choice.view === "walk") {
+    // The walk starts again in front of the entrance.
+    if (walking !== undefined) walking.subject = "";
+    // The arrow keys move the walker, rather than choosing another view.
+    viewSelect.blur();
+  } else {
+    letGo(keys);
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+  }
   update(true);
 });
 subjectSelect.addEventListener("change", () => {
@@ -293,6 +523,8 @@ subjectSelect.addEventListener("change", () => {
     cut: null,
   };
   moved = false;
+  // The arrow keys move the walker, rather than choosing another subject.
+  if (choice.view === "walk") subjectSelect.blur();
   update(true);
 });
 levelSelect.addEventListener("change", () => {

@@ -53,6 +53,19 @@ describe("LoadedModel", () => {
     ]);
   });
 
+  test("gives the triangles of the pieces it keeps in the world, as first loaded", () => {
+    const { model } = loaded();
+    // Drawing only the floor rewrites the mesh's indices, but not the triangles it gives.
+    model.show((piece) => piece.part === "floor");
+    const triangles = [...model.triangles((piece) => piece.part === "wall")];
+    expect(triangles).toHaveLength(1);
+    expect(triangles[0]?.map((v) => v.toArray())).toEqual([
+      [0, 1, 0],
+      [0, 4, 0],
+      [1, 1, 0],
+    ]);
+  });
+
   test("draws the pieces it keeps and leaves the others out", () => {
     const { model, mesh } = loaded();
     model.show((piece) => piece.part === "wall");

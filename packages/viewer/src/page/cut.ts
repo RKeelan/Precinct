@@ -7,7 +7,7 @@
 import type { HideableEdge, Level, Subject } from "../report.ts";
 import type { Region } from "./clip.ts";
 
-export type View = "whole" | "cutaway" | "three-quarters";
+export type View = "walk" | "whole" | "cutaway" | "three-quarters";
 
 /** How a view is set up: the view, its subject, and the level and height of its cut. */
 export interface Choice {
@@ -57,14 +57,15 @@ export function defaultCut(
   level: Level,
 ): number | undefined {
   if (view === "cutaway") return CUTAWAY_CUT;
-  if (view === "whole") return undefined;
+  if (view === "whole" || view === "walk") return undefined;
   const next = nextLevel(subject, level);
   return next === undefined ? undefined : next.height - level.height;
 }
 
 /** The height of a view's plane in the plot's z, or undefined where the view is not cut. */
 export function planeOf(choice: Choice, subject: Subject): number | undefined {
-  if (choice.view === "whole" || choice.level === null) return undefined;
+  if (choice.view === "whole" || choice.view === "walk") return undefined;
+  if (choice.level === null) return undefined;
   const level = subject.levels.find((l) => levelKey(l) === choice.level);
   if (level === undefined) return undefined;
   const cut = choice.cut ?? defaultCut(choice.view, subject, level);

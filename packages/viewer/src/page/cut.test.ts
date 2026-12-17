@@ -35,6 +35,7 @@ const house: Subject = {
     level("eaves", 5.4),
   ],
   edges: [],
+  entrances: [],
   slabTops: {},
 };
 
@@ -173,6 +174,7 @@ describe("settle", () => {
     rotation: 0,
     levels: [level("street", 0, "lot")],
     edges: [],
+    entrances: [],
     slabTops: {},
   };
   const subjects = [precinct, house];

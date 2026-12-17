@@ -152,6 +152,19 @@ export class LoadedModel {
       }
     }
   }
+
+  /** The triangles of the pieces `keep` keeps, as their corners in the world. */
+  *triangles(
+    keep: (piece: LoadedPiece) => boolean,
+  ): Generator<[Vector3, Vector3, Vector3]> {
+    const corners: Vector3[] = [];
+    for (const point of this.points(keep)) {
+      corners.push(point);
+      if (corners.length === 3) {
+        yield corners.splice(0, 3) as [Vector3, Vector3, Vector3];
+      }
+    }
+  }
 }
 
 /** The triangles of some pieces of one mesh, as regions leave them. */
