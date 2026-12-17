@@ -1,7 +1,7 @@
 /**
  * The page: draws the model the server holds in one of four views (a walk at eye height, the whole
  * subject from outside, a cutaway from above, or a three-quarters view with its nearest walls
- * hidden) and lists the findings. It follows the server's reports and loads each new model in place of the last,
+ * hidden) and lists the findings. Each view works with a mouse and keyboard or by touch. It follows the server's reports and loads each new model in place of the last,
  * keeping the view, subject and level where they still exist.
  */
 
@@ -11,6 +11,7 @@ import {
   type Object3D,
   OrthographicCamera,
   PerspectiveCamera,
+  TOUCH,
   Vector3,
   WebGLRenderer,
 } from "three";
@@ -43,6 +44,7 @@ import {
   toWorld,
   VIEW_CAMERAS,
 } from "./stage.ts";
+import { REACH, TouchWalk, wishOfPush } from "./touch.ts";
 import {
   canStand,
   climbs,
@@ -75,6 +77,8 @@ const cutField = element("cut-field");
 const cutRange = element<HTMLInputElement>("cut-range");
 const cutValue = element<HTMLOutputElement>("cut-value");
 const walkHint = element("walk-hint");
+const stick = element("stick");
+const knob = element("knob");
 
 const renderer = new WebGLRenderer({ canvas, antialias: true });
 renderer.localClippingEnabled = true;
@@ -225,6 +229,8 @@ function frame() {
   }
   controls.target.copy(frameBounds(camera, corners, sight, aspect(), reach));
   controls.enableRotate = choice.view !== "cutaway";
+  // A cutaway does not turn, so one finger moves it instead.
+  controls.touches.ONE = choice.view === "cutaway" ? TOUCH.PAN : TOUCH.ROTATE;
   controls.update();
 }
 
@@ -241,6 +247,7 @@ function apply(reframe: boolean) {
     frame();
   }
   if (choice.view === "three-quarters") hideNearest();
+  showWalkHint();
   show(at);
   draw();
 }
@@ -352,7 +359,12 @@ function walkFrame(time: number) {
   const seconds = (time - (lastFrame ?? time)) / 1000;
   lastFrame = time;
   const { walker, world } = walking;
-  walker.update(world, wishOf(keys, heading), seconds);
+  const push = fingers.push;
+  const wish =
+    push.ahead === 0 && push.aside === 0
+      ? wishOf(keys, heading)
+      : wishOfPush(push, heading);
+  walker.update(world, wish, seconds);
   if (walker.foot.y < walking.floor && shown !== undefined) {
     // A walker that fell from where it could stand starts again; one that never could stays put.
     if (walking.stands) startAgain(shown);
@@ -377,9 +389,46 @@ function walkFrame(time: number) {
   requestAnimationFrame(walkFrame);
 }
 
+/** Whether touch is in use: from the start on a touch screen, and from any touch until a mouse or pen is used. */
+let touching = matchMedia("(pointer: coarse)").matches;
+/** Whether a finger has touched the walk's view, after which the hint is not needed. */
+let touchedWalk = false;
+const fingers = new TouchWalk();
+
+const MOUSE_HINT =
+  "Click to look around. Move with WASD or the arrow keys. Press Esc to release the mouse.";
+const TOUCH_HINT = "Use the joystick to move. Drag to look around.";
+
 function showWalkHint() {
+  const walkView = choice.view === "walk";
+  if (touching) document.body.dataset.touch = "";
+  else delete document.body.dataset.touch;
+  walkHint.textContent = touching ? TOUCH_HINT : MOUSE_HINT;
   walkHint.hidden =
-    choice.view !== "walk" || document.pointerLockElement === canvas;
+    !walkView ||
+    (touching ? touchedWalk : document.pointerLockElement === canvas);
+  stick.hidden = !walkView || !touching;
+  if (!walkView) fingers.clear();
+  showKnob();
+}
+
+function showKnob() {
+  const [x, y] = fingers.knob;
+  knob.style.transform = `translate(${x}px, ${y}px)`;
+}
+
+/** The joystick's centre, in client pixels. */
+function stickCentre(): [number, number] {
+  const box = stick.getBoundingClientRect();
+  return [box.left + box.width / 2, box.top + box.height / 2];
+}
+
+/** Notes the kind of pointer used, showing or hiding the touch controls when it changes. */
+function usePointer(event: PointerEvent) {
+  const touch = event.pointerType === "touch";
+  if (touch === touching) return;
+  touching = touch;
+  showWalkHint();
 }
 
 /** How far the eye turns for each pixel the mouse moves, in radians. */
@@ -392,13 +441,42 @@ function look(dx: number, dy: number) {
 
 // A click locks the pointer, so that the mouse looks around until Esc releases it. Until then, or
 // where the pointer cannot be locked, dragging looks around.
+// A finger is handled by the touch controls, with no pointer lock.
 let dragFrom: [number, number] | null = null;
+document.addEventListener("pointerdown", usePointer, { capture: true });
 canvas.addEventListener("pointerdown", (event) => {
   if (choice.view !== "walk") return;
+  if (event.pointerType === "touch") {
+    const centre = stickCentre();
+    const [dx, dy] = [event.clientX - centre[0], event.clientY - centre[1]];
+    // A finger takes the joystick anywhere on its ring, or a little beyond it.
+    const onStick = !stick.hidden && Math.hypot(dx, dy) <= REACH * 2;
+    fingers.down(
+      event.pointerId,
+      event.clientX,
+      event.clientY,
+      onStick,
+      centre,
+    );
+    canvas.setPointerCapture(event.pointerId);
+    touchedWalk = true;
+    showWalkHint();
+    return;
+  }
   dragFrom = [event.clientX, event.clientY];
 });
 canvas.addEventListener("pointermove", (event) => {
   if (choice.view !== "walk") return;
+  if (event.pointerType === "touch") {
+    const [dx, dy] = fingers.move(
+      event.pointerId,
+      event.clientX,
+      event.clientY,
+    );
+    look(dx, dy);
+    showKnob();
+    return;
+  }
   if (document.pointerLockElement === canvas) {
     look(event.movementX, event.movementY);
   } else if (dragFrom !== null) {
@@ -406,11 +484,16 @@ canvas.addEventListener("pointermove", (event) => {
     dragFrom = [event.clientX, event.clientY];
   }
 });
-canvas.addEventListener("pointerup", () => {
+function lift(event: PointerEvent) {
   dragFrom = null;
-});
+  fingers.up(event.pointerId);
+  showKnob();
+}
+canvas.addEventListener("pointerup", lift);
+canvas.addEventListener("pointercancel", lift);
 canvas.addEventListener("click", () => {
   if (choice.view !== "walk" || document.pointerLockElement === canvas) return;
+  if (touching) return;
   // A browser that cannot lock the pointer rejects the request, and dragging still looks around.
   Promise.resolve(canvas.requestPointerLock()).catch(() => {});
 });
@@ -418,7 +501,11 @@ document.addEventListener("pointerlockchange", showWalkHint);
 
 document.addEventListener("keydown", (event) => onKey(event, true));
 document.addEventListener("keyup", (event) => onKey(event, false));
-window.addEventListener("blur", () => letGo(keys));
+window.addEventListener("blur", () => {
+  letGo(keys);
+  fingers.clear();
+  showKnob();
+});
 
 function onKey(event: KeyboardEvent, down: boolean) {
   const { target } = event;
@@ -605,6 +692,8 @@ async function load(id: string, key: string) {
   apply(!moved);
   showPanel();
 }
+
+showWalkHint();
 
 const events = new EventSource("/events");
 events.addEventListener("open", () => {

@@ -160,6 +160,8 @@ The viewer is a served web page that draws the builder's output with Three.js, s
 - a three-quarters view with the nearest one or two walls hidden;
 - the whole building from outside.
 
+Each view works with a mouse and keyboard or by touch. A walk moves with WASD or the arrow keys and looks round as the mouse moves, with the pointer locked; on a touch screen it moves with a joystick at the lower left, faster the further it is pushed, and looks round as a finger drags anywhere else, both at once. The other views turn with one finger, or with the mouse, and zoom and pan with two; a cutaway, which does not turn, pans with one. The page takes a pointer as touch from its pointer events, not from the browser's name.
+
 The viewer draws a scene's figures and can take up its saved cameras. It reloads when the building file or the scene file changes.
 
 The viewer's server builds the building file with the plain look when it starts and each time the file changes, once for the whole precinct and once for each building built without the rest of the precinct. It sends the page the findings and, for each of these subjects, its model and what the page needs of the building model to cut it and hide its walls: its levels, the walls a three-quarters view may hide, and the entrances a walk starts in front of. The page puts each new model in place of the last without reloading. When the file does not build, the page lists why and keeps the last model that did.

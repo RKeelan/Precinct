@@ -34,18 +34,21 @@
         <output id="cut-value" for="cut-range"></output>
       </label>
     </form>
-    <canvas id="view"></canvas>
-    <p id="walk-hint" hidden>
-      Click to look around. Move with WASD or the arrow keys. Press Esc to
-      release the mouse.
-    </p>
-    <aside id="findings" aria-live="polite">
-      <details open>
-        <summary id="findings-title">Loading…</summary>
-        <p id="findings-note"></p>
-        <ul id="findings-list"></ul>
-      </details>
-    </aside>
+    <div id="stage">
+      <canvas id="view"></canvas>
+      <div id="stick" hidden aria-hidden="true"><div id="knob"></div></div>
+      <p id="walk-hint" hidden>
+        Click to look around. Move with WASD or the arrow keys. Press Esc to
+        release the mouse.
+      </p>
+      <aside id="findings" aria-live="polite">
+        <details open>
+          <summary id="findings-title">Loading…</summary>
+          <p id="findings-note"></p>
+          <ul id="findings-list"></ul>
+        </details>
+      </aside>
+    </div>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>
