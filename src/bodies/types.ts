@@ -5,7 +5,7 @@
  */
 
 import type { Edge } from "../model/edges.ts";
-import type { Id } from "../model/types.ts";
+import type { ConstructionBand, Id } from "../model/types.ts";
 import type { Point } from "../model/vector.ts";
 import type { Profile } from "../walls/profiles.ts";
 
@@ -58,6 +58,7 @@ export interface Body {
   /** Whether the wall is derived from the edges of spaces, rather than free-standing. */
   derived: boolean;
   construction: string;
+  bands?: ConstructionBand[];
   thickness: number;
   base: Profile;
   /** Absent where nothing limits the body from above. */

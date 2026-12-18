@@ -12,17 +12,18 @@
  * lies in it or that passes through it.
  */
 
-import type { Side, Vec3 } from "../look.ts";
+import type { Side, Vec3, WallPart } from "../look.ts";
 import { newell } from "../mesh/vec3.ts";
 import type { Body } from "../bodies/types.ts";
-import type { Edge, Segment } from "../model/edges.ts";
+import { type Edge, type Segment, stationAt } from "../model/edges.ts";
 import { distanceAlong } from "../model/region.ts";
 import { heightAt, highest, lowest, type Profile } from "../walls/profiles.ts";
 import type { Walls } from "../walls/types.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
-import type { Id } from "../model/types.ts";
+import type { ConstructionBand, Id } from "../model/types.ts";
 import {
   add,
+  cross,
   dot,
   left,
   normalise,
@@ -44,6 +45,7 @@ import {
 import { edgePoints, outlinePoints } from "./facet.ts";
 import { type HoleFrame, holePoint } from "./holes.ts";
 import type { Mapping, Owner, Shell } from "./shell.ts";
+import { constructionAt } from "../walls/construction.ts";
 
 /** Texture coordinates by the two axes that lie most nearly in a face. */
 export function mappingFor(normal: Vec3): Mapping {
@@ -59,12 +61,82 @@ export function mappingFor(normal: Vec3): Mapping {
 /** What a face of a solid belongs to, before its mark is known. */
 interface Maker {
   buffer: string;
+  bands?: ConstructionBand[];
+  wallPart?: WallPart;
   feature: Id;
   /**
    * The part a side is written as: a party wall's far face is `party`, a side of the earth `earth`,
    * any other side `wall`.
    */
   part?: "party" | "earth";
+}
+
+/** Whether an edge of a piece continues the plane or curve of a wall face. */
+function alongFace(a: Point, b: Point, face: Edge): boolean {
+  const onLine = (p: Point, at: Point, direction: Point) =>
+    Math.abs(cross(sub(p, at), direction)) <= 1e-6;
+  const onTangent = (distance: number) => {
+    const { point, tangent } = stationAt(face, distance);
+    return onLine(a, point, tangent) && onLine(b, point, tangent);
+  };
+  if (face.shape === "segment") return onTangent(0);
+  const onCircle = (p: Point) =>
+    Math.abs(Math.hypot(...sub(p, face.centre)) - face.radius) <= 1e-6;
+  return (onCircle(a) && onCircle(b)) || onTangent(0) || onTangent(face.length);
+}
+
+/** Clips a planar polygon to one side of a construction change. */
+function clipHeight(points: Vec3[], z: number, above: boolean): Vec3[] {
+  const clipped: Vec3[] = [];
+  for (const [i, p] of points.entries()) {
+    const q = points[(i + 1) % points.length] as Vec3;
+    const keep = above ? p[2] >= z : p[2] <= z;
+    if (keep) clipped.push(p);
+    if ((p[2] - z) * (q[2] - z) < 0) {
+      const t = (z - p[2]) / (q[2] - p[2]);
+      clipped.push([p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]), z]);
+    }
+  }
+  return clipped;
+}
+
+/** Writes the portion of each surface in each construction, without adding faces at the cuts. */
+function writeConstruction(
+  shell: Shell,
+  owner: Owner,
+  bands: ConstructionBand[] | undefined,
+  triangles: [Vec3, Vec3, Vec3][],
+  normal: Vec3,
+  below = false,
+): void {
+  const mapping = mappingFor(normal);
+  if (bands === undefined || bands.length === 0) {
+    shell.triangles(owner, triangles, normal, mapping);
+    return;
+  }
+  const construction = owner.buffer.slice("construction:".length);
+  const write = (points: Vec3[], z: number) =>
+    shell.polygon(
+      {
+        ...owner,
+        buffer: `construction:${constructionAt(construction, bands, z, below)}`,
+      },
+      points,
+      normal,
+      mapping,
+    );
+  for (const triangle of triangles) {
+    let low = Math.min(...triangle.map((p) => p[2]));
+    const high = Math.max(...triangle.map((p) => p[2]));
+    let rest: Vec3[] = triangle;
+    for (const { from } of bands) {
+      if (from <= low + 1e-9 || from >= high - 1e-9) continue;
+      write(clipHeight(rest, from, false), (low + from) / 2);
+      rest = clipHeight(rest, from, true);
+      low = from;
+    }
+    write(rest, (low + high) / 2);
+  }
 }
 
 /** A face on a vertical plane, in the plane's coordinates: u along it, and z. */
@@ -440,11 +512,19 @@ function cap(
         side = markBeyond(context, p, z(p) - 0.005) ?? "outside";
       }
     }
-    shell.triangles(
-      { buffer: maker.buffer, feature: maker.feature, part: "wall", side },
+    writeConstruction(
+      shell,
+      {
+        buffer: maker.buffer,
+        feature: maker.feature,
+        part: "wall",
+        side,
+        wallPart: up ? "top" : "foot",
+      },
+      maker.bands,
       triangles,
       normal,
-      mappingFor(normal),
+      up,
     );
   }
 }
@@ -569,6 +649,7 @@ export function makeWalls(
       buffer: `construction:${body.construction}`,
       feature: body.name,
     };
+    if (body.bands !== undefined) maker.bands = body.bands;
     for (const piece of bodies.pieces[index] ?? []) {
       const heights = bodyHeights(
         stretch.edge,
@@ -579,11 +660,15 @@ export function makeWalls(
       );
       const ring = outlinePoints(piece.outline, context.lod);
       for (let k = 0; k < ring.length; k++) {
+        const a = ring[k] as Point;
+        const b = ring[(k + 1) % ring.length] as Point;
         gathered.side(
-          ring[k] as Point,
-          ring[(k + 1) % ring.length] as Point,
+          a,
+          b,
           heights,
-          maker,
+          alongFace(a, b, body.left) || alongFace(a, b, body.right)
+            ? maker
+            : { ...maker, wallPart: "end" },
         );
       }
       if (stretch.edge.shape === "segment") {
@@ -619,21 +704,33 @@ export function makeWalls(
   }
   for (const fill of bodies.fills) {
     if (fill.top === undefined) continue;
-    const maker: Maker = {
-      buffer: `construction:${fill.construction}`,
-      feature: fill.name,
-    };
     const ring = outlinePoints(fill.outline, context.lod);
-    for (let k = 0; k < ring.length; k++) {
-      gathered.side(
-        ring[k] as Point,
-        ring[(k + 1) % ring.length] as Point,
-        constant(fill.base, fill.top),
-        maker,
-      );
+    const finishes = [
+      { from: fill.base, construction: fill.construction, name: fill.name },
+      ...fill.finishes,
+    ];
+    for (const [index, finish] of finishes.entries()) {
+      const to = finishes[index + 1]?.from ?? fill.top;
+      const maker: Maker = {
+        buffer: `construction:${finish.construction}`,
+        feature: finish.name,
+      };
+      for (let k = 0; k < ring.length; k++) {
+        const a = ring[k] as Point;
+        const b = ring[(k + 1) % ring.length] as Point;
+        gathered.side(
+          a,
+          b,
+          constant(finish.from, to),
+          fill.faces.some((face) => alongFace(a, b, face))
+            ? maker
+            : { ...maker, wallPart: "end" },
+        );
+      }
+      if (index === 0) gathered.level(fill.base).down.push({ ring, maker });
+      if (index === finishes.length - 1)
+        gathered.level(fill.top).up.push({ ring, maker });
     }
-    gathered.level(fill.top).up.push({ ring, maker });
-    gathered.level(fill.base).down.push({ ring, maker });
   }
   // The sides of the earth stand on the plot's outline, from the earth's bottom to the ground, and
   // are divided with the walls' faces that lie in the same planes.
@@ -930,16 +1027,20 @@ function writePlane(context: Context, shell: Shell, plane: Plane): void {
     );
     if (mark === undefined) continue;
     const n3: Vec3 = [normal[0], normal[1], 0];
-    shell.triangles(
+    writeConstruction(
+      shell,
       {
         buffer: first.maker.buffer,
         feature: first.maker.feature,
         part: first.maker.part ?? "wall",
         side: mark,
+        ...(first.maker.wallPart === undefined
+          ? {}
+          : { wallPart: first.maker.wallPart }),
       },
+      first.maker.bands,
       triangles,
       n3,
-      mappingFor(n3),
     );
   }
 }
@@ -1029,8 +1130,16 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
       side = mark;
     }
     const normal: Vec3 = [0, 0, up !== undefined ? 1 : -1];
-    shell.triangles(
-      { buffer: maker.buffer, feature: maker.feature, part: "wall", side },
+    writeConstruction(
+      shell,
+      {
+        buffer: maker.buffer,
+        feature: maker.feature,
+        part: "wall",
+        side,
+        wallPart: up !== undefined ? "top" : "foot",
+      },
+      maker.bands,
       face.triangles.map(
         (t) =>
           [
@@ -1040,7 +1149,7 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
           ] as [Vec3, Vec3, Vec3],
       ),
       normal,
-      mappingFor(normal),
+      up !== undefined,
     );
   }
 }
@@ -1048,12 +1157,15 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
 /** The reveals of a hole: the lining from each face to the filling, or the back and sides of a recess. */
 function makeReveals(shell: Shell, frame: HoleFrame): void {
   const { placed } = frame;
-  const buffer = `construction:${frameConstruction(frame)}`;
-  const owner = (side: Side): Owner => ({
+  const standing = wallAtSill(frame)?.stands;
+  const wall = standing?.is === "wall" ? standing : undefined;
+  const buffer = `construction:${wall?.wall.construction ?? "masonry"}`;
+  const owner = (side: Side, wallPart: WallPart): Owner => ({
     buffer,
     feature: placed.opening.id,
     part: "reveal",
     side,
+    wallPart,
   });
   // An edge of the profile at or above the wall's top at the hole lines nothing: the hole is open
   // to the sky there, as a gateway in a free-standing wall is.
@@ -1085,6 +1197,14 @@ function makeReveals(shell: Shell, frame: HoleFrame): void {
         q[0] - p[0],
       ];
       // Each triangle takes its own normal, which leans with the splay of the hole.
+      const wallPart: WallPart =
+        placed.opening.head === "circle"
+          ? "head"
+          : i === 0
+            ? "sill"
+            : i === 1 || j === 0
+              ? "reveal"
+              : "head";
       for (const triangle of [
         [a, b, c],
         [a, c, d],
@@ -1101,7 +1221,14 @@ function makeReveals(shell: Shell, frame: HoleFrame): void {
           (sign * own[1]) / length,
           (sign * own[2]) / length,
         ];
-        shell.triangles(owner(side), [triangle], normal, mappingFor(normal));
+        writeConstruction(
+          shell,
+          owner(side, wallPart),
+          wall?.bands,
+          [triangle],
+          normal,
+          wallPart === "sill",
+        );
       }
     }
   };
@@ -1119,11 +1246,12 @@ function makeReveals(shell: Shell, frame: HoleFrame): void {
       ]);
     }
     const normal: Vec3 = [-frame.y[0], -frame.y[1], 0];
-    shell.triangles(
-      owner(frame.frontMark),
+    writeConstruction(
+      shell,
+      owner(frame.frontMark, "recess-back"),
+      wall?.bands,
       triangles,
       normal,
-      mappingFor(normal),
     );
     return;
   }
@@ -1144,28 +1272,22 @@ function makeReveals(shell: Shell, frame: HoleFrame): void {
 
 /** The top of the wall a hole is cut through, at the hole. */
 function wallTopAt(frame: HoleFrame): number {
-  const { stretch, spot, sill } = frame.placed;
-  const band = stretch.bands.find(
-    (b) =>
-      b.stands.is === "wall" &&
-      heightAt(b.base, spot.at) <= sill + 1e-6 &&
-      (b.top === undefined || sill < heightAt(b.top, spot.at) - 1e-6),
-  );
+  const { spot } = frame.placed;
+  const band = wallAtSill(frame);
   return band?.top === undefined
     ? Number.POSITIVE_INFINITY
     : heightAt(band.top, spot.at);
 }
 
-/** The construction of the wall a hole is cut through. */
-function frameConstruction(frame: HoleFrame): string {
+/** The physical wall at the hole's sill, independent of its construction changes. */
+function wallAtSill(frame: HoleFrame) {
   const { stretch, spot, sill } = frame.placed;
-  const band = stretch.bands.find(
+  return stretch.bands.find(
     (b) =>
       b.stands.is === "wall" &&
       heightAt(b.base, spot.at) <= sill + 1e-6 &&
       (b.top === undefined || sill < heightAt(b.top, spot.at) - 1e-6),
   );
-  return band?.stands.is === "wall" ? band.stands.wall.construction : "masonry";
 }
 
 /**

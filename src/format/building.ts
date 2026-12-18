@@ -310,11 +310,17 @@ export interface Space {
 export type Edge = string | WallEdge | ArcadeEdge;
 
 export interface WallEdge {
+  bands?: ConstructionBand[];
   wall: WallType;
   base?: Height;
   top?: Height;
   /** When `true`, the wall's far face is built against something outside the file. */
   party?: boolean;
+}
+
+export interface ConstructionBand {
+  from: Height;
+  construction: ConstructionKind;
 }
 
 export interface ArcadeEdge {
@@ -369,6 +375,7 @@ export interface Area {
 }
 
 export type FreeWall = {
+  bands?: ConstructionBand[];
   name?: string;
   path: Path;
   closed?: boolean;

@@ -174,6 +174,8 @@ function common(
   return {
     feature,
     seed: 0,
+    building: "building",
+    buildingSeed: 0,
     frame: origin,
     dimensions,
     bounds: { min, max },
@@ -1526,7 +1528,9 @@ describe("the plain look", () => {
       [look.surfaces ?? {}, surfaces],
     ] as const) {
       expect(Object.keys(map).sort()).toEqual([...names].sort());
-      const materials = Object.values(map);
+      const materials = Object.values(map).map((entry) =>
+        typeof entry === "string" ? entry : entry.material,
+      );
       expect(new Set(materials).size).toBe(materials.length);
       for (const material of materials) {
         expect(look.materials[material]).toBeDefined();

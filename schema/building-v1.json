@@ -146,6 +146,18 @@
     },
     "side": { "enum": ["inside", "outside", "left", "right"] },
     "head": { "enum": ["flat", "round", "segmental", "pointed", "circle"] },
+    "constructionBands": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from", "construction"],
+        "additionalProperties": false,
+        "properties": {
+          "from": { "$ref": "#/$defs/height" },
+          "construction": { "$ref": "#/$defs/constructionKind" }
+        }
+      }
+    },
     "constructionKind": {
       "type": "string",
       "pattern": "^(masonry|timber-frame|timber|earth|railing)(\\.[a-z][a-z0-9]*(-[a-z0-9]+)*)?$"
@@ -478,6 +490,7 @@
             "wall": { "$ref": "#/$defs/wallType" },
             "base": { "$ref": "#/$defs/height" },
             "top": { "$ref": "#/$defs/height" },
+            "bands": { "$ref": "#/$defs/constructionBands" },
             "party": { "type": "boolean" }
           }
         },
@@ -628,6 +641,7 @@
         { "required": ["construction", "thickness"] }
       ],
       "properties": {
+        "bands": { "$ref": "#/$defs/constructionBands" },
         "name": { "type": "string" },
         "path": { "$ref": "#/$defs/path" },
         "closed": { "type": "boolean" },

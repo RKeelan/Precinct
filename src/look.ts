@@ -38,7 +38,7 @@ export interface Look {
   name: string;
   materials: Record<string, Material>;
   /** The material's name for each construction kind. */
-  constructions?: Record<string, string>;
+  constructions?: Record<string, string | Construction>;
   /** The material's name for each surface kind. */
   surfaces?: Record<string, string>;
   /** The material of flat ceilings and floor slabs. */
@@ -48,6 +48,22 @@ export interface Look {
   kinds: {
     [G in Group]?: Record<string, Kind<Extract<Placement, { group: G }>>>;
   };
+}
+
+export type WallPart =
+  | "reveal"
+  | "sill"
+  | "head"
+  | "recess-back"
+  | "end"
+  | "foot"
+  | "top"
+  | "soffit"
+  | "cap";
+
+export interface Construction {
+  material: string;
+  parts?: Partial<Record<WallPart, string>>;
 }
 
 export interface Material {
@@ -93,6 +109,10 @@ export interface PlacementBase {
   feature: string;
   /** The 32-bit FNV-1a hash of `feature`. */
   seed: number;
+  /** The holding building's identifier, or the file's identifier for a plot feature. */
+  building: string;
+  /** The 32-bit FNV-1a hash of `building`, shared by placements in the building and its wings. */
+  buildingSeed: number;
   /** Where the placement's frame lies in the model's frame, with its rotation in degrees. */
   frame: { origin: Vec3; rotation: number };
   dimensions: Record<string, number>;
@@ -312,8 +332,13 @@ export interface MeshBuffer {
 export interface Layout {
   lod: "full" | "reduced";
   buffers: Record<string, MeshData>;
-  pieces: Piece[];
+  pieces: LayoutPiece[];
   placements: Placement[];
+}
+
+export interface LayoutPiece extends Piece {
+  /** The cut or exposed surface that supplies this construction piece's material. */
+  wallPart?: WallPart;
 }
 
 export interface Model {

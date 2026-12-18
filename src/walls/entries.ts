@@ -25,10 +25,12 @@ import type { Point } from "../model/vector.ts";
 import {
   type Governed,
   governors,
+  intersect,
   type Range,
   type RawBand,
   split,
 } from "./govern.ts";
+import { constructionAt } from "./construction.ts";
 import { level } from "./profiles.ts";
 import type { Report } from "./report.ts";
 import type {
@@ -87,13 +89,19 @@ function sameEntry(
   ea: Exclude<Stated, null>,
   b: Governed,
   eb: Exclude<Stated, null>,
+  shared: RawBand,
 ): boolean {
   if (ea === "open" || eb === "open") return ea === eb;
   const height = (z: number | undefined, space: Governed) =>
     z === undefined ? undefined : z + space.space.datum;
   if (ea.entry === "wall" && eb.entry === "wall") {
+    const ranges = intersect(entryRange(a, ea), entryRange(b, eb));
     return (
-      ea.wall.construction === eb.wall.construction &&
+      sameConstructions(
+        ea,
+        eb,
+        ranges === undefined ? undefined : intersect(shared, ranges),
+      ) &&
       near(ea.wall.thickness, eb.wall.thickness) &&
       ea.party === eb.party &&
       sameNumber(height(ea.base, a), height(eb.base, b)) &&
@@ -111,6 +119,33 @@ function sameEntry(
     );
   }
   return false;
+}
+
+function sameConstructions(
+  a: WallEntry,
+  b: WallEntry,
+  shared: Range | undefined,
+): boolean {
+  if (shared === undefined) return true;
+  const changes = [...(a.bands ?? []), ...(b.bands ?? [])]
+    .map((band) => band.from)
+    .sort((x, y) => x - y);
+  const length = shared.base?.at(-1)?.at ?? 0;
+  let from = Number.NEGATIVE_INFINITY;
+  for (const to of [...changes, Number.POSITIVE_INFINITY]) {
+    const strip: Range = {};
+    if (Number.isFinite(from)) strip.base = level(length, from);
+    if (Number.isFinite(to)) strip.top = level(length, to);
+    if (
+      to > from &&
+      constructionAt(a.wall.construction, a.bands, from) !==
+        constructionAt(b.wall.construction, b.bands, from) &&
+      intersect(shared, strip, 1e-9) !== undefined
+    )
+      return false;
+    from = to;
+  }
+  return true;
 }
 
 /** Whether two numbers that may be absent are both absent, or within the tolerance. */
@@ -162,7 +197,7 @@ function sameArcade(a: Arcade, b: Arcade): boolean {
 }
 
 /** The plot heights an entry's `base` and `top` limit its wall to. */
-function entryRange(space: Governed, entry: WallEntry): Range {
+export function entryRange(space: Governed, entry: WallEntry): Range {
   const range: Range = {};
   if (entry.base !== undefined) {
     range.base = level(
@@ -233,7 +268,7 @@ export function standIn(raw: RawBand, report: Report): Band[] {
   if (one !== undefined && one.entry !== null) {
     source = { space: one.space, entry: one.entry };
     if (two !== undefined && two.entry !== null) {
-      if (!sameEntry(one.space, one.entry, two.space, two.entry)) {
+      if (!sameEntry(one.space, one.entry, two.space, two.entry, raw)) {
         report(
           entryFeature(two.space),
           entryPath(two.space),
@@ -305,6 +340,7 @@ export function standIn(raw: RawBand, report: Report): Band[] {
       wall: entry.wall,
       source: { by: "entry", space: space.space.id, edge: space.edge.edge },
     };
+    if (entry.bands !== undefined) stands.bands = entry.bands;
     if (entry.party) stands.party = opposite(space.side);
     bands.push(band(raw, parts.inside, stands));
   }

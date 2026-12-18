@@ -5,7 +5,12 @@
  */
 
 import type { Finding } from "../findings.ts";
-import type { BuildingModel, Id, Sort } from "../model/types.ts";
+import type {
+  BuildingModel,
+  ConstructionBand,
+  Id,
+  Sort,
+} from "../model/types.ts";
 import { near, TOLERANCE } from "../model/tolerance.ts";
 import { holds } from "./box.ts";
 import {
@@ -13,6 +18,7 @@ import {
   emptyEntry,
   entryFeature,
   entryPath,
+  entryRange,
   keep,
   standIn,
 } from "./entries.ts";
@@ -21,6 +27,7 @@ import {
   freeWallTop,
   type Governed,
   governed,
+  intersect,
   type Range,
   split,
 } from "./govern.ts";
@@ -40,10 +47,13 @@ import {
   level,
   linear,
   lowest,
+  heightAt,
+  knotsOfBoth,
   type Profile,
   somewhereAbove,
 } from "./profiles.ts";
 import type { Report } from "./report.ts";
+import { pointer } from "../model/pointer.ts";
 import { checkSpaces } from "./space-checks.ts";
 import {
   type EdgeSpace,
@@ -113,9 +123,25 @@ export function deriveWalls(model: BuildingModel): DeriveResult {
   }
   checkSpreadNodes(plan, graph, report);
   const numbers = numberPieces(graph.stretches);
+  const changes = new Map<string, { feature: Id; found: boolean }>();
+  const checkBands: CheckBands = (feature, path, bands, range) => {
+    for (const [index, change] of bands.entries()) {
+      const at = pointer(path, "bands", index, "from");
+      const found = changes.get(at)?.found || crossesHeight(range, change.from);
+      changes.set(at, { feature, found });
+    }
+  };
   const stretches = graph.stretches.map((s) =>
-    deriveStretch(plan, s, numbers, report),
+    deriveStretch(plan, s, numbers, report, checkBands),
   );
+  for (const [path, { feature, found }] of changes) {
+    if (!found)
+      report(
+        feature,
+        path,
+        "the construction change is outside the height of the wall",
+      );
+  }
   const placed = placeOpenings(plan, stretches);
   const walls: Walls = {
     nodes: graph.nodes,
@@ -207,11 +233,45 @@ function numberPieces(
   return numbers;
 }
 
+type CheckBands = (
+  feature: Id,
+  path: string,
+  bands: ConstructionBand[],
+  range?: Range,
+) => void;
+
+/** Whether a height has wall both below and above it at some point along a range. */
+function crossesHeight(range: Range | undefined, z: number): boolean {
+  if (range?.base === undefined || range.top === undefined) return false;
+  const { base, top } = range;
+  const at = knotsOfBoth(base, top);
+  let previous: { below: number; above: number } | undefined;
+  for (const x of at) {
+    const below = z - heightAt(base, x);
+    const above = heightAt(top, x) - z;
+    if (below > 1e-9 && above > 1e-9) return true;
+    // Between knots the smaller clearance is maximised at an end or where the two agree.
+    if (previous !== undefined) {
+      const d0 = previous.below - previous.above;
+      const d1 = below - above;
+      if (
+        d0 * d1 < 0 &&
+        previous.below + ((below - previous.below) * d0) / (d0 - d1) > 1e-9
+      ) {
+        return true;
+      }
+    }
+    previous = { below, above };
+  }
+  return false;
+}
+
 function deriveStretch(
   plan: Plan,
   stretch: GraphStretch,
   numbers: Map<Piece, { number: number; count: number }>,
   report: Report,
+  checkBands?: CheckBands,
 ): Stretch {
   const edges: StretchEdge[] = [];
   const edgeSpaces: EdgeSpace[] = [];
@@ -237,6 +297,19 @@ function deriveStretch(
   const around = surroundingsOf(plan, stretch.edge, edgeSpaces);
   const spaces = edgeSpaces.map((e) => governed(around, e));
   for (const space of spaces) {
+    const entry = space.space.space.edges[space.edge.edge];
+    if (
+      typeof entry === "object" &&
+      entry?.entry === "wall" &&
+      entry.bands !== undefined
+    ) {
+      checkBands?.(
+        entryFeature(space),
+        entryPath(space),
+        entry.bands,
+        intersect(space, entryRange(space, entry)),
+      );
+    }
     if (emptyEntry(space)) {
       report(
         entryFeature(space),
@@ -276,7 +349,15 @@ function deriveStretch(
         );
       }
     }
-    result.bands = freeWallBands(plan, around, spaces, wall, piece, report);
+    result.bands = freeWallBands(
+      plan,
+      around,
+      spaces,
+      wall,
+      piece,
+      report,
+      checkBands,
+    );
   } else {
     result.bands = bandsOf(spaces, around.length, false).flatMap((raw) =>
       standIn(raw, report),
@@ -341,6 +422,7 @@ function freeWallBands(
   wall: PlanWall,
   piece: Piece,
   report: Report,
+  checkBands?: CheckBands,
 ): Band[] {
   const { length } = around;
   const offset = wall.offsets[piece.owner.edge] ?? 0;
@@ -383,6 +465,9 @@ function freeWallBands(
     wall: wall.wall.wall,
     source: { by: "free-wall", wall: wall.id },
   };
+  if (wall.wall.bands !== undefined) stands.bands = wall.wall.bands;
+  if (stands.bands !== undefined)
+    checkBands?.(wall.id, wall.wall.path, stands.bands, range);
   const bands: (Band | undefined)[] = [];
   for (const raw of bandsOf(spaces, length, true)) {
     const governs = raw.left !== undefined || raw.right !== undefined;

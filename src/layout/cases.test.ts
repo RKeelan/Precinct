@@ -1,12 +1,24 @@
 import { describe, expect, test } from "bun:test";
 import { parseBuilding } from "../format/parse.ts";
-import type { Layout, Look, Piece, RailingPlacement, Vec3 } from "../look.ts";
+import { layoutOf } from "../bodies/derive.ts";
+import { checkBuilding } from "../check.ts";
+import type {
+  Layout,
+  LayoutPiece,
+  Look,
+  Piece,
+  RailingPlacement,
+  Vec3,
+} from "../look.ts";
 import plain from "../looks/plain/index.ts";
 import { checkMesh, checkPieces } from "../mesh/data.ts";
 import { resolve } from "../model/resolve.ts";
 import type { BuildingModel } from "../model/types.ts";
+import { deriveWalls } from "../walls/derive.ts";
+import { fileWith } from "../walls/test-walls.ts";
 import { buildLayout } from "./build.ts";
 import { layOut, layOutAsFarAsBuilt, UnbuiltError } from "./index.ts";
+import { seedOf } from "./placements.ts";
 import { shellGaps, trianglesOf } from "./test-closure.ts";
 
 function modelOf(json: unknown): BuildingModel {
@@ -321,9 +333,9 @@ const bare: Look = {
 };
 
 /** Each triangle of the matching pieces, with its corners and its normal from its winding. */
-function faces(
-  layout: Pick<Layout, "buffers" | "pieces">,
-  matches: (piece: Piece) => boolean,
+function faces<P extends Piece>(
+  layout: { buffers: Layout["buffers"]; pieces: P[] },
+  matches: (piece: P) => boolean,
 ): { corners: [Vec3, Vec3, Vec3]; normal: Vec3; area: number }[] {
   return trianglesOf(layout.buffers, layout.pieces.filter(matches)).map(
     ({ corners: [a, b, c] }) => {
@@ -351,6 +363,902 @@ const total = (list: { area: number }[]) =>
 function unclosed(model: BuildingModel) {
   return shellGaps(buildLayout(layOut(model, "full"), bare));
 }
+
+describe("construction bands", () => {
+  const materials: Look = {
+    ...bare,
+    materials: {
+      ...bare.materials,
+      ashlar: { colour: [0.6, 0.6, 0.6] },
+      brick: { colour: [0.7, 0.3, 0.2] },
+      oak: { colour: [0.4, 0.3, 0.2] },
+      tile: { colour: [0.8, 0.4, 0.3] },
+    },
+    constructions: {
+      masonry: {
+        material: "masonry",
+        parts: { reveal: "ashlar", sill: "tile", end: "ashlar" },
+      },
+      "timber-frame": {
+        material: "oak",
+        parts: { reveal: "oak", top: "tile" },
+      },
+      "timber-frame.brick": { material: "brick", parts: { head: "tile" } },
+    },
+  };
+
+  function checked(building: BuildingModel, look = materials) {
+    expect(deriveWalls(building).findings).toEqual([]);
+    const layout = layOut(building, "full");
+    const built = buildLayout(layout, look);
+    expect(checkPieces(layout)).toEqual([]);
+    expect(checkPieces(built)).toEqual([]);
+    for (const mesh of Object.values(built.buffers))
+      expect(checkMesh(mesh)).toEqual([]);
+    expect(shellGaps(built)).toEqual([]);
+    const triangles = trianglesOf(
+      built.buffers,
+      built.pieces.filter((p) => p.part !== "roof"),
+    );
+    const keys = triangles.map(({ corners }) =>
+      corners
+        .map((point) => point.join(","))
+        .sort()
+        .join("|"),
+    );
+    expect(new Set(keys).size).toBe(keys.length);
+    return { layout, built };
+  }
+
+  test("a door and a splayed window have one filling each and linings in both constructions", () => {
+    const edge = {
+      wall: "thick",
+      bands: [{ from: 1.5, construction: "timber-frame.brick" }],
+    };
+    const file = hallAndStore({ edges: [edge, null, null, null] });
+    const b = file.buildings.b;
+    const { layout, built } = checked(
+      modelOf({
+        ...file,
+        buildings: {
+          b: {
+            ...b,
+            openings: { ...b.openings, win: { ...b.openings.win, inset: 0.5 } },
+          },
+        },
+      }),
+    );
+    for (const id of ["door", "win"]) {
+      const openings = layout.placements.filter(
+        (p) => p.feature === id && p.group === "opening",
+      );
+      expect(openings).toHaveLength(1);
+      expect(openings[0]?.buildingSeed).toBe(seedOf("b"));
+      expect(openings[0]?.building).toBe("b");
+      expect(openings[0]?.seed).toBe(seedOf(id));
+    }
+    const lining = (id: string, material: string, side?: Piece["side"]) =>
+      total(
+        faces(
+          built,
+          (p) =>
+            p.feature === id &&
+            p.part === "reveal" &&
+            p.material === material &&
+            (side === undefined || p.side === side),
+        ),
+      );
+    expect(lining("door", "ashlar")).toBeCloseTo(3, 5);
+    expect(lining("door", "brick")).toBeCloseTo(1, 5);
+    expect(lining("door", "tile")).toBeCloseTo(1.6, 5);
+    expect(lining("win", "ashlar", "outside")).toBeCloseTo(0.5, 5);
+    expect(lining("win", "ashlar", "inside")).toBeCloseTo(
+      Math.hypot(0.5, 0.4) * 1.3,
+      5,
+    );
+    expect(lining("win", "brick", "outside")).toBeCloseTo(0.7, 5);
+    expect(lining("win", "brick", "inside")).toBeCloseTo(
+      Math.hypot(0.5, 0.4) * 1.7,
+      5,
+    );
+    expect(lining("win", "tile")).toBeCloseTo(
+      2 * (0.3 + Math.hypot(0.5, 0.3)),
+      5,
+    );
+    const wall = (p: LayoutPiece) =>
+      p.feature === "hall:0" && p.wallPart === undefined;
+    for (const [construction, above] of [
+      ["masonry.rubble", false],
+      ["timber-frame.brick", true],
+    ] as const) {
+      const field = faces(
+        layout,
+        (p) => wall(p) && p.material === `construction:${construction}`,
+      );
+      expect(total(field)).toBeGreaterThan(0);
+      expect(
+        field.every(({ corners }) =>
+          corners.every((p) => (above ? p[2] >= 1.5 : p[2] <= 1.5)),
+        ),
+      ).toBe(true);
+    }
+  });
+
+  test("a head exactly at a change takes the upper construction", () => {
+    const edge = {
+      wall: "thick",
+      bands: [{ from: 2, construction: "timber-frame.brick" }],
+    };
+    const { built } = checked(
+      modelOf(hallAndStore({ edges: [edge, null, null, null] })),
+    );
+    const head = faces(
+      built,
+      (p) => p.feature === "door" && p.part === "reveal",
+    ).filter((f) => f.normal[2] < -0.99);
+    expect(total(head)).toBeCloseTo(0.8, 5);
+    expect(
+      total(
+        faces(
+          built,
+          (p) =>
+            p.feature === "door" &&
+            p.part === "reveal" &&
+            p.material === "tile",
+        ).filter((f) => f.normal[2] < -0.99),
+      ),
+    ).toBeCloseTo(0.8, 5);
+  });
+
+  test("a recess uses the reveal fallback below the change and its own material above it", () => {
+    const edge = {
+      wall: "thick",
+      bands: [{ from: 1.5, construction: "timber-frame.brick" }],
+    };
+    const file = hallAndStore({ edges: [edge, null, null, null] });
+    const b = file.buildings.b;
+    const { layout, built } = checked(
+      modelOf({
+        ...file,
+        buildings: {
+          b: {
+            ...b,
+            openings: {
+              ...b.openings,
+              niche: {
+                on: "hall",
+                edge: 0,
+                at: 5.25,
+                width: 0.5,
+                height: 1,
+                sill: 1,
+                face: "inside",
+                depth: 0.25,
+              },
+            },
+          },
+        },
+      }),
+    );
+    expect(layout.placements.some((p) => p.feature === "niche")).toBe(false);
+    const area = (material: string) =>
+      total(
+        faces(
+          built,
+          (p) =>
+            p.feature === "niche" &&
+            p.part === "reveal" &&
+            p.material === material,
+        ),
+      );
+    // Each half of the back is 0.25 m². Each pair of half-jambs adds another 0.25 m².
+    expect(area("ashlar")).toBeCloseTo(0.5, 5);
+    expect(area("brick")).toBeCloseTo(0.5, 5);
+    // The sill and the head have explicit overrides in their respective constructions.
+    expect(area("tile")).toBeCloseTo(0.25, 5);
+    expect(
+      faces(built, (p) => p.feature === "niche" && p.side !== "inside"),
+    ).toEqual([]);
+  });
+
+  test("a timber gable follows the pitched roof above the masonry storey", () => {
+    const file = hutAndYard({});
+    const b = file.buildings.b;
+    const gable = {
+      wall: "w",
+      bands: [{ from: "eaves", construction: "timber-frame" }],
+    };
+    const model = modelOf({
+      ...file,
+      buildings: {
+        b: {
+          ...b,
+          roofs: { r: { ...b.roofs.r, slopes: [45, null, 45, null] } },
+          spaces: { a: { ...b.spaces.a, edges: [null, gable, null, null] } },
+        },
+      },
+    });
+    const { layout } = checked(model);
+    const field = (construction: string) =>
+      faces(
+        layout,
+        (p) =>
+          p.feature === "a:1" &&
+          p.wallPart === undefined &&
+          p.side === "outside" &&
+          p.material === `construction:${construction}`,
+      ).filter((f) => f.normal[0] > 0.99);
+    // The corner fill on one end extends this wall's outside face by half the wall thickness.
+    expect(total(field("masonry.rubble"))).toBeCloseTo(6.3 * 3, 5);
+    expect(total(field("timber-frame"))).toBeCloseTo(9, 5);
+  });
+
+  test("a change along a straight run leaves its bodies and junction geometry intact", () => {
+    const file = hutAndYard({});
+    const b = file.buildings.b;
+    const outline = {
+      points: [
+        [0, 0],
+        [4, 0],
+        [10, 0],
+        [10, 6],
+        [0, 6],
+      ],
+    };
+    const make = (mixed: boolean) =>
+      modelOf({
+        ...file,
+        buildings: {
+          b: {
+            ...b,
+            spaces: {
+              a: {
+                ...b.spaces.a,
+                outline,
+                edges: [
+                  mixed
+                    ? {
+                        wall: "w",
+                        bands: [{ from: 1, construction: "timber-frame" }],
+                      }
+                    : "w",
+                  mixed
+                    ? {
+                        wall: "w",
+                        bands: [{ from: 2, construction: "timber" }],
+                      }
+                    : "w",
+                  null,
+                  null,
+                  null,
+                ],
+              },
+            },
+            openings: { d: { ...b.openings.d, edge: 1, at: 2 } },
+          },
+        },
+      });
+    const base = make(false);
+    const mixed = make(true);
+    const bodies = (model: BuildingModel) =>
+      layoutOf(model, deriveWalls(model).walls, () => {}).layout;
+    const outlines = (model: BuildingModel) =>
+      bodies(model).pieces.map((pieces) =>
+        pieces.map(({ outline, base, top }) => ({ outline, base, top })),
+      );
+    expect(outlines(mixed)).toEqual(outlines(base));
+    expect(bodies(mixed).slices).toEqual(bodies(base).slices);
+    const { layout } = checked(mixed);
+    expect(
+      faces(layout, (p) => p.wallPart === "end").some(({ corners }) =>
+        corners.every((p) => Math.abs(p[0] - 9) < 1e-6),
+      ),
+    ).toBe(false);
+  });
+
+  test("a free-standing wall has split ends and a single top and foot construction", () => {
+    const file = hutAndYard({});
+    const plot = {
+      ...file.plot,
+      walls: {
+        "yard-wall": {
+          ...file.plot.walls["yard-wall"],
+          base: 0.1,
+          bands: [{ from: 0.7, construction: "timber-frame" }],
+        },
+      },
+      openings: {
+        gate: { ...file.plot.openings.gate, sill: 0.2, height: 1.8 },
+      },
+    };
+    const { layout, built } = checked(modelOf({ ...file, plot }));
+    const end = (material: string) =>
+      total(
+        faces(
+          layout,
+          (p) =>
+            p.feature === "yard-wall" &&
+            p.wallPart === "end" &&
+            p.material === material,
+        ),
+      );
+    expect(end("construction:masonry.brick")).toBeCloseTo(0.48, 5);
+    expect(end("construction:timber-frame")).toBeCloseTo(1.04, 5);
+    expect(
+      total(
+        faces(
+          layout,
+          (p) =>
+            p.feature === "yard-wall" &&
+            p.wallPart === "foot" &&
+            p.material === "construction:masonry.brick",
+        ),
+      ),
+    ).toBeCloseTo(4.4, 5);
+    expect(
+      total(
+        faces(built, (p) => p.feature === "yard-wall" && p.material === "tile"),
+      ),
+    ).toBeCloseTo(3.8, 5);
+    expect(layout.placements.find((p) => p.feature === "gate")).toMatchObject({
+      building: file.id,
+      buildingSeed: seedOf(file.id),
+    });
+  });
+
+  test("a wing's placements identify its building", () => {
+    const file = hutAndYard({});
+    const building = {
+      ...file.buildings.b,
+      wings: {
+        annex: {
+          origin: [10, 0],
+          spaces: {
+            room: {
+              level: "ground",
+              outline: { rect: [0, 0, 3, 3] },
+              ceiling: "roof",
+            },
+          },
+          roofs: { "annex-roof": { kind: "flat", over: "room", eaves: 3 } },
+        },
+      },
+    };
+    const { placements } = layOut(
+      modelOf({ ...file, buildings: { b: building } }),
+      "full",
+    );
+    expect(placements.find((p) => p.feature === "annex-roof")).toMatchObject({
+      building: "b",
+      buildingSeed: seedOf("b"),
+    });
+  });
+
+  test("a missing string material retries the base construction and an object supplies its own parts", () => {
+    const layout = layOut(modelOf(hallAndStore({})), "full");
+    const withVariant = (
+      base: string | { material: string; parts: { reveal: string } },
+      variant: string | { material: string },
+    ) =>
+      buildLayout(layout, {
+        ...materials,
+        constructions: { masonry: base, "masonry.rubble": variant },
+      });
+    const wall = (material: string) => (p: Piece) =>
+      p.feature === "hall:0" && p.part === "wall" && p.material === material;
+    const retried = withVariant("ashlar", "missing-stone");
+    expect(total(faces(retried, wall("ashlar")))).toBeGreaterThan(0);
+    expect(retried.missing.some((m) => m.kind === "masonry.rubble")).toBe(
+      false,
+    );
+    const base = { material: "ashlar", parts: { reveal: "tile" } };
+    const own = withVariant(base, { material: "brick" });
+    expect(total(faces(own, wall("brick")))).toBeGreaterThan(0);
+    const reveal = (material: string) => (p: Piece) =>
+      p.feature === "win" && p.part === "reveal" && p.material === material;
+    expect(total(faces(own, reveal("brick")))).toBeGreaterThan(0);
+    expect(total(faces(own, reveal("tile")))).toBe(0);
+    const missing = withVariant(base, { material: "missing-stone" });
+    expect(total(faces(missing, wall("masonry")))).toBeGreaterThan(0);
+    expect(missing.missing.some((m) => m.kind === "masonry.rubble")).toBe(true);
+  });
+
+  test.each([
+    ["a", "b"],
+    ["b", "a"],
+  ] as const)(
+    "shared wall construction agrees for banded space %s and timber space %s",
+    (banded, timber) => {
+      const wall = (construction: "masonry" | "timber") => ({
+        construction,
+        thickness: 0.4,
+      });
+      const findings = deriveWalls(
+        modelOf(
+          fileWith({
+            spaces: {
+              [banded]: {
+                level: "ground",
+                outline: { rect: [0, 0, 4, 4] },
+                ceiling: "roof",
+                edges: [
+                  null,
+                  {
+                    wall: wall("masonry"),
+                    base: 1,
+                    bands: [{ from: 1.001, construction: "timber" }],
+                  },
+                  null,
+                  null,
+                ],
+              },
+              [timber]: {
+                level: "ground",
+                outline: { rect: [4, 0, 4, 4] },
+                ceiling: "roof",
+                edges: [
+                  null,
+                  null,
+                  null,
+                  { wall: wall("timber"), base: 1.001 },
+                ],
+              },
+            },
+            roofs: {
+              "west-roof": { kind: "flat", over: banded, eaves: 3 },
+              "east-roof": { kind: "flat", over: timber, eaves: 3 },
+            },
+          }),
+        ),
+      ).findings;
+      expect(findings).toEqual([]);
+    },
+  );
+
+  test("a tall wall agrees with two storeys whose band heights use another frame", () => {
+    const stone = { construction: "masonry", thickness: 0.4 };
+    const timber = { construction: "timber", thickness: 0.4 };
+    const frame = { construction: "timber-frame", thickness: 0.4 };
+    const make = (upper: typeof timber, lowerChange = 1.5) => ({
+      version: 1,
+      id: "hall-and-range",
+      plot: plot(30),
+      defaults: { wall: stone, floor: 0.3 },
+      buildings: {
+        hall: {
+          origin: [4, 4],
+          datum: 0.5,
+          levels: { ground: 0 },
+          spaces: {
+            nave: {
+              level: "ground",
+              outline: { rect: [0, 0, 6, 5] },
+              ceiling: "roof",
+              edges: [
+                null,
+                {
+                  wall: stone,
+                  bands: [
+                    {
+                      from: { level: "ground", offset: 1 },
+                      construction: timber.construction,
+                    },
+                    { from: 3, construction: frame.construction },
+                  ],
+                },
+                null,
+                null,
+              ],
+            },
+          },
+          roofs: { overhall: { kind: "flat", over: "nave", eaves: 7 } },
+          openings: {
+            entry: {
+              on: "nave",
+              edge: 0,
+              at: 3,
+              width: 1,
+              height: 2,
+              kind: "door",
+              entrance: true,
+            },
+          },
+        },
+        range: {
+          origin: [10, 4],
+          levels: { lower: 0.5, upper: 3.8 },
+          spaces: {
+            downstairs: {
+              level: "lower",
+              outline: { rect: [0, 0, 4, 5] },
+              ceiling: { kind: "flat", top: 3.5 },
+              edges: [
+                null,
+                null,
+                null,
+                {
+                  wall: stone,
+                  bands: [
+                    { from: lowerChange, construction: timber.construction },
+                  ],
+                },
+              ],
+            },
+            upstairs: {
+              level: "upper",
+              outline: { rect: [0, 0, 4, 5] },
+              ceiling: "roof",
+              edges: [null, null, null, { wall: upper }],
+            },
+          },
+          roofs: { overrange: { kind: "flat", over: "upstairs", eaves: 7.5 } },
+        },
+      },
+    });
+    checked(modelOf(make(frame)));
+    for (const file of [make(timber), make(frame, 1.75)]) {
+      expect(checkBuilding(JSON.stringify(file))).toContainEqual(
+        expect.objectContaining({
+          message: expect.stringContaining("entry differs"),
+        }),
+      );
+    }
+  });
+
+  test("a corner fill changes construction and owner at the band height", () => {
+    const file = hutAndYard({});
+    const model = modelOf({
+      ...file,
+      plot: {
+        ...file.plot,
+        walls: {
+          ...file.plot.walls,
+          west: {
+            path: [
+              [18, 10],
+              [20, 10],
+            ],
+            thickness: 0.4,
+            top: 2,
+            construction: "masonry",
+            bands: [{ from: 1, construction: "timber-frame" }],
+          },
+          north: {
+            path: [
+              [20, 10],
+              [20, 13],
+            ],
+            thickness: 0.4,
+            top: 2,
+            construction: "timber",
+          },
+        },
+      },
+    });
+    const walls = deriveWalls(model).walls;
+    const { fills } = layoutOf(model, walls, () => {}).layout;
+    const corner = fills.filter(
+      (fill) => fill.walls.includes("west") && fill.walls.includes("north"),
+    );
+    expect(
+      corner.map(({ base, top, name, construction, finishes }) => [
+        base,
+        top,
+        name,
+        construction,
+        finishes,
+      ]),
+    ).toEqual([
+      [
+        0,
+        2,
+        "west",
+        "masonry",
+        [{ from: 1, name: "north", construction: "timber" }],
+      ],
+    ]);
+    const { built } = checked(model, {
+      ...materials,
+      constructions: { ...materials.constructions, timber: "oak" },
+    });
+    const outer = (feature: string, material: string, base: number) =>
+      faces(
+        built,
+        (p) =>
+          p.feature === feature && p.material === material && p.part === "wall",
+      ).filter(({ corners }) =>
+        corners.every(
+          ([x, y, z]) =>
+            Math.abs(y - 9.8) < 1e-5 &&
+            x >= 20 - 1e-5 &&
+            x <= 20.2 + 1e-5 &&
+            z >= base - 1e-5 &&
+            z <= base + 1 + 1e-5,
+        ),
+      );
+    expect(total(outer("west", "masonry", 0))).toBeCloseTo(0.2, 5);
+    expect(total(outer("north", "oak", 1))).toBeCloseTo(0.2, 5);
+  });
+
+  test("a banded corner continues a party wall's far face in both materials", () => {
+    const file = fileWith({
+      spaces: {
+        room: {
+          level: "ground",
+          outline: { rect: [0, 0, 6, 4] },
+          ceiling: "roof",
+          edges: [
+            {
+              wall: "stone",
+              bands: [{ from: 1, construction: "timber-frame.brick" }],
+            },
+            {
+              wall: {
+                construction: "timber-frame",
+                thickness: 0.5,
+              },
+              party: true,
+            },
+            null,
+            null,
+          ],
+        },
+      },
+      openings: {
+        entry: {
+          on: "room",
+          edge: 0,
+          at: 3,
+          kind: "door",
+          width: 1,
+          height: 2,
+          entrance: true,
+        },
+      },
+      roofs: { roof: { kind: "flat", over: "room", eaves: 3 } },
+    });
+    const { built } = checked(modelOf(file));
+    const corner = (material: string, base: number, top: number) =>
+      faces(
+        built,
+        (p) =>
+          p.feature === "room:1" &&
+          p.part === "party" &&
+          p.side === "outside" &&
+          p.material === material,
+      ).filter(({ corners }) =>
+        corners.every(
+          ([x, y, z]) =>
+            Math.abs(x - 6.25) < 1e-5 &&
+            y >= -0.25 - 1e-5 &&
+            y <= 1e-5 &&
+            z >= base - 1e-5 &&
+            z <= top + 1e-5,
+        ),
+      );
+    expect(total(corner("masonry", 0, 1))).toBeCloseTo(0.25, 5);
+    expect(total(corner("oak", 1, 3))).toBeCloseTo(0.5, 5);
+  });
+
+  test("the exposed ends at a thickness step use the material at each height", () => {
+    const file = hutAndYard({});
+    const { built } = checked(
+      modelOf({
+        ...file,
+        plot: {
+          ...file.plot,
+          walls: {
+            ...file.plot.walls,
+            thick: {
+              path: [
+                [18, 10],
+                [20, 10],
+              ],
+              thickness: 0.6,
+              top: 2,
+              construction: "masonry",
+              bands: [{ from: 1, construction: "timber-frame" }],
+            },
+            thin: {
+              path: [
+                [20, 10],
+                [22, 10],
+              ],
+              thickness: 0.2,
+              top: 2,
+              construction: "masonry",
+            },
+          },
+        },
+      }),
+    );
+    const step = (material: string, base: number) =>
+      faces(
+        built,
+        (p) =>
+          p.feature === "thick" &&
+          p.part === "wall" &&
+          p.side === "outside" &&
+          p.material === material,
+      ).filter(
+        ({ corners, normal }) =>
+          normal[0] > 0.99 &&
+          corners.every(
+            ([x, , z]) =>
+              Math.abs(x - 20) < 1e-5 &&
+              z >= base - 1e-5 &&
+              z <= base + 1 + 1e-5,
+          ),
+      );
+    expect(total(step("ashlar", 0))).toBeCloseTo(0.4, 5);
+    expect(total(step("oak", 1))).toBeCloseTo(0.4, 5);
+  });
+
+  test("a jettied wall uses its foot override on the underside and changes material above", () => {
+    const b = jettied.buildings.b;
+    const entry = {
+      wall: "w",
+      bands: [{ from: 4, construction: "timber-frame.brick" }],
+    };
+    const { built } = checked(
+      modelOf({
+        ...jettied,
+        buildings: {
+          b: {
+            ...b,
+            spaces: { ...b.spaces, room: { ...b.spaces.room, edges: entry } },
+          },
+        },
+      }),
+      {
+        ...materials,
+        constructions: {
+          ...materials.constructions,
+          "timber-frame": { material: "oak", parts: { foot: "ashlar" } },
+        },
+      },
+    );
+    const front = (material: string) =>
+      faces(
+        built,
+        (p) =>
+          p.feature === "room:0" &&
+          p.part === "wall" &&
+          p.side === "outside" &&
+          p.material === material,
+      );
+    const foot = front("ashlar").filter(
+      ({ corners, normal }) =>
+        normal[2] < -0.99 &&
+        corners.every(([, , z]) => Math.abs(z - 2.7) < 1e-5),
+    );
+    expect(total(foot)).toBeCloseTo(6 * 0.3 + 0.15 ** 2, 5);
+    for (const [material, base, top] of [
+      ["oak", 2.7, 4],
+      ["brick", 4, 5.5],
+    ] as const) {
+      const face = front(material).filter(
+        ({ corners, normal }) =>
+          normal[1] < -0.99 &&
+          corners.every(
+            ([, y, z]) =>
+              Math.abs(y - 4.85) < 1e-5 && z >= base - 1e-5 && z <= top + 1e-5,
+          ),
+      );
+      expect(total(face)).toBeCloseTo(6.3 * (top - base), 5);
+    }
+  });
+
+  test("a sloping wall foot uses each foot override over its share of the slope", () => {
+    const file = fileWith({
+      spaces: {
+        hall: {
+          level: "ground",
+          outline: { rect: [0, 0, 6, 4] },
+          ceiling: "roof",
+          edges: [
+            null,
+            {
+              wall: "stone",
+              bands: [{ from: 3, construction: "timber-frame" }],
+            },
+            null,
+            null,
+          ],
+        },
+        lean: {
+          level: "ground",
+          outline: { rect: [6, 0, 2, 4] },
+          ceiling: "roof",
+        },
+      },
+      roofs: {
+        main: { kind: "flat", over: "hall", eaves: 6 },
+        slope: {
+          kind: "pitched",
+          over: "lean",
+          eaves: 1,
+          slopes: [45, null, null, null],
+        },
+      },
+      openings: {
+        entry: {
+          on: "hall",
+          edge: 0,
+          at: 3,
+          kind: "door",
+          width: 1,
+          height: 2,
+          entrance: true,
+        },
+      },
+    });
+    const { layout } = layOutAsFarAsBuilt(modelOf(file), "full");
+    const built = buildLayout(layout, {
+      ...materials,
+      constructions: {
+        ...materials.constructions,
+        masonry: { material: "masonry", parts: { foot: "ashlar" } },
+        "timber-frame": { material: "oak", parts: { foot: "tile" } },
+      },
+    });
+    const foot = (material: string, base: number, top: number) =>
+      faces(
+        built,
+        (p) =>
+          p.feature === "hall:1" &&
+          p.part === "wall" &&
+          p.material === material,
+      ).filter(
+        ({ corners, normal }) =>
+          normal[2] < -0.5 &&
+          normal[1] > 0.5 &&
+          corners.every(([, , z]) => z >= base - 1e-5 && z <= top + 1e-5),
+      );
+    // Each half spans 2 m along the wall. The end mitre takes a triangle off the foot.
+    const half = (2 * 0.5 - 0.25 ** 2 / 2) * Math.SQRT2;
+    expect(total(foot("ashlar", 1, 3))).toBeCloseTo(half, 5);
+    expect(total(foot("tile", 3, 5))).toBeCloseTo(half, 5);
+  });
+
+  test("a change must fall within the wall and cannot involve a railing", () => {
+    const base = hutAndYard({});
+    const findings = (
+      construction: string,
+      bands: { from: number; construction: string }[],
+    ) =>
+      checkBuilding(
+        JSON.stringify({
+          ...base,
+          plot: {
+            ...base.plot,
+            walls: {
+              "yard-wall": {
+                ...base.plot.walls["yard-wall"],
+                construction,
+                bands,
+              },
+            },
+          },
+        }),
+      ).map((f) => f.message);
+    expect(
+      findings("masonry", [{ from: 2, construction: "timber" }]),
+    ).toContain("the construction change is outside the height of the wall");
+    expect(
+      findings("masonry", [
+        { from: 0.9, construction: "timber" },
+        { from: 0.9, construction: "masonry" },
+      ]),
+    ).toContain("construction band heights must increase strictly");
+    expect(
+      findings("masonry", [{ from: 1, construction: "railing.iron" }]),
+    ).toContain("a construction band cannot be a railing");
+    expect(
+      findings("railing", [{ from: 1, construction: "timber" }]),
+    ).toContain("a railing cannot take construction bands");
+  });
+});
 
 describe("the closure check", () => {
   /** The gaps in faces given as corners and triangles, all in one piece. */

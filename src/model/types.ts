@@ -229,9 +229,16 @@ export type EdgeEntry = null | "open" | "unresolved" | WallEntry | ArcadeEntry;
 export interface WallEntry {
   entry: "wall";
   wall: WallType;
+  bands?: ConstructionBand[];
   base?: number;
   top?: number;
   party: boolean;
+}
+
+/** A change of construction at a height in the plot's frame. */
+export interface ConstructionBand {
+  from: number;
+  construction: File.ConstructionKind;
 }
 
 export interface ArcadeEntry {
@@ -307,6 +314,7 @@ export interface Span {
 export interface FreeWall extends Feature {
   centreline: Path;
   wall: WallType;
+  bands?: ConstructionBand[];
   base?: Span;
   top?: Span;
   walk: boolean;

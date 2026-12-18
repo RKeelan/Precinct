@@ -57,6 +57,7 @@ import type {
   Roof,
   Space,
   Support,
+  Wing,
 } from "../model/types.ts";
 import {
   add,
@@ -112,6 +113,7 @@ function named(kind: string): { kind: string; variant?: string } {
 
 /** The members every placement has. */
 function common<G extends Group>(
+  context: Context,
   group: G,
   kind: string,
   feature: Id,
@@ -121,11 +123,16 @@ function common<G extends Group>(
   side: Side,
   back?: Side,
 ): Omit<PlacementBase, "group"> & { group: G; kind: string } {
+  const holder = holderFor(context, feature.split(":")[0] ?? feature);
+  const building =
+    holder.sort === "wing" ? (holder as Wing).building : holder.id;
   const base: Omit<PlacementBase, "group"> & { group: G; kind: string } = {
     group,
     ...named(kind),
     feature,
     seed: seedOf(feature),
+    building,
+    buildingSeed: seedOf(building),
     frame: { origin: frame.origin, rotation: normaliseDegrees(frame.rotation) },
     dimensions,
     bounds,
@@ -203,7 +210,7 @@ export function makePlacements(
 ): Placement[] {
   const placements: Placement[] = [];
   for (const frame of frames) {
-    const opening = openingPlacement(frame);
+    const opening = openingPlacement(context, frame);
     if (opening !== undefined) placements.push(opening);
   }
   placements.push(...arcadePlacements(context));
@@ -272,7 +279,10 @@ function throughRoof(context: Context, shaft: PlanShaft): boolean {
 
 // Openings.
 
-function openingPlacement(frame: HoleFrame): OpeningPlacement | undefined {
+function openingPlacement(
+  context: Context,
+  frame: HoleFrame,
+): OpeningPlacement | undefined {
   const { opening } = frame.placed;
   if (opening.kind === undefined) return undefined;
   const all = [...frame.front, ...frame.filling, ...(frame.back ?? [])];
@@ -289,6 +299,7 @@ function openingPlacement(frame: HoleFrame): OpeningPlacement | undefined {
   if (opening.length !== undefined) dimensions.length = opening.length;
   const placement: OpeningPlacement = {
     ...common(
+      context,
       "opening",
       opening.kind,
       opening.id,
@@ -358,6 +369,7 @@ function arcadePlacements(context: Context): Placement[] {
       const zs = shape.map((p) => p[1]);
       placements.push({
         ...common(
+          context,
           "arcade",
           arcade.kind,
           bay.name,
@@ -394,6 +406,7 @@ function arcadePlacements(context: Context): Placement[] {
           : centred(support.width, support.depth, height);
       placements.push({
         ...common(
+          context,
           "support",
           support.kind,
           `${bays.name}:line-${number}`,
@@ -434,6 +447,7 @@ function arcadePlacements(context: Context): Placement[] {
       const x: Point = [y[1], -y[0]];
       placements.push({
         ...common(
+          context,
           "support",
           respond.kind,
           `${bays.name}:line-${line.number}`,
@@ -534,6 +548,7 @@ function supportPlacement(
       : { width, depth, height: support.height };
     return {
       ...common(
+        context,
         "support",
         support.kind,
         support.id,
@@ -574,6 +589,7 @@ function supportPlacement(
   const x: Point = [y[1], -y[0]];
   return {
     ...common(
+      context,
       "support",
       support.kind,
       support.id,
@@ -679,6 +695,7 @@ function fixturePlacement(
     };
     return {
       ...common(
+        context,
         "fixture",
         fixture.kind,
         fixture.id,
@@ -805,6 +822,7 @@ function fixturePlacement(
   }
   return {
     ...common(
+      context,
       "fixture",
       fixture.kind,
       fixture.id,
@@ -896,6 +914,7 @@ function stairPlacement(
     const { sweeps } = windingOf(newel.serves, newel.exits, newel.clockwise);
     return {
       ...common(
+        context,
         "stair",
         newel.kind,
         newel.id,
@@ -940,6 +959,7 @@ function stairPlacement(
   const half = flight.width / 2;
   return {
     ...common(
+      context,
       "stair",
       flight.kind,
       flight.id,
@@ -1115,6 +1135,7 @@ function coursePlacement(
   const high = plinth ? course.height : course.height + 0.5;
   const placement: CoursePlacement = {
     ...common(
+      context,
       "course",
       course.kind,
       course.id,
@@ -1161,6 +1182,7 @@ function ceilingPlacement(
     const outline = toHolder(ring);
     return {
       ...common(
+        context,
         "ceiling",
         ceiling.kind,
         space.id,
@@ -1211,6 +1233,7 @@ function ceilingPlacement(
   const kind = baseKind(ceiling.kind) as VaultPlacement["kind"];
   const placement: VaultPlacement = {
     ...common(
+      context,
       "ceiling",
       ceiling.kind,
       space.id,
@@ -1390,6 +1413,7 @@ function roofPlacements(
   }
   const placement: RoofPlacement = {
     ...common(
+      context,
       "roof",
       roof.kind,
       roof.id,
@@ -1736,6 +1760,7 @@ function dormerPlacement(
   const back = dormer.height * run;
   return {
     ...common(
+      context,
       "roof",
       dormer.kind,
       dormer.id,
@@ -1772,6 +1797,7 @@ function shaftPlacements(context: Context, shaft: PlanShaft): Placement[] {
     const outline = shaft.ring.map((p) => inHolder(holder, p));
     const placement: ShaftPlacement = {
       ...common(
+        context,
         "shaft",
         shaft.shaft.kind,
         shaft.shaft.id,
@@ -1816,6 +1842,7 @@ function shaftPlacements(context: Context, shaft: PlanShaft): Placement[] {
     const side = markOf(context, space.id);
     const placement: RailingPlacement = {
       ...common(
+        context,
         "construction",
         barrier.construction,
         shaft.shaft.id,

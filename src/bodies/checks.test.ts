@@ -215,45 +215,53 @@ describe("the checks that need the bodies", () => {
     );
   });
 
-  test("a wall's body overlaps the fill of a junction it does not reach", () => {
-    expect(
-      bodyFindings(
-        room(
-          {},
-          {
-            walls: {
-              a: wall(
-                [
-                  [20, 0],
-                  [24, 0],
-                ],
-                0.6,
-                2,
-              ),
-              b: wall(
-                [
-                  [20, 0],
-                  [19.306, 3.939],
-                ],
-                0.6,
-                2,
-              ),
-              c: wall(
-                [
-                  [19.8, -0.25],
-                  [18, -2],
-                ],
-                0.1,
-                2,
-              ),
+  test.each([false, true])(
+    "a wall overlaps a junction fill with a construction band: %s",
+    (banded) => {
+      expect(
+        bodyFindings(
+          room(
+            {},
+            {
+              walls: {
+                a: {
+                  ...wall(
+                    [
+                      [20, 0],
+                      [24, 0],
+                    ],
+                    0.6,
+                    2,
+                  ),
+                  bands: banded
+                    ? [{ from: 0.001, construction: "timber" }]
+                    : undefined,
+                },
+                b: wall(
+                  [
+                    [20, 0],
+                    [19.306, 3.939],
+                  ],
+                  0.6,
+                  2,
+                ),
+                c: wall(
+                  [
+                    [19.8, -0.25],
+                    [18, -2],
+                  ],
+                  0.1,
+                  0.002,
+                ),
+              },
             },
-          },
+          ),
         ),
-      ),
-    ).toEqual([
-      '/plot/walls/c: the wall\'s body overlaps the fill between walls "b" and "a" (c)',
-    ]);
-  });
+      ).toEqual([
+        '/plot/walls/c: the wall\'s body overlaps the fill between walls "b" and "a" (c)',
+      ]);
+    },
+  );
 
   test("a wall that folds back alongside itself overlaps itself", () => {
     expect(
