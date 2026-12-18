@@ -11,13 +11,11 @@ import {
   type Material,
   type Mesh,
   type Object3D,
-  OrthographicCamera,
+  type OrthographicCamera,
   PerspectiveCamera,
-  TOUCH,
   Vector3,
   WebGLRenderer,
 } from "three";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { scene as scenes } from "precinct";
 import { panelFor, type Report, type Subject } from "../report.ts";
@@ -38,20 +36,16 @@ import {
   type View,
 } from "./cut.ts";
 import { Cut, LoadedModel, type LoadedPiece } from "./model.ts";
+import { OrbitViewCamera } from "./orbit.ts";
 import { drawsFigure, follow, type TakenUp, takeUp } from "./scenes.ts";
 import { Shades } from "./shades.ts";
 import {
   boundsOf,
   boxOf,
-  frameBounds,
-  framePerspective,
   litScene,
-  placeLooking,
   setAspect,
-  sightOf,
   toPlot,
   toWorld,
-  VIEW_CAMERAS,
 } from "./stage.ts";
 import { REACH, TouchWalk, wishOfPush } from "./touch.ts";
 import {
@@ -88,6 +82,7 @@ const levelSelect = element<HTMLSelectElement>("level-select");
 const cutField = element("cut-field");
 const cutRange = element<HTMLInputElement>("cut-range");
 const cutValue = element<HTMLOutputElement>("cut-value");
+const resetView = element<HTMLButtonElement>("reset-view");
 const walkHint = element("walk-hint");
 const stick = element("stick");
 const knob = element("knob");
@@ -103,16 +98,16 @@ if (renderToken !== null) {
 const renderer = new WebGLRenderer({ canvas, antialias: true });
 renderer.localClippingEnabled = true;
 const scene = litScene();
-const camera = new OrthographicCamera(-1, 1, 1, -1, 0.01, 1000);
+const orbitView = new OrbitViewCamera(canvas);
+const {
+  parallel: camera,
+  perspective: freeCamera,
+  controls,
+  freeControls,
+} = orbitView;
 /** The field of view of a walk, in degrees, where a saved camera does not set it. */
 const WALK_FOV = 60;
 const walkCamera = new PerspectiveCamera(WALK_FOV, 1, 0.05, 2000);
-const freeCamera = new PerspectiveCamera(50, 1, 0.05, 2000);
-const controls = new OrbitControls(camera, canvas);
-controls.enableDamping = true;
-const freeControls = new OrbitControls(freeCamera, canvas);
-freeControls.enableDamping = true;
-freeControls.enabled = false;
 const loader = new GLTFLoader();
 const shades = new Shades();
 scene.add(shades.group);
@@ -136,7 +131,12 @@ let connected = true;
 let failedModel: string | null = null;
 /** Whether the user has moved the camera; until then, the view is framed again on each resize. */
 let moved = false;
-let choice: Choice = { view: "whole", subject: null, level: null, cut: null };
+let choice: Choice = {
+  view: "three-quarters",
+  subject: null,
+  level: null,
+  cut: null,
+};
 /** Whether a subject has been chosen; until one is, the page shows the first building. */
 let subjectChosen = false;
 const nothingHidden = (): Hidden => ({ features: new Set(), regions: [] });
@@ -151,8 +151,7 @@ let savedCamera: scenes.Camera | null = null;
 /** Whether the walk is yet to be put where the saved camera stands. */
 let eyePending = false;
 
-// The page draws a frame only when something has changed: the camera, which goes on changing for a
-// few frames after the user lets go while its damping settles, the size, or the model.
+// The page draws a frame when the camera, size or model changes.
 let drawing = false;
 function draw() {
   if (drawing) return;
@@ -167,10 +166,8 @@ function drawFrame() {
   if (choice.view === "walk") {
     render(walkCamera);
   } else if (choice.view === "free") {
-    freeControls.update();
     render(freeCamera);
   } else {
-    controls.update();
     render(camera);
   }
 }
@@ -289,39 +286,29 @@ function showFigures(at: Shown) {
 }
 
 /**
- * Frames the view's camera on the subject, as the view takes it up, looking as the saved camera
- * taken up does, or as the view does by default.
+ * Fits the orbit camera to the part of the subject the view draws.
  */
 function frame() {
   if (shown === undefined || choice.view === "walk") return;
   const at = shown;
-  const free = saved?.free;
-  if (choice.view === "free" && free !== undefined) {
-    const target = toWorld(...free.target);
-    placeLooking(freeCamera, toWorld(...free.position), target);
-    freeCamera.fov = free.fov;
-    freeCamera.updateProjectionMatrix();
-    freeControls.target.copy(target);
-    freeControls.update();
-    return;
-  }
-  const view = VIEW_CAMERAS[choice.view];
-  const { facing, pitch: tilt } = saved?.aim ?? {
-    facing: view.facing + at.subject.rotation,
-    pitch: view.pitch,
-  };
-  const sight = sightOf(facing, tilt, 0);
   const corners = boundsOf(ownPoints(at), at.subject.rotation, plane(at));
   if (corners === undefined) {
+    if (choice.view === "free" && saved?.free !== undefined) {
+      orbitView.frame("free", [], at.subject.rotation, aspect(), 0, saved);
+      return;
+    }
     if (renderToken !== null) throw new Error("The subject has no bounds");
     return;
   }
   if (choice.view === "free") {
-    freeCamera.fov = 50;
-    freeControls.target.copy(
-      framePerspective(freeCamera, corners, sight, aspect()),
+    orbitView.frame(
+      "free",
+      corners,
+      at.subject.rotation,
+      aspect(),
+      0,
+      saved ?? undefined,
     );
-    freeControls.update();
     return;
   }
   // The camera stands clear of everything drawn, the plot's ground included, as it turns.
@@ -332,11 +319,14 @@ function frame() {
   for (const point of at.model.points((piece) => inView(at, piece))) {
     reach = Math.max(reach, point.distanceTo(centre));
   }
-  controls.target.copy(frameBounds(camera, corners, sight, aspect(), reach));
-  controls.enableRotate = choice.view !== "cutaway";
-  // A cutaway does not turn, so one finger moves it instead.
-  controls.touches.ONE = choice.view === "cutaway" ? TOUCH.PAN : TOUCH.ROTATE;
-  controls.update();
+  orbitView.frame(
+    choice.view,
+    corners,
+    at.subject.rotation,
+    aspect(),
+    reach,
+    saved ?? undefined,
+  );
 }
 
 /** Draws the view as chosen, framing it again where `reframe` is set. */
@@ -345,8 +335,6 @@ function apply(reframe: boolean) {
   if (shown === undefined) return;
   const at = shown;
   hidden = nothingHidden();
-  controls.enabled = choice.view !== "walk" && choice.view !== "free";
-  freeControls.enabled = choice.view === "free";
   if (choice.view === "walk") {
     walk(at);
     if (eyePending) standAtEye();
@@ -659,6 +647,7 @@ async function update(reframe: boolean) {
   if (subjects == null || model == null) return;
   choice = settle(choice, allSubjects(), subjectChosen);
   subjectChosen = true;
+  orbitView.enable(choice.view);
   const subject = chosenSubject() as Subject;
   const key = modelKey(subject);
   if (shown?.id === model && shown.key === key) {
@@ -827,7 +816,18 @@ cutRange.addEventListener("input", () => {
   choice = { ...choice, cut: Number(cutRange.value) };
   update(false);
 });
-cutRange.addEventListener("change", () => update(!moved));
+cutRange.addEventListener("change", () => update(true));
+
+resetView.addEventListener("click", () => {
+  leaveCamera();
+  if (choice.view === "walk") {
+    if (walking !== undefined) walking.subject = "";
+  } else {
+    orbitView.reset(choice.view);
+  }
+  moved = false;
+  update(true);
+});
 
 function showPanel() {
   const {
@@ -888,7 +888,7 @@ async function load(id: string, key: string) {
   scene.add(root);
   const model = new LoadedModel(root);
   shown = { id, key, root, model, cut: new Cut(model), subject };
-  apply(!moved);
+  apply(true);
   showPanel();
 }
 
