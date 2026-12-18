@@ -33,6 +33,13 @@ export function directOrbit(
 type OrbitView = Exclude<View, "walk">;
 type OrbitSetting = { facing: number; pitch: number; zoom: number };
 
+export interface OrbitPose {
+  position: Vector3;
+  target: Vector3;
+  zoom: number;
+  fov: number;
+}
+
 // See docs/specs/scene.md. Keep a small margin at open endpoints and at the
 // cutaway's lower pole, where a slight tilt preserves the camera's facing.
 const PITCH_LIMITS: Record<OrbitView, readonly [number, number]> = {
@@ -53,7 +60,7 @@ export class OrbitViewCamera {
   readonly perspective = new PerspectiveCamera(FREE_FOV, 1, 0.05, 2000);
   readonly controls: OrbitControls;
   readonly freeControls: OrbitControls;
-  readonly #settings = new Map<OrbitView, OrbitSetting>();
+  #settings = new Map<OrbitView, OrbitSetting>();
   #freeDistance = 1;
   #selectedView: View = "whole";
   #framedView: OrbitView | undefined;
@@ -92,6 +99,41 @@ export class OrbitViewCamera {
       this.#framedView = undefined;
       this.enable(this.#selectedView);
     }
+  }
+
+  useSettings(settings = new Map<OrbitView, OrbitSetting>()) {
+    this.#settings = settings;
+    this.#framedView = undefined;
+    this.enable(this.#selectedView);
+    return settings;
+  }
+
+  pose(view: OrbitView): OrbitPose {
+    const controls = this.#controlsFor(view);
+    return {
+      position: controls.object.position.clone(),
+      target: controls.target.clone(),
+      zoom: view === "free" ? this.perspective.zoom : this.parallel.zoom,
+      fov: this.perspective.fov,
+    };
+  }
+
+  restore(view: OrbitView, pose: OrbitPose) {
+    const controls = this.#controlsFor(view);
+    const camera = view === "free" ? this.perspective : this.parallel;
+    camera.position.copy(pose.position);
+    controls.target.copy(pose.target);
+    camera.zoom = pose.zoom;
+    if (view === "free") {
+      this.perspective.fov = pose.fov;
+      this.perspective.far = Math.max(
+        this.perspective.far,
+        controls.getDistance() * 2,
+      );
+    }
+    camera.updateProjectionMatrix();
+    controls.update();
+    this.#remember(view);
   }
 
   #controlsChanged(controls: OrbitControls) {

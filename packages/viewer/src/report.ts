@@ -31,6 +31,20 @@ export interface Report {
   scene?: SceneReport;
 }
 
+/** All the building files available to the page after a rebuild. */
+export interface ViewerReport {
+  files: FileReport[];
+  initialFile: string | null;
+  initialScene: string | null;
+  fallback?: Report;
+}
+
+export interface FileReport {
+  key: string;
+  report: Report;
+  scenes: (SceneReport & { key: string })[];
+}
+
 /** A scene's figures and cameras, placed in the model the server holds. */
 export interface SceneReport {
   id: string;

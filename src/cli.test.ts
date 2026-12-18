@@ -511,7 +511,7 @@ describe("precinct validate", () => {
       "Usage: precinct validate <file>",
       "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>]",
       "       precinct plan <file> --out <folder>",
-      "       precinct serve <file> [--host <address>] [--port <n>] [--look <module>] [--texture-size <pixels>]",
+      "       precinct serve <path>... [--host <address>] [--port <n>] [--look <module>] [--texture-size <pixels>]",
       "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>] [--texture-size <pixels>]",
     ]);
     expect(code).toBe(2);
@@ -895,7 +895,7 @@ describe("main", () => {
       "Usage: precinct validate <file>",
       "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>]",
       "       precinct plan <file> --out <folder>",
-      "       precinct serve <file> [--host <address>] [--port <n>] [--look <module>] [--texture-size <pixels>]",
+      "       precinct serve <path>... [--host <address>] [--port <n>] [--look <module>] [--texture-size <pixels>]",
       "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>] [--texture-size <pixels>]",
     ]);
     expect(code).toBe(2);
@@ -947,7 +947,7 @@ describe("main", () => {
   test("returns 2 for serving a file that is not a building or scene file", async () => {
     const { err, code } = await runMain("serve", "a.json");
     expect(err).toEqual([
-      "The file name must end in .building.json or .scene.json",
+      "Expected a folder or a file ending in .building.json or .scene.json",
     ]);
     expect(code).toBe(2);
   });
@@ -982,7 +982,7 @@ describe("precinct serve", () => {
       try {
         expect(code).toBe(0);
         expect(serveSpy.mock.calls).toEqual([
-          [file, { host, port: 0, look: testLook, textureSize: 64, log }],
+          [[file], { host, port: 0, look: testLook, textureSize: 64, log }],
         ]);
         const findings = running.report.findings;
         expect(findings).toContainEqual(
