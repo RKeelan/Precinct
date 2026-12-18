@@ -459,15 +459,15 @@ export interface Held {
   right: boolean;
 }
 
-/** What each key that moves the walker does, by its code. */
+/** Walk directions for the physical ESDF and arrow keys, by `KeyboardEvent.code`. */
 const KEYS: Record<string, keyof Held> = {
-  KeyW: "forward",
+  KeyE: "forward",
   ArrowUp: "forward",
-  KeyS: "back",
+  KeyD: "back",
   ArrowDown: "back",
-  KeyA: "left",
+  KeyS: "left",
   ArrowLeft: "left",
-  KeyD: "right",
+  KeyF: "right",
   ArrowRight: "right",
 };
 
