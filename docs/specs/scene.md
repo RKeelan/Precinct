@@ -31,7 +31,7 @@ A member the schema does not define is a schema error.
   },
   "cameras": {
     "from-door": { "view": "eye", "in": "chapel-room", "position": [3.4, 0.8], "facing": 90 },
-    "plan": { "view": "cutaway", "of": "chapel", "level": "floor" },
+    "plan": { "view": "floor-plan", "of": "chapel", "level": "floor" },
     "interior": { "view": "three-quarters", "of": "chapel-room", "facing": 45 },
     "outside": { "view": "whole", "facing": 60, "pitch": -20 },
     "over-altar": {
@@ -139,7 +139,7 @@ A figure stands for a person. It is drawn as an upright, semi-transparent shade 
 
 A saved camera is one of the viewer's four views with what that view needs, or a free camera. Cameras are in `cameras`.
 
-- `view` (required): `eye`, `cutaway`, `three-quarters`, `whole` or `free`.
+- `view` (required): `eye`, `floor-plan`, `three-quarters`, `whole` or `free`.
 
 The viewer lists a scene's cameras and takes one up when asked. The stills command renders each camera to one image file, which it names from the scene's identifier and the camera's, joined by a full stop, with the extension of the image format: `vespers.from-door.png`.
 
@@ -151,7 +151,7 @@ The `eye` and `free` views are in perspective and draw the whole precinct. `fov`
 
 ### Subjects
 
-The `cutaway`, `three-quarters` and `whole` views each show a subject, in parallel projection.
+The `floor-plan`, `three-quarters` and `whole` views each show a subject, in parallel projection.
 
 - `of` names the subject: a building, or for a `three-quarters` view a space. Without `of`, the subject is the whole precinct.
 - A building is drawn alone, with its wings, as it is [built without the rest of the precinct](building.md#buildings-and-wings). The plot and the other buildings are not drawn.
@@ -172,10 +172,10 @@ A cut removes the upper part of a subject at a horizontal plane. Walls, and what
 
 Without `cut`, the plane depends on the view:
 
-- In a `cutaway`, it is 1.2 above the level.
+- In a `floor-plan`, it is 1.2 above the level.
 - In a `three-quarters` view, each plane is at the next level above its base. The walls of the storey are then drawn to their full height, without the floor over them. Where no level is higher, that part of the subject is uncut. See [The viewer and the stills command](../Design.md#the-viewer-and-the-stills-command) for how a precinct cut chooses its bases.
 
-What a cut shows follows from the plane alone. Every space with a floor below the plane is seen from above, whichever level it belongs to, wherever nothing left below the plane covers it.
+The cut determines which geometry remains. Space labels in the viewer follow the selected storey and its visible finished floors. See [The viewer and the stills command](../Design.md#the-viewer-and-the-stills-command).
 
 ### Eye height
 
@@ -191,16 +191,16 @@ An `eye` camera stands in the building as a person does.
 { "view": "eye", "in": "chapel-room", "position": [3.4, 0.8], "facing": 90, "pitch": 10, "fov": 65 }
 ```
 
-### Cutaway
+### Floor plan
 
-A `cutaway` camera looks straight down at its subject, [cut](#cuts) above one level.
+A `floor-plan` camera looks straight down at its subject, [cut](#cuts) above one level.
 
 - `of`: a building. See [Subjects](#subjects).
 - `level` (required), `cut`: the cut.
 - `facing`: the direction in plan that lies towards the top of the image. The default is 90, which is +y.
 
 ```json
-{ "view": "cutaway", "of": "chapel", "level": "floor", "cut": 1.5 }
+{ "view": "floor-plan", "of": "chapel", "level": "floor", "cut": 1.5 }
 ```
 
 ### Three-quarters
@@ -221,7 +221,7 @@ An edge is hidden when the camera is on its outer side: when its outward normal 
 
 Nothing that stands on a hidden edge is drawn, through the whole height that is drawn: not its wall or arcade, nor the openings, supports, courses and fixtures placed on it.
 
-In a cutaway or cut three-quarters view, each drawn floor below ground defines a volume over its footprint, from the floor up to the lower of the ground surface and the cut plane. That volume is swept towards the camera along its sightlines. The earth and ground surface inside the sweep are removed. Outside the sweep the usual cut plane still applies. Walls, slabs and other floors still cover whatever lies behind them.
+In a floor plan or cut three-quarters view, each drawn floor below ground defines a volume over its footprint, from the floor up to the lower of the ground surface and the cut plane. That volume is swept towards the camera along its sightlines. The earth and ground surface inside the sweep are removed. Outside the sweep the usual cut plane still applies. Walls, slabs and other floors still cover whatever lies behind them.
 
 ```json
 { "view": "three-quarters", "of": "chapel", "level": "floor", "cut": 2.8, "facing": 135, "pitch": -40 }
@@ -293,7 +293,7 @@ Identifiers and references:
 - An identifier used twice in the scene file.
 - An `in` that names no space of the building file.
 - A `frame` that names no building or wing.
-- An `of` that names nothing its view takes: no building for a `cutaway` or a `whole`, and no building or space for a `three-quarters`.
+- An `of` that names nothing its view takes: no building for a `floor-plan` or a `whole`, and no building or space for a `three-quarters`.
 - A level that the frame or the subject it is named in does not have: in a height, or in a camera's `level`.
 - A `three-quarters` camera with a `level` whose `of` is a space.
 - A length, coordinate or height that is not a whole number of millimetres, or an angle finer than a thousandth of a degree.

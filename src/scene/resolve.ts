@@ -33,7 +33,7 @@ import { highestAt, type RoofSurface, roofSurfaces } from "../walls/roofs.ts";
 import type {
   Camera,
   CutLevel,
-  CutawayCamera,
+  FloorPlanCamera,
   Figure,
   Position,
   Scene,
@@ -225,8 +225,8 @@ class Placer {
           fov: camera.fov ?? FOV,
         };
       }
-      case "cutaway":
-        return this.#cutaway(id, label, camera, path);
+      case "floor-plan":
+        return this.#floorPlan(id, label, camera, path);
       case "three-quarters":
         return this.#threeQuarters(id, label, camera, path);
       case "whole": {
@@ -246,12 +246,12 @@ class Placer {
     }
   }
 
-  #cutaway(
+  #floorPlan(
     id: Id,
     label: string,
-    camera: File.CutawayCamera,
+    camera: File.FloorPlanCamera,
     path: string,
-  ): CutawayCamera | undefined {
+  ): FloorPlanCamera | undefined {
     const of = this.#building(id, camera.of, path);
     if (of === null) return undefined;
     const level = this.#cutLevel(id, of, camera.level, path);
@@ -259,7 +259,7 @@ class Placer {
     return {
       id,
       label,
-      view: "cutaway",
+      view: "floor-plan",
       of: of?.id ?? null,
       level,
       ...(camera.cut === undefined ? {} : { cut: camera.cut }),

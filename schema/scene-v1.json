@@ -108,7 +108,7 @@
       "required": ["view"],
       "properties": {
         "view": {
-          "enum": ["eye", "cutaway", "three-quarters", "whole", "free"]
+          "enum": ["eye", "floor-plan", "three-quarters", "whole", "free"]
         }
       },
       "allOf": [
@@ -122,9 +122,9 @@
         {
           "if": {
             "required": ["view"],
-            "properties": { "view": { "const": "cutaway" } }
+            "properties": { "view": { "const": "floor-plan" } }
           },
-          "then": { "$ref": "#/$defs/cutawayCamera" }
+          "then": { "$ref": "#/$defs/floorPlanCamera" }
         },
         {
           "if": {
@@ -166,7 +166,7 @@
         "fov": { "$ref": "#/$defs/fov" }
       }
     },
-    "cutawayCamera": {
+    "floorPlanCamera": {
       "type": "object",
       "required": ["level"],
       "additionalProperties": false,

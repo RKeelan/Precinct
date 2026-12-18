@@ -22,7 +22,12 @@ import {
   type Unbuilt,
 } from "./context.ts";
 import type { Lod } from "./facet.ts";
-import { makeFloors, makeGround, planShafts } from "./floors.ts";
+import {
+  makeFloors,
+  makeGround,
+  planShafts,
+  type VisitFloor,
+} from "./floors.ts";
 import { type HoleFrame, holeFrame, onStraight } from "./holes.ts";
 import { makePlacements } from "./placements.ts";
 import { Shell } from "./shell.ts";
@@ -46,8 +51,12 @@ export class UnbuiltError extends Error {
  * `build` would pass to a look. Throws an `UnbuiltError` where the model uses something not built
  * yet.
  */
-export function layOut(building: BuildingModel, lod: Lod): Layout {
-  const { layout, unbuilt } = layOutAsFarAsBuilt(building, lod);
+export function layOut(
+  building: BuildingModel,
+  lod: Lod,
+  visitFloor?: VisitFloor,
+): Layout {
+  const { layout, unbuilt } = layOutAsFarAsBuilt(building, lod, visitFloor);
   if (unbuilt.length > 0) throw new UnbuiltError(unbuilt);
   return layout;
 }
@@ -59,6 +68,7 @@ export function layOut(building: BuildingModel, lod: Lod): Layout {
 export function layOutAsFarAsBuilt(
   building: BuildingModel,
   lod: Lod,
+  visitFloor?: VisitFloor,
 ): { layout: Layout; unbuilt: Unbuilt[] } {
   const context = contextOf(building, lod);
   if (lod === "reduced") {
@@ -75,8 +85,8 @@ export function layOutAsFarAsBuilt(
   const placements = makePlacements(context, frames, shafts);
   setSlabRoofs(context, placements);
   const faces = makeWalls(context, shell, cutFrames(context, frames));
-  makeFloors(context, shell, shafts);
-  makeGround(context, shell, shafts);
+  makeFloors(context, shell, shafts, visitFloor);
+  makeGround(context, shell, shafts, visitFloor);
   const finished = shell.finish();
   reserveWallFaces(context, faces, placements, finished);
   const { buffers, pieces, facePieces } = finished;

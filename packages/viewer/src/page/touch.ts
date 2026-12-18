@@ -5,6 +5,7 @@
  */
 
 import { Vector3 } from "three";
+import type { Pointer } from "./figure-focus.ts";
 import { toWorld } from "./stage.ts";
 import { SPEED } from "./walk.ts";
 
@@ -60,6 +61,18 @@ export class TouchWalk {
     at: [number, number];
   } | null = null;
   #looks = new Map<number, [number, number]>();
+
+  /** Dispatches a press and claims the area on and immediately around the joystick. */
+  downAt(
+    { pointerId, clientX, clientY }: Pointer,
+    centre?: [number, number],
+  ): boolean {
+    const onStick =
+      centre !== undefined &&
+      Math.hypot(clientX - centre[0], clientY - centre[1]) <= REACH * 2;
+    this.down(pointerId, clientX, clientY, onStick, centre ?? [0, 0]);
+    return onStick;
+  }
 
   /**
    * A finger goes down at `x`, `y`. It takes the joystick, centred at `centre`, where `onStick`

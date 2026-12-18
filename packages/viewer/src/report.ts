@@ -70,6 +70,8 @@ export interface Subject {
   rotation: number;
   /** The levels a cut may be made above, lowest first. */
   levels: Level[];
+  /** The finished floors on which the subject's space names can be drawn. */
+  spaceLabels: SpaceLabel[];
   /** The walls a three-quarters view may hide. */
   edges: HideableEdge[];
   /** The entrances a walk starts at: the building's and its wings', or the precinct's. */
@@ -102,6 +104,23 @@ export interface Subject {
   plot?: string;
   /** Where the subject is a space, drawn alone from a building's model or the precinct's. */
   space?: SpaceSubject;
+}
+
+export interface SpaceLabel {
+  id: string;
+  text: string;
+  owner: string | null;
+  /** The height of the space's declared level in the plot's frame. */
+  level: number;
+  /** Total finished floor area in square metres. */
+  area: number;
+  /** Candidate anchors in preference order, on the space's floor or the shared ground. */
+  anchors: {
+    at: [number, number, number];
+    onGround: boolean;
+    feature: string;
+    clearance: number;
+  }[];
 }
 
 /** What a space drawn alone needs beyond what every subject has. */

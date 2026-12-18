@@ -30,7 +30,7 @@
     },
     "ground-plan": {
       "name": "Ground floor plan",
-      "view": "cutaway",
+      "view": "floor-plan",
       "of": "house",
       "level": "ground"
     },

@@ -295,28 +295,28 @@ describe("a camera", () => {
     if (placed.view === "eye") close(placed.foot, [18, 7, 0.4]);
   });
 
-  test("in a cutaway is cut above a level of its building or a wing, facing +y by default", () => {
+  test("in a floor plan is cut above a level of its building or a wing, facing +y by default", () => {
     expect(
-      camera({ view: "cutaway", of: "house", level: "first" }),
+      camera({ view: "floor-plan", of: "house", level: "first" }),
     ).toMatchObject({
       of: "house",
       level: { holder: "house", name: "first", height: 3.4 },
       facing: 180,
     });
     expect(
-      camera({ view: "cutaway", of: "house", level: "stage", cut: 1.5 }),
+      camera({ view: "floor-plan", of: "house", level: "stage", cut: 1.5 }),
     ).toMatchObject({
       level: { holder: "tower", name: "stage", height: 0.9 },
       cut: 1.5,
     });
     expect(
-      camera({ view: "cutaway", level: "terrace", facing: 0 }),
+      camera({ view: "floor-plan", level: "terrace", facing: 0 }),
     ).toMatchObject({
       of: null,
       level: { holder: "", name: "terrace", height: 0.3 },
       facing: 0,
     });
-    expect(camera({ view: "cutaway", level: "stage" })).toMatchObject({
+    expect(camera({ view: "floor-plan", level: "stage" })).toMatchObject({
       of: null,
       level: { holder: "", name: "stage", height: 0.9 },
     });
@@ -402,7 +402,7 @@ describe("a camera that cannot be placed", () => {
     expect(one({ view: "whole", of: "hall" })).toEqual([
       '/cameras/it/of: "hall" is a space, not a building',
     ]);
-    expect(one({ view: "cutaway", of: "barn", level: "ground" })).toEqual([
+    expect(one({ view: "floor-plan", of: "barn", level: "ground" })).toEqual([
       '/cameras/it/of: unknown building "barn"',
     ]);
     expect(one({ view: "three-quarters", of: "door" })).toEqual([
@@ -411,7 +411,7 @@ describe("a camera that cannot be placed", () => {
   });
 
   test("names a level its subject does not have", () => {
-    expect(one({ view: "cutaway", of: "house", level: "yard" })).toEqual([
+    expect(one({ view: "floor-plan", of: "house", level: "yard" })).toEqual([
       '/cameras/it/level: unknown level "yard" of building "house"',
     ]);
     expect(one({ view: "three-quarters", level: "missing" })).toEqual([
@@ -545,7 +545,7 @@ describe("a scene", () => {
     expect(result.scene.figures.map((f) => f.id)).toEqual(["visitor", "cook"]);
     expect(result.scene.cameras.map((c) => c.view)).toEqual([
       "eye",
-      "cutaway",
+      "floor-plan",
       "three-quarters",
       "three-quarters",
       "whole",

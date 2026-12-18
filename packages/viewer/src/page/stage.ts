@@ -38,7 +38,7 @@ export const VIEW_CAMERAS: Record<
   { facing: number; pitch: number }
 > = {
   whole: { facing: 45, pitch: -30 },
-  cutaway: { facing: 90, pitch: -90 },
+  "floor-plan": { facing: 90, pitch: -90 },
   "three-quarters": { facing: 45, pitch: -45 },
   free: { facing: 45, pitch: -30 },
 };
@@ -54,6 +54,20 @@ export function toWorld(x: number, y: number, z: number): Vector3 {
 /** A point or direction in the page's world in the plot's frame, z up. */
 export function toPlot(v: Vector3): [number, number, number] {
   return [v.x, -v.z, v.y];
+}
+
+/** Copies a near-vertical orbit camera's framing and heading to a vertical camera. */
+export function verticalPlan(
+  plan: OrthographicCamera,
+  orbit: OrthographicCamera,
+  target: Vector3,
+) {
+  plan.copy(orbit);
+  plan.position.x = target.x;
+  plan.position.z = target.z;
+  plan.up.set(0, 1, 0).applyQuaternion(orbit.quaternion).setY(0).normalize();
+  plan.lookAt(target);
+  return plan;
 }
 
 /**

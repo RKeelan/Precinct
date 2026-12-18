@@ -7,7 +7,7 @@
 import type { HideableEdge, Level, Subject } from "../report.ts";
 import type { Region } from "./clip.ts";
 
-export type View = "walk" | "whole" | "cutaway" | "three-quarters" | "free";
+export type View = "walk" | "whole" | "floor-plan" | "three-quarters" | "free";
 
 /** How a view is set up: the view, its subject, and the level and height of its cut. */
 export interface Choice {
@@ -20,11 +20,14 @@ export interface Choice {
   cut: number | null;
 }
 
-/** A cutaway's plane, without `cut`: this far above its level. */
-export const CUTAWAY_CUT = 1.2;
+/** A floor plan's plane, without `cut`: this far above its level. */
+export const FLOOR_PLAN_CUT = 1.2;
 
 /** How close two heights may lie and count as one, in metres: the resolution of the formats. */
 const TOLERANCE = 0.001;
+
+/** Draws the cut plane just below coincident surfaces despite rounding, in metres. */
+export const CUT_CLEARANCE = 0.002;
 
 /** The key a level is chosen by, unique within its subject. */
 export function levelKey(level: Pick<Level, "holder" | "name">): string {
@@ -48,7 +51,7 @@ export function nextLevel(subject: Subject, level: Level): Level | undefined {
 }
 
 /**
- * The height of the cut above its level where none is chosen: 1.2 in a cutaway, and in a
+ * The height of the cut above its level where none is chosen: 1.2 in a floor plan, and in a
  * three-quarters view up to the next level, or none where no level is higher.
  */
 export function defaultCut(
@@ -56,7 +59,7 @@ export function defaultCut(
   subject: Subject,
   level: Level,
 ): number | undefined {
-  if (view === "cutaway") return CUTAWAY_CUT;
+  if (view === "floor-plan") return FLOOR_PLAN_CUT;
   if (view !== "three-quarters") return undefined;
   const next = nextLevel(subject, level);
   return next === undefined ? undefined : next.height - level.height;
@@ -64,7 +67,7 @@ export function defaultCut(
 
 /** The height of a view's plane in the plot's z, or undefined where the view is not cut. */
 export function planeOf(choice: Choice, subject: Subject): number | undefined {
-  if (choice.view !== "cutaway" && choice.view !== "three-quarters") {
+  if (choice.view !== "floor-plan" && choice.view !== "three-quarters") {
     return undefined;
   }
   if (choice.level === null) return undefined;
@@ -74,22 +77,31 @@ export function planeOf(choice: Choice, subject: Subject): number | undefined {
   return cut === undefined ? undefined : level.height + cut;
 }
 
-/** The cut at each owner: undefined leaves it uncut. */
-export function cutsOf(choice: Choice, subject: Subject) {
+interface StoreyCut {
+  height: number | undefined;
+  base: number | undefined;
+}
+
+/** The plane and labelled storey for each owner. */
+export function storeysOf(choice: Choice, subject: Subject) {
   const { precinct } = subject;
   const selected = subject.levels.find(
     (level) => levelKey(level) === choice.level,
   );
-  const heights = new Map<string | null, number | undefined>();
   if (
     precinct === undefined ||
     selected === undefined ||
-    (choice.view !== "cutaway" && choice.view !== "three-quarters")
+    (choice.view !== "floor-plan" && choice.view !== "three-quarters")
   ) {
     const height = planeOf(choice, subject);
-    return (_owner: string | null) => height;
+    return (_owner: string | null): StoreyCut => ({
+      height,
+      base: selected?.height,
+    });
   }
   const exact = precinct.levels.find((level) => level.name === selected.name);
+  const bands = new Map<string | null, StoreyCut>();
+  const fallbacks = new Map<string | null, number>();
   const own = new Map<string | null, number[]>();
   for (const level of precinct.levels) {
     for (const { owner, height } of level.heights) {
@@ -104,21 +116,67 @@ export function cutsOf(choice: Choice, subject: Subject) {
     const base =
       exact?.heights.find((entry) => entry.owner === owner)?.height ??
       levels.findLast((height) => height <= selected.height);
-    if (base === undefined) continue;
+    if (base === undefined) {
+      const lowest = levels[0];
+      if (lowest !== undefined) fallbacks.set(owner, lowest);
+      continue;
+    }
     const next = levels.find((height) => height > base + TOLERANCE);
     const offset =
-      choice.cut ?? (choice.view === "cutaway" ? CUTAWAY_CUT : undefined);
-    heights.set(owner, offset === undefined ? next : base + offset);
+      choice.cut ?? (choice.view === "floor-plan" ? FLOOR_PLAN_CUT : undefined);
+    bands.set(owner, {
+      base,
+      height: offset === undefined ? next : base + offset,
+    });
   }
-  let plot = heights.has(null) ? heights.get(null) : planeOf(choice, subject);
+  const plotBand = bands.get(null);
+  let plot =
+    plotBand === undefined ? planeOf(choice, subject) : plotBand.height;
   // Ground and earth cover building footprints and share the lowest applicable plane.
-  for (const height of heights.values()) {
+  for (const { height } of bands.values()) {
     if (height !== undefined && (plot === undefined || height < plot))
       plot = height;
   }
-  heights.set(null, plot);
-  return (owner: string | null) =>
-    heights.has(owner) ? heights.get(owner) : plot;
+  bands.set(null, { height: plot, base: plotBand?.base });
+  return (owner: string | null): StoreyCut =>
+    bands.get(owner) ?? { height: plot, base: fallbacks.get(owner) };
+}
+
+/** The height of each owner's plane, or undefined where uncut. */
+export function cutsOf(choice: Choice, subject: Subject) {
+  const storey = storeysOf(choice, subject);
+  return Object.assign((owner: string | null) => storey(owner).height, {
+    storey,
+  });
+}
+
+export type FloorSupport = (
+  anchor: Omit<Subject["spaceLabels"][number]["anchors"][number], "clearance">,
+) => boolean;
+
+/** Anchors on the selected local storey whose supporting floor remains in the cut. */
+export function labelsFor(
+  choice: Choice,
+  subject: Subject,
+  supports: FloorSupport,
+  storey = storeysOf(choice, subject),
+) {
+  if (choice.view !== "floor-plan" && choice.view !== "three-quarters")
+    return [];
+  return subject.spaceLabels.flatMap(
+    ({ id, text, owner, level: floorLevel, area, anchors }) => {
+      const { base } = storey(owner);
+      if (
+        subject.space === undefined &&
+        (base === undefined || Math.abs(base - floorLevel) > TOLERANCE)
+      )
+        return [];
+      const anchor = anchors.find(supports);
+      return anchor === undefined
+        ? []
+        : [{ id, text, area, at: anchor.at, clearance: anchor.clearance }];
+    },
+  );
 }
 
 /**

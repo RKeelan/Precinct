@@ -155,13 +155,13 @@ A scene refers to a building and never changes it. The scene format has a JSON S
 
 The viewer is a served web page that draws the builder's output with Three.js, so any device with a browser can open it. It has five views:
 
-- at eye height, walking through the building;
-- a cutaway of one level from above;
 - a three-quarters view with the nearest one or two walls hidden;
+- a floor plan of one level, looking straight down;
 - the whole building from outside;
+- at eye height, walking through the building;
 - a free view in perspective, which turns about the point it looks at.
 
-Each view works with a mouse and keyboard or by touch. A walk moves with ESDF or the arrow keys and looks round as the mouse moves, with the pointer locked; on a touch screen it moves with a joystick at the lower left, faster the further it is pushed, and looks round as a finger drags anywhere else, both at once. The other views turn with one finger, or with the mouse, and zoom and pan with two; a cutaway, which does not turn, pans with one. The page takes a pointer as touch from its pointer events, not from the browser's name.
+Each view works with a mouse and keyboard or by touch. A walk moves with ESDF or the arrow keys and looks round as the mouse moves, with the pointer locked; on a touch screen it moves with a joystick at the lower left, faster the further it is pushed, and looks round as a finger drags anywhere else, both at once. The other views turn with one finger, or with the mouse, and zoom and pan with two; a floor plan, which does not turn, pans with one. The page takes a pointer as touch from its pointer events, not from the browser's name.
 
 The viewer serves a building file, or a scene file with the building file it names. It draws a scene's figures in every view, each where its foot lies within the subject's bounds and below the plane of the view's cut, as the scene format specification has it, and hides none of them with the walls a three-quarters view hides. Its Camera menu lists the scene's saved cameras; choosing one takes up its view, subject, level, cut and line of sight, and the view follows the camera as the scene file changes until the camera is moved. A camera at eye height is taken up as a walk, which stands where the camera stands, on a wall walk or a table as on a floor, until it walks; a free camera is taken up as the free view. The viewer keeps a scene's time of day but does not yet light the scene by it. It reloads when the building file or the scene file changes, and lists the scene's findings after the building's.
 
@@ -169,11 +169,17 @@ The viewer's server builds the building file with the plain look when it starts 
 
 The precinct's Level menu lists the names supplied by the plot, buildings and wings, using each level's `as` value or key. Each name appears once, ordered by its lowest height in the plot's frame, with ties ordered by name. A building and its wings share a cut plane. Their base for the cut is the local height of the chosen name if they have it. Otherwise it is their highest level at or below the chosen name's lowest height, including a differently named level at exactly that height. The plot follows the same rules for its base, using the chosen name's lowest height when it has no qualifying level.
 
-An explicit Cut value is an offset above each base. The default cutaway is 1.2 m above each base. In three-quarters views, each cut defaults to the next higher level of its building or plot, leaving that geometry uncut if there is no higher level. When the plot has no qualifying level, its default three-quarters cut uses the next higher precinct height, if any. A building viewed on its own uses its local level names and one cut plane.
+An explicit Cut value is an offset above each base. The default floor plan cut is 1.2 m above each base. In three-quarters views, each cut defaults to the next higher level of its building or plot, leaving that geometry uncut if there is no higher level. When the plot has no qualifying level, its default three-quarters cut uses the next higher precinct height, if any. A building viewed on its own uses its local level names and one cut plane.
 
 The plot and its earth use the lowest finite plane among the plot and building cuts so the earth above a lower building cut is clipped along with it. A building with no qualifying level uses this same plane, so its floor and the ground built around it are cut together. On a wall between buildings, each face takes the plane of the building whose space it faces. A three-quarters view treats the part of a wall above the neighbouring space's cut as exterior.
 
-In a precinct cut, a figure takes the plane of the building whose frame or space places it, or the plot's plane if it is placed in the plot's frame or a plot space.
+In a precinct cut, a figure takes the plane of the building whose frame or space places it, or the plot's plane if it is placed in the plot's frame or a plot space. Hovering or tapping picks the nearest drawn figure whose body or head is under the pointer, regardless of intervening geometry. On touch screens, tapping the figure shows its name, and tapping it again or tapping empty space hides it. A touch claimed by a control such as the Walk joystick cannot pick a figure.
+
+Floor plan and Three-quarters label spaces, including passages and yards, by name or by identifier. A level's floor plan labels only spaces declared on that level. A double-height space is labelled on its own level's plan, even when its floor is exposed in a higher level's plan. In a precinct cut, a space's declared level must match the base height selected for its owner within 1 mm. A building that uses the fallback plane takes its labels from its lowest level. A three-quarters view of a single space labels that space without a level selection.
+
+Both views derive anchors in plot coordinates from the finished floor, including shaft openings. Each floor patch supplies the point of greatest clearance, within 2 cm, after subtracting the plot-space footprints of fixtures, furniture and supports that meet the floor. A patch falls back to its finished floor when the clear portion has less than 15 cm of clearance. The cut selects a supported anchor, preferring unobstructed patches and then greater clearance. The Three-quarters sightline cut updates that choice as the camera turns.
+
+Floor plan draws names over the geometry at a preferred height of 27 CSS pixels for one line. It wraps at word boundaries and scales the box down as needed to keep its corners within the anchor's clearance. Screen-space collision checks run as the camera pans or zooms. Where boxes overlap, the larger space by finished floor area takes precedence, with identifiers breaking ties. Three-quarters draws each name on a horizontal plane 2 mm above its floor, turns it to face the reader and depth-tests it against intervening geometry.
 
 `precinct render <scene> --out <folder>` builds and checks the scene and its building as the viewer does. Warnings are printed and rendering continues. If there are errors, the command reports them and exits before opening a browser. A scene without saved cameras writes no files.
 

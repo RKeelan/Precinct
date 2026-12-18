@@ -34,6 +34,7 @@ import {
   inRing,
   type Ring,
   type RegionSample,
+  type Face,
   ringArea,
   ringSegments,
 } from "./arrangement.ts";
@@ -207,6 +208,17 @@ interface FloorBase {
   part: ShellPart;
 }
 
+/** A level patch of a space's finished floor, in the plot's frame. */
+export type FloorRegion = Pick<Face, "outer" | "holes" | "sample"> & {
+  space: string;
+  /** The feature that supplies this patch's geometry. */
+  feature: string;
+  height: number;
+  /** The patch is drawn as part of the plot's shared ground. */
+  onGround: boolean;
+};
+export type VisitFloor = (region: FloorRegion) => void;
+
 /**
  * Writes a floor over a region: the floor outside the areas, each area's floor, and the faces round
  * each area where it stands above or below what surrounds it. `keep` says which faces of the
@@ -218,6 +230,7 @@ function writeFloor(
   space: PlanSpace,
   rings: Ring[],
   keep: (p: Point) => boolean,
+  visit: VisitFloor | undefined,
   base: FloorBase = {
     surface: surfaceOf(space),
     feature: space.id,
@@ -233,16 +246,27 @@ function writeFloor(
     vertices.push(...face.outer, ...face.holes.flat());
     if (!keep(face.sample)) continue;
     const area = areaAt(areas, face.sample);
+    const height = area?.floor ?? space.floor;
+    const feature = area?.area.id ?? base.feature;
+    visit?.({
+      space: space.id,
+      feature,
+      height,
+      onGround: area === undefined && base.part === "ground",
+      outer: face.outer,
+      holes: face.holes,
+      sample: face.sample,
+    });
     writeFlat(
       shell,
       {
         buffer: `surface:${area?.area.surface ?? base.surface}`,
-        feature: area?.area.id ?? base.feature,
+        feature,
         part: area === undefined ? base.part : "floor",
         side,
       },
       face.triangles,
-      area?.floor ?? space.floor,
+      height,
       true,
     );
   }
@@ -304,6 +328,7 @@ export function makeFloors(
   context: Context,
   shell: Shell,
   shafts: PlanShaft[],
+  visit?: VisitFloor,
 ): void {
   const { plan } = context.bodies;
   for (const space of plan.spaces) {
@@ -320,6 +345,7 @@ export function makeFloors(
         space,
         [ring, ...cutting.map((s) => s.ring)],
         (p) => inRing(p, ring) && !cutting.some((s) => inRing(p, s.ring)),
+        visit,
       );
       makeSunkSides(context, shell, space, ring);
     }
@@ -797,6 +823,7 @@ export function makeGround(
   context: Context,
   shell: Shell,
   shafts: PlanShaft[],
+  visit?: VisitFloor,
 ): void {
   const { model, lod, plot } = context;
   const { plan, pieces, fills } = context.bodies;
@@ -897,6 +924,7 @@ export function makeGround(
       c.space,
       rings,
       (p) => inPlot(p) && carrierOf(p) === c,
+      visit,
       c.space.ofPlot ? undefined : ground,
     );
   }

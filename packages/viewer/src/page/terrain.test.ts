@@ -108,7 +108,7 @@ test.each([
         expect(untouched.length).toBeGreaterThan(0);
         for (const pitch of [-0.1, -10, -20, -35, -60, -89.9]) {
           const towards = sightOf(facing, pitch, 0).negate();
-          model.show(keep, [], undefined, toPlot(towards));
+          const supports = model.show(keep, [], undefined, toPlot(towards));
           scene.updateMatrixWorld(true);
           const view = `${floor.feature}, facing ${facing}, pitch ${pitch}`;
           expect(
@@ -116,6 +116,26 @@ test.each([
             view,
           ).toBe(0);
           expect(untouched.every(probe), view).toBe(true);
+          for (const piece of model.pieces.filter(
+            (piece) => piece.part === "ground",
+          )) {
+            for (const [a, b, c] of model.triangles(
+              (candidate) => candidate === piece,
+            )) {
+              const point = a.add(b).add(c).divideScalar(3);
+              const anchor = {
+                at: toPlot(point),
+                onGround: true,
+                feature: piece.feature,
+              };
+              const beneath = hits(
+                point.clone().addScaledVector(down, -0.001),
+                down,
+                0.002,
+              );
+              expect(supports(anchor), view).toBe(beneath);
+            }
+          }
         }
       }
     }

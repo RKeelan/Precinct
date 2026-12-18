@@ -29,7 +29,7 @@ export type Figure = {
 } & Place;
 
 export type Camera =
-  EyeCamera | CutawayCamera | ThreeQuartersCamera | WholeCamera | FreeCamera;
+  EyeCamera | FloorPlanCamera | ThreeQuartersCamera | WholeCamera | FreeCamera;
 
 export type EyeCamera = {
   name?: string;
@@ -40,9 +40,9 @@ export type EyeCamera = {
   fov?: number;
 } & Place;
 
-export interface CutawayCamera {
+export interface FloorPlanCamera {
   name?: string;
-  view: "cutaway";
+  view: "floor-plan";
   of?: Id;
   level: Id;
   /** The height of the cut above the level. */

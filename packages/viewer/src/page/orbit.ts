@@ -41,10 +41,10 @@ export interface OrbitPose {
 }
 
 // See docs/specs/scene.md. Keep a small margin at open endpoints and at the
-// cutaway's lower pole, where a slight tilt preserves the camera's facing.
+// floor plan's lower pole, where a slight tilt preserves the camera's facing.
 const PITCH_LIMITS: Record<OrbitView, readonly [number, number]> = {
   whole: [-89.999, -0.001],
-  cutaway: [-89.999, -89.999],
+  "floor-plan": [-89.999, -89.999],
   "three-quarters": [-89.999, -0.001],
   free: [-Infinity, Infinity],
 };

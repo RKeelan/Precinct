@@ -548,7 +548,14 @@ async function checkScene(
     const owner = ownerOf(outcome.model, camera.space) ?? "";
     const key = outcome.glbs.has(owner) ? owner : "";
     spaces.push(
-      spaceSubjectOf(outcome.model, camera.space, outcome.walls, key),
+      spaceSubjectOf(
+        outcome.model,
+        camera.space,
+        outcome.walls,
+        key,
+        outcome.subjects.find((subject) => subject.id === (key || null))
+          ?.spaceLabels,
+      ),
     );
   }
   const { figures, cameras, time } = result.scene;

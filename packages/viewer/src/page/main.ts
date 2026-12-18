@@ -1,6 +1,6 @@
 /**
  * The page: draws the model the server holds in one of five views (a walk at eye height, the whole
- * subject from outside, a cutaway from above, a three-quarters view with its nearest walls hidden,
+ * subject from outside, a floor plan from above, a three-quarters view with its nearest walls hidden,
  * or a free view in perspective) with a scene's figures, takes up a scene's saved cameras, and
  * lists the findings. Each view works with a mouse and keyboard or by touch. It follows the
  * server's reports and loads each new model in place of the last, keeping the view, subject and
@@ -11,7 +11,6 @@ import {
   type Material,
   type Mesh,
   type Object3D,
-  type OrthographicCamera,
   PerspectiveCamera,
   Vector3,
   WebGLRenderer,
@@ -35,12 +34,14 @@ import {
   drawsPiece,
   type Hidden,
   hiddenBy,
+  labelsFor,
   levelKey,
   modelKey,
   removedByCut,
   settle,
   type View,
 } from "./cut.ts";
+import { FigureFocus, type Pointer } from "./figure-focus.ts";
 import { Cut, LoadedModel, type LoadedPiece } from "./model.ts";
 import { type OrbitPose, OrbitViewCamera } from "./orbit.ts";
 import {
@@ -51,6 +52,7 @@ import {
   takeUp,
 } from "./scenes.ts";
 import { Shades } from "./shades.ts";
+import { SpaceNames } from "./space-names.ts";
 import {
   boundsOf,
   boxOf,
@@ -58,8 +60,9 @@ import {
   setAspect,
   toPlot,
   toWorld,
+  verticalPlan,
 } from "./stage.ts";
-import { REACH, TouchWalk, wishOfPush } from "./touch.ts";
+import { TouchWalk, wishOfPush } from "./touch.ts";
 import {
   canStand,
   climbs,
@@ -130,7 +133,14 @@ const WALK_FOV = 60;
 const walkCamera = new PerspectiveCamera(WALK_FOV, 1, 0.05, 2000);
 const loader = new GLTFLoader();
 const shades = new Shades();
-scene.add(shades.group);
+const spaceNames = new SpaceNames();
+const focus = new FigureFocus({
+  down: startWalkPointer,
+  move: moveWalkPointer,
+  up: lift,
+});
+const planCamera = camera.clone();
+scene.add(shades.group, spaceNames.group);
 
 /** The model shown: the model of one subject of one build. */
 interface Shown {
@@ -234,20 +244,34 @@ function draw() {
   });
 }
 
-function drawFrame() {
-  if (choice.view === "walk") {
-    render(walkCamera);
-  } else if (choice.view === "free") {
-    render(freeCamera);
-  } else {
-    render(camera);
-  }
+function viewedCamera() {
+  if (choice.view === "walk") return walkCamera;
+  if (choice.view === "free") return freeCamera;
+  if (choice.view !== "floor-plan") return camera;
+  // OrbitControls keeps a little away from its pole to preserve the heading. Render vertically.
+  return verticalPlan(planCamera, camera, controls.target);
 }
 
-/** Draws the scene as a camera sees it, with the figures' labels sized for it. */
-function render(seen: PerspectiveCamera | OrthographicCamera) {
+function drawFrame() {
+  const seen = viewedCamera();
+  seen.updateMatrixWorld();
+  const mouse = focus.mouse;
+  shades.name(mouse === undefined ? focus.tapped : figureAt(mouse, seen));
   shades.fit(seen, canvas.clientHeight);
+  if ("isOrthographicCamera" in seen)
+    spaceNames.fit(seen, canvas.clientWidth, canvas.clientHeight);
   renderer.render(scene, seen);
+}
+
+function figureAt(pointer: Pointer, seen = viewedCamera()) {
+  const at = shown;
+  if (at === undefined || document.pointerLockElement === canvas)
+    return undefined;
+  const { left, top, width, height } = canvas.getBoundingClientRect();
+  const x = (pointer.clientX - left) / width;
+  const y = (pointer.clientY - top) / height;
+  if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return undefined;
+  return shades.pick(2 * x - 1, 1 - 2 * y, seen);
 }
 
 controls.addEventListener("change", () => {
@@ -311,9 +335,10 @@ function show(at: Shown) {
   if (choice.view === "walk") {
     at.model.show(() => true);
     at.cut.set(undefined, false);
+    spaceNames.set([], false);
     return;
   }
-  at.model.show(
+  const supports = at.model.show(
     (piece) => inView(at, piece) && !hidden.features.has(piece.feature),
     hidden.regions,
     cutByRegions,
@@ -321,14 +346,19 @@ function show(at: Shown) {
       (mesh) =>
         typeof at.heightOf(at.model.owners.get(mesh) ?? null) === "number",
     )
-      ? choice.view === "cutaway"
+      ? choice.view === "floor-plan"
         ? [0, 0, 1]
         : towards
       : undefined,
+    at.heightOf,
   );
   at.cut.set(
     at.heightOf,
     hidden.features.size > 0 || hidden.regions.length > 0,
+  );
+  spaceNames.set(
+    labelsFor(choice, at.subject, supports, at.heightOf.storey),
+    choice.view === "floor-plan",
   );
 }
 
@@ -452,6 +482,7 @@ function apply(reframe: boolean) {
   if (choice.view === "three-quarters") hideNearest(false);
   showWalkHint();
   showFigures(at);
+  focus.tapped = undefined;
   show(at);
   draw();
 }
@@ -606,7 +637,7 @@ function walkFrame(time: number) {
   }
   if (wish.lengthSq() > 0) leaveCamera();
   aimWalk(walker.eye);
-  render(walkCamera);
+  drawFrame();
   requestAnimationFrame(walkFrame);
 }
 
@@ -681,27 +712,36 @@ function look(dx: number, dy: number) {
 let dragFrom: [number, number] | null = null;
 document.addEventListener("pointerdown", usePointer, { capture: true });
 canvas.addEventListener("pointerdown", (event) => {
-  if (choice.view !== "walk") return;
+  focus.down(event);
+  draw();
+});
+canvas.addEventListener("pointermove", (event) => {
+  focus.move(event);
+  draw();
+});
+canvas.addEventListener("pointerup", (event) => {
+  focus.up(event, () => figureAt(event));
+  draw();
+});
+canvas.addEventListener("pointercancel", (event) => focus.cancel(event));
+canvas.addEventListener("pointerleave", () => {
+  focus.mouse = undefined;
+  draw();
+});
+function startWalkPointer(event: PointerEvent): boolean {
+  if (choice.view !== "walk") return false;
   if (event.pointerType === "touch") {
     const centre = stickCentre();
-    const [dx, dy] = [event.clientX - centre[0], event.clientY - centre[1]];
-    // A finger takes the joystick anywhere on its ring, or a little beyond it.
-    const onStick = !stick.hidden && Math.hypot(dx, dy) <= REACH * 2;
-    fingers.down(
-      event.pointerId,
-      event.clientX,
-      event.clientY,
-      onStick,
-      centre,
-    );
+    const claimed = fingers.downAt(event, stick.hidden ? undefined : centre);
     canvas.setPointerCapture(event.pointerId);
     touchedWalk = true;
     showWalkHint();
-    return;
+    return claimed;
   }
   dragFrom = [event.clientX, event.clientY];
-});
-canvas.addEventListener("pointermove", (event) => {
+  return true;
+}
+function moveWalkPointer(event: PointerEvent) {
   if (choice.view !== "walk") return;
   if (event.pointerType === "touch") {
     const [dx, dy] = fingers.move(
@@ -719,14 +759,12 @@ canvas.addEventListener("pointermove", (event) => {
     look(event.clientX - dragFrom[0], event.clientY - dragFrom[1]);
     dragFrom = [event.clientX, event.clientY];
   }
-});
+}
 function lift(event: PointerEvent) {
   dragFrom = null;
   fingers.up(event.pointerId);
   showKnob();
 }
-canvas.addEventListener("pointerup", lift);
-canvas.addEventListener("pointercancel", lift);
 canvas.addEventListener("click", () => {
   if (choice.view !== "walk" || document.pointerLockElement === canvas) return;
   if (touching) return;
@@ -821,7 +859,7 @@ function showControls() {
   levelSelect.value = choice.level ?? "";
   // A space is not cut.
   const above =
-    (choice.view === "cutaway" || choice.view === "three-quarters") &&
+    (choice.view === "floor-plan" || choice.view === "three-quarters") &&
     subject.space === undefined;
   levelField.hidden = !above;
   const level = subject.levels.find((l) => levelKey(l) === choice.level);
@@ -1007,6 +1045,8 @@ function clearModel() {
   dispose(shown.root);
   shown = undefined;
   walking = undefined;
+  spaceNames.set([], false);
+  focus.tapped = undefined;
   draw();
 }
 
@@ -1089,6 +1129,7 @@ function select(file: FileReport | undefined, key: string) {
   activeScene = next;
   if (report?.model == null) clearModel();
   shades.set(next?.figures ?? []);
+  focus.tapped = undefined;
   shades.show(() => false);
   showPanel();
   showControls();
