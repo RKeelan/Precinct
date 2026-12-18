@@ -120,13 +120,19 @@ const fileOf = async (name: string) =>
  * between them, since a party wall has no space on its far side, and a door to the street in each
  * building that `doors` names.
  */
-function terrace(doors: readonly string[]): string {
+function terrace(
+  doors: readonly string[],
+  author?: "west" | "east",
+  reversed = false,
+  floor = 0,
+): string {
   const house = (id: string, x: number, party: number) => {
     const edges: (string | null)[] = [null, null, null, null];
     edges[party] = "party";
+    if (id === author) edges[party === 3 ? 1 : 3] = "brick";
     return {
       origin: [x, 1],
-      levels: { ground: 0, eaves: 3 },
+      levels: { ground: floor, eaves: floor + 3 },
       spaces: {
         [`${id}-room`]: {
           level: "ground",
@@ -175,11 +181,51 @@ function terrace(doors: readonly string[]): string {
       surface: "earth",
       levels: { street: 0 },
     },
-    buildings: { west: house("west", 0.2, 3), east: house("east", 5, 1) },
+    buildings: Object.fromEntries(
+      (reversed ? ["east", "west"] : ["west", "east"]).map((id) => [
+        id,
+        id === "west" ? house(id, 0.2, 3) : house(id, 5, 1),
+      ]),
+    ),
   });
 }
 
 describe("buildFile's buildings alone", () => {
+  test("shared wall faces identify the space their normals point into in either authoring order", () => {
+    for (const author of ["west", "east"] as const) {
+      for (const reversed of [false, true]) {
+        for (const floor of [0, 3, 6]) {
+          const parsed = parseBuilding(
+            terrace(["west", "east"], author, reversed, floor),
+          );
+          if (!parsed.ok) throw new Error("The terrace does not parse");
+          const result = build(
+            resolve(parsed.file).building,
+            plainLook,
+            "full",
+          );
+          const feature = author === "west" ? "west-room:1" : "east-room:3";
+          const faced = new Set<string>();
+          for (const piece of result.pieces) {
+            if (piece.feature !== feature || piece.part !== "wall") continue;
+            const buffer = result.buffers[piece.material];
+            if (buffer === undefined) throw new Error("Missing wall buffer");
+            for (const index of buffer.indices.slice(
+              piece.start,
+              piece.start + piece.count,
+            )) {
+              const nx = buffer.normals[index * 3] ?? 0;
+              if (Math.abs(nx) < 0.99) continue;
+              const space = nx > 0 ? "east-room" : "west-room";
+              expect(piece.facingSpace).toBe(space);
+              faced.add(space);
+            }
+          }
+          expect(faced).toEqual(new Set(["west-room", "east-room"]));
+        }
+      }
+    }
+  });
   test("builds each of two buildings that share a wall alone, with its party wall's far face", async () => {
     const text = terrace(["west", "east"]);
     const outcome = await buildFile(scratchFile("terrace.building.json", text));

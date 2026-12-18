@@ -157,6 +157,9 @@ class Builder {
             feature: piece.feature,
             part: piece.part,
             side: piece.side,
+            ...(piece.facingSpace === undefined
+              ? {}
+              : { facingSpace: piece.facingSpace }),
             material,
             ...range,
           };
@@ -237,6 +240,7 @@ class Builder {
       previous.feature === piece.feature &&
       previous.part === piece.part &&
       previous.side === piece.side &&
+      previous.facingSpace === piece.facingSpace &&
       previous.start + previous.count === start &&
       this.#lastShellBuffer === piece.material
     ) {

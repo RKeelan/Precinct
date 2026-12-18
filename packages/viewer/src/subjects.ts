@@ -23,26 +23,39 @@ export function subjectOf(
   pieces?: readonly Piece[],
 ): Subject {
   const building = id === null ? undefined : model.buildings.get(id);
+  const precinct = id === null ? m.precinctLevels(model) : undefined;
   const subject: Subject = {
     id,
     label: building === undefined ? "Precinct" : (building.name ?? building.id),
     rotation: building?.frame.rotation ?? 0,
-    levels: levelsOf(
-      building === undefined
-        ? [model.plot]
-        : [building, ...building.wings.values()],
-    ),
+    levels:
+      precinct?.map(({ name, height }) => ({
+        holder: "",
+        name,
+        label: name,
+        height,
+      })) ??
+      levelsOf(
+        building === undefined
+          ? [model.plot]
+          : [building, ...building.wings.values()],
+      ),
     edges: hideableEdges(model, walls),
     entrances: entrancesOf(model, building),
     slabTops: slabTopsOf(model),
   };
   if (building !== undefined && pieces === undefined) subject.plot = model.id;
-  if (pieces !== undefined) {
-    const owners: Record<string, string | null> = {};
-    for (const { feature } of pieces) {
-      owners[feature] ??= ownerOf(model, feature);
+  if (pieces !== undefined || precinct !== undefined) {
+    const owners: Record<string, string | null> = Object.create(null);
+    for (const { feature, facingSpace } of pieces ?? []) {
+      for (const id of facingSpace === undefined
+        ? [feature]
+        : [feature, facingSpace]) {
+        if (!Object.hasOwn(owners, id)) owners[id] = ownerOf(model, id);
+      }
     }
-    subject.owners = owners;
+    if (precinct !== undefined) subject.precinct = { levels: precinct, owners };
+    else subject.owners = owners;
   }
   return subject;
 }
@@ -219,6 +232,7 @@ function hideableEdges(
           ...placedOn,
         ];
         const region = regionOf(walls, index, band);
+        const [base, top] = heightsOf(band);
         edges.push({
           features,
           normal,
@@ -226,7 +240,9 @@ function hideableEdges(
           ...(space === undefined && roofed(far)
             ? { far: ownerOf(model, far as string) }
             : {}),
-          ...(region === undefined ? {} : region),
+          ...(region === undefined
+            ? { base, ...(Number.isFinite(top) ? { top } : {}) }
+            : region),
         });
       }
     });

@@ -228,6 +228,7 @@ export interface WingEntry extends Features {
 export type Level = number | LevelSpec;
 
 export interface LevelSpec {
+  as?: string;
   name?: string;
   height: number;
   /** When `true`, the level is a podium. */

@@ -11,6 +11,7 @@ import type {
   ArcadeEntry,
   EdgeEntry,
   WallEntry,
+  Wing,
 } from "./types.ts";
 import type { Point } from "./vector.ts";
 
@@ -61,6 +62,32 @@ export function toPlot(holder: Holder, point: Point): Point {
 /** A height in a holder's z, in the plot's. */
 export function heightToPlot(holder: Holder, z: number): number {
   return heightOut(holder.frame, z);
+}
+
+/** Precinct level names and their heights in each building (or the plot). */
+export function precinctLevels(model: BuildingModel) {
+  const names = new Map<string, { owner: Id | null; height: number }[]>();
+  for (const holder of allHolders(model)) {
+    const owner =
+      holder.sort === "plot"
+        ? null
+        : holder.sort === "wing"
+          ? (holder as Wing).building
+          : holder.id;
+    for (const level of holder.levels.values()) {
+      const name = level.as ?? level.name;
+      const heights = names.get(name) ?? [];
+      heights.push({ owner, height: heightToPlot(holder, level.height) });
+      names.set(name, heights);
+    }
+  }
+  return [...names]
+    .map(([name, heights]) => ({
+      name,
+      heights,
+      height: Math.min(...heights.map((entry) => entry.height)),
+    }))
+    .sort((a, b) => a.height - b.height || (a.name < b.name ? -1 : 1));
 }
 
 /** Whether an edge entry states a wall or an arcade. */

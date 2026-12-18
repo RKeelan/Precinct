@@ -510,6 +510,8 @@ export type ShellPart =
 /** A run of triangles in one material's buffer. */
 export interface Piece {
   feature: string;
+  /** The space a wall face looks into on a boundary between different cut owners. */
+  facingSpace?: string;
   /** What the piece is: a placement's group, or a part of the shell. */
   part: Group | ShellPart;
   /** For a made kind, its full name. */

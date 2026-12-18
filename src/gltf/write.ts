@@ -288,8 +288,15 @@ function pieceJson(piece: Piece): unknown[] {
     piece.start,
     piece.count,
   ];
-  if (piece.kind !== undefined || piece.fallback) row.push(piece.kind ?? null);
-  if (piece.fallback) row.push(true);
+  if (
+    piece.kind !== undefined ||
+    piece.fallback ||
+    piece.facingSpace !== undefined
+  )
+    row.push(piece.kind ?? null);
+  if (piece.fallback || piece.facingSpace !== undefined)
+    row.push(piece.fallback ?? null);
+  if (piece.facingSpace !== undefined) row.push(piece.facingSpace);
   return row;
 }
 

@@ -74,6 +74,53 @@ export function planeOf(choice: Choice, subject: Subject): number | undefined {
   return cut === undefined ? undefined : level.height + cut;
 }
 
+/** The cut at each owner: undefined leaves it uncut. */
+export function cutsOf(choice: Choice, subject: Subject) {
+  const { precinct } = subject;
+  const selected = subject.levels.find(
+    (level) => levelKey(level) === choice.level,
+  );
+  const heights = new Map<string | null, number | undefined>();
+  if (
+    precinct === undefined ||
+    selected === undefined ||
+    (choice.view !== "cutaway" && choice.view !== "three-quarters")
+  ) {
+    const height = planeOf(choice, subject);
+    return (_owner: string | null) => height;
+  }
+  const exact = precinct.levels.find((level) => level.name === selected.name);
+  const own = new Map<string | null, number[]>();
+  for (const level of precinct.levels) {
+    for (const { owner, height } of level.heights) {
+      const levels = own.get(owner) ?? [];
+      levels.push(height);
+      own.set(owner, levels);
+    }
+  }
+  for (const [owner, levels] of own) {
+    levels.sort((a, b) => a - b);
+    // Without a name match, use the highest local level at or below the selected height.
+    const base =
+      exact?.heights.find((entry) => entry.owner === owner)?.height ??
+      levels.findLast((height) => height <= selected.height);
+    if (base === undefined) continue;
+    const next = levels.find((height) => height > base + TOLERANCE);
+    const offset =
+      choice.cut ?? (choice.view === "cutaway" ? CUTAWAY_CUT : undefined);
+    heights.set(owner, offset === undefined ? next : base + offset);
+  }
+  let plot = heights.has(null) ? heights.get(null) : planeOf(choice, subject);
+  // Ground and earth cover building footprints and share the lowest applicable plane.
+  for (const height of heights.values()) {
+    if (height !== undefined && (plot === undefined || height < plot))
+      plot = height;
+  }
+  heights.set(null, plot);
+  return (owner: string | null) =>
+    heights.has(owner) ? heights.get(owner) : plot;
+}
+
 /**
  * A choice kept to what the subjects offer. Until a subject has been chosen, and where the one
  * chosen is gone, the subject is the first building, or the whole precinct where there is none.
@@ -140,11 +187,13 @@ export function drawsFeature(subject: Subject, feature: string): boolean {
 /** Whether a subject draws a piece: one of a feature it draws, other than a space's own ceiling. */
 export function drawsPiece(
   subject: Subject,
-  piece: { feature: string; part: string },
+  piece: { feature: string; part: string; owner?: string | null },
 ): boolean {
   if (subject.space !== undefined && piece.feature === subject.id) {
     return piece.part !== "ceiling";
   }
+  if (subject.owners !== undefined && piece.owner !== undefined)
+    return inSubject(piece.owner, subject.id);
   return drawsFeature(subject, piece.feature);
 }
 
@@ -196,27 +245,42 @@ export interface Hidden {
  * What a three-quarters view of a subject hides, given the direction in plan, in the plot's frame,
  * from the subject back towards the camera. A stretch is hidden when it is on the edge of a roofed
  * space of the subject with no roofed space of the subject on its far side, and its outward normal
- * and that direction are less than 90 degrees apart.
+ * and that direction are less than 90 degrees apart. With per-owner cuts, only the part below
+ * the facing space's cut and above any cut through the space on the far side is hidden.
  */
 export function hiddenBy(
   edges: readonly HideableEdge[],
   subject: string | null,
   back: readonly [number, number],
+  planeOfOwner?: (owner: string | null) => number | undefined,
 ): Hidden {
   const hidden: Hidden = { features: new Set(), regions: [] };
   for (const edge of edges) {
     if (!inSubject(edge.owner, subject)) continue;
-    if (edge.far !== undefined && inSubject(edge.far, subject)) continue;
     const along = edge.normal[0] * back[0] + edge.normal[1] * back[1];
     if (along <= 1e-9) continue;
-    for (const feature of edge.features) hidden.features.add(feature);
-    const { region, base, top } = edge;
-    if (region === undefined) continue;
-    hidden.regions.push({
-      plan: region,
+    const { region } = edge;
+    let base = edge.base;
+    let top = edge.top;
+    const near = planeOfOwner?.(edge.owner);
+    if (near !== undefined) top = Math.min(top ?? Infinity, near);
+    if (edge.far !== undefined && inSubject(edge.far, subject)) {
+      const far = planeOfOwner?.(edge.far);
+      if (far === undefined) continue;
+      base = Math.max(base ?? -Infinity, far);
+    }
+    if ((top ?? Infinity) <= (base ?? -Infinity) + TOLERANCE) continue;
+    const heights = {
       ...(base === undefined ? {} : { base }),
       ...(top === undefined ? {} : { top }),
-    });
+    };
+    if (planeOfOwner === undefined) {
+      for (const feature of edge.features) hidden.features.add(feature);
+    } else {
+      hidden.regions.push({ plan: [], features: edge.features, ...heights });
+    }
+    if (region === undefined) continue;
+    hidden.regions.push({ plan: region, ...heights });
   }
   return hidden;
 }

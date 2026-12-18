@@ -167,6 +167,7 @@ function levelsOf(
       solid: level.solid ?? false,
     };
     if (level.name !== undefined) entry.displayName = level.name;
+    if (level.as !== undefined) entry.as = level.as;
     if (level.construction !== undefined)
       entry.construction = level.construction;
     resolved.set(name, entry);

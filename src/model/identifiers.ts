@@ -148,6 +148,7 @@ export function indexFeatures(
 
 /** Reports a level name used twice among a building and its wings. */
 function checkLevelNames(file: File.BuildingFile, findings: Finding[]): void {
+  checkPrecinctNames([["/plot", file.plot]], findings);
   for (const [id, building] of Object.entries(file.buildings ?? {})) {
     const seen = new Map<string, string>();
     const holders: [string, string, File.Features][] = [
@@ -160,6 +161,10 @@ function checkLevelNames(file: File.BuildingFile, findings: Finding[]): void {
         ],
       ),
     ];
+    checkPrecinctNames(
+      holders.map(([, path, holder]) => [path, holder]),
+      findings,
+    );
     for (const [where, path, holder] of holders) {
       for (const name of Object.keys(holder.levels ?? {})) {
         const earlier = seen.get(name);
@@ -173,6 +178,33 @@ function checkLevelNames(file: File.BuildingFile, findings: Finding[]): void {
           seen.set(name, where);
         }
       }
+    }
+  }
+}
+
+/** Reports ambiguous precinct cuts within the plot or a building with its wings. */
+function checkPrecinctNames(
+  holders: [string, File.Features][],
+  findings: Finding[],
+): void {
+  const seen = new Map<string, string>();
+  for (const [path, holder] of holders) {
+    for (const [name, level] of Object.entries(holder.levels ?? {})) {
+      const as = typeof level === "number" ? undefined : level.as;
+      const precinct = as ?? name;
+      const earlier = seen.get(precinct);
+      // Duplicate local names are reported by checkLevelNames.
+      if (earlier !== undefined && earlier !== name) {
+        findings.push({
+          category: "consistency",
+          message: `levels "${earlier}" and "${name}" both map to precinct level "${precinct}"`,
+          path:
+            as === undefined
+              ? pointer(path, "levels", name)
+              : pointer(path, "levels", name, "as"),
+        });
+      }
+      seen.set(precinct, name);
     }
   }
 }

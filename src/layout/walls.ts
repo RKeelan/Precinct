@@ -18,7 +18,7 @@ import type { Body } from "../bodies/types.ts";
 import { type Edge, type Segment, stationAt } from "../model/edges.ts";
 import { distanceAlong, distanceTo, overlap, within } from "../model/region.ts";
 import { heightAt, highest, lowest, type Profile } from "../walls/profiles.ts";
-import type { Walls } from "../walls/types.ts";
+import type { Stretch, Walls } from "../walls/types.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
 import type { ConstructionBand, Id } from "../model/types.ts";
 import {
@@ -47,6 +47,7 @@ import {
 } from "./wall-faces.ts";
 import {
   areasIn,
+  buildingFor,
   beyondVertical,
   type Context,
   heightsOfChange,
@@ -76,6 +77,7 @@ export function mappingFor(normal: Vec3): Mapping {
 
 /** What a face of a solid belongs to, before its mark is known. */
 interface Maker {
+  facingSpace?: string;
   body?: Body;
   facet?: CurvedFacet;
   buffer: string;
@@ -87,6 +89,22 @@ interface Maker {
    * any other side `wall`.
    */
   part?: "party" | "earth";
+}
+
+/** The space on a shared body's side where its two sides can have different cuts. */
+function facingSpace(
+  context: Context,
+  stretch: Stretch | undefined,
+  body: Body,
+  side: Body["left"],
+) {
+  const band = stretch?.bands[body.band];
+  if (band?.left === undefined || band.right === undefined) return undefined;
+  const left = buildingFor(context, band.left);
+  const right = buildingFor(context, band.right);
+  const plot = context.model.plot.id;
+  if (left === right || left === plot || right === plot) return undefined;
+  return band[side === body.left ? "left" : "right"];
 }
 
 /** Whether an edge of a piece continues the plane or curve of a wall face. */
@@ -744,6 +762,7 @@ export function makeWalls(
           side !== undefined
             ? {
                 ...maker,
+                facingSpace: facingSpace(context, stretch, body, side),
                 facet: curvedFacet(stretch.edge, side, a, b, context.lod),
               }
             : { ...maker, wallPart: "end" },
@@ -811,6 +830,15 @@ export function makeWalls(
             ? {
                 ...maker,
                 body: adjoining?.body,
+                facingSpace:
+                  adjoining === undefined
+                    ? undefined
+                    : facingSpace(
+                        context,
+                        bodies.walls.stretches[adjoining.body.stretch],
+                        adjoining.body,
+                        adjoining.side,
+                      ),
                 facet:
                   adjoining === undefined
                     ? undefined
@@ -1136,6 +1164,9 @@ function writePlane(
       feature: first.maker.feature,
       part: first.maker.part ?? "wall",
       side: mark,
+      ...(first.maker.facingSpace === undefined
+        ? {}
+        : { facingSpace: first.maker.facingSpace }),
       ...(first.maker.wallPart === undefined
         ? {}
         : { wallPart: first.maker.wallPart }),

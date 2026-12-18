@@ -86,6 +86,14 @@ export interface Subject {
    * belong to its building. The page draws the features that belong to the subject.
    */
   owners?: Record<string, string | null>;
+  /** The precinct's named heights, and the owner of each of its model's features. */
+  precinct?: {
+    levels: {
+      name: string;
+      heights: { owner: string | null; height: number }[];
+    }[];
+    owners: Record<string, string | null>;
+  };
   /**
    * Where the building is built alone, the feature its plot's ground and earth are recorded
    * under. They are drawn, closing the shell beneath the building, but the subject's bounds are
@@ -117,7 +125,7 @@ export interface Entrance {
 }
 
 export interface Level {
-  /** The identifier of the plot, building or wing that holds the level. */
+  /** The identifier of the holder, or an empty string for a precinct level. */
   holder: string;
   name: string;
   label: string;
