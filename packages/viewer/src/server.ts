@@ -24,6 +24,7 @@ import {
 import {
   formatFinding,
   isError,
+  type Look,
   type model as m,
   parseScene,
   type SceneFile,
@@ -39,6 +40,8 @@ export interface ServeOptions {
   host?: string;
   /** The port to listen on, or 0 for any free port. The default is 8080. */
   port?: number;
+  /** The look the building is made with. The default is the plain look. */
+  look?: Look;
   /** Where the server writes a line after each build. The default writes nowhere. */
   log?: (line: string) => void;
   /** Receives stills for a fixed build, without watching the input files. */
@@ -132,6 +135,7 @@ export async function serve(
     const buildingName = basename(building);
     const outcome = await buildFile(building, {
       label: labelOf(building, cwd),
+      look: options.look,
     });
     const checked =
       read?.file === undefined

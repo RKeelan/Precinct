@@ -5,9 +5,11 @@ import { dirname, join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { addressesOf, checkerFor, main } from "./cli.ts";
 import { formatFinding } from "./findings.ts";
+import testLook from "./test-fixtures/look.ts";
 
 const root = join(import.meta.dir, "..");
 const cli = join(import.meta.dir, "cli.ts");
+const lookPath = join(import.meta.dir, "test-fixtures", "look.ts");
 const scratch = mkdtempSync(join(tmpdir(), "precinct-cli-"));
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -92,19 +94,21 @@ describe("precinct render", () => {
     expect(errors).toEqual(["The file name must end in .scene.json"]);
   });
 
-  test("forwards sizes, a browser path and ordered browser arguments to render", async () => {
+  test("forwards sizes, a browser path, browser arguments and the look to render", async () => {
     const viewerPackage = "precinct-viewer";
     const viewer = await import(viewerPackage);
     const scene = join(root, "examples", "house.scene.json");
     const folder = join(scratch, "forwarded-stills");
     const browser = join(scratch, "browser");
-    const log = () => {};
+    const lines: string[] = [];
+    const log = (line: string) => lines.push(line);
     const expectedOptions = {
       browser,
       browserArgs: ["--no-sandbox", "--disable-gpu-vsync"],
       folder,
       width: 320,
       height: 200,
+      look: testLook,
       log,
     };
     const errors: string[] = [];
@@ -133,6 +137,8 @@ describe("precinct render", () => {
             "--disable-gpu-vsync",
             "--out",
             folder,
+            "--look",
+            lookPath,
           ],
           log,
           (line) => errors.push(line),
@@ -140,6 +146,7 @@ describe("precinct render", () => {
       ).toBe(1);
       expect(errors).toEqual(["Cannot render: Stubbed browser launch"]);
       expect(renderSpy.mock.calls).toEqual([[scene, expectedOptions]]);
+      expect(lines).toContainEqual(expect.stringMatching(/^Missing kind /));
     } finally {
       renderSpy.mockRestore();
     }
@@ -445,16 +452,133 @@ describe("precinct validate", () => {
     const { stderr, code } = await run(...args);
     expect(stderr.trim().split("\n")).toEqual([
       "Usage: precinct validate <file>",
-      "       precinct build <file> --out <folder>",
+      "       precinct build <file> --out <folder> [--look <module>]",
       "       precinct plan <file> --out <folder>",
-      "       precinct serve <file> [--host <address>] [--port <n>]",
-      "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>]",
+      "       precinct serve <file> [--host <address>] [--port <n>] [--look <module>]",
+      "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>]",
     ]);
     expect(code).toBe(2);
   });
 });
 
 describe("precinct build", () => {
+  test("writes the selected look's material to the model", async () => {
+    const folder = join(scratch, "custom-look");
+    const { stdout, stderr, code } = await run(
+      "build",
+      "examples/house.building.json",
+      "--look",
+      "src/test-fixtures/look.ts",
+      "--out",
+      folder,
+    );
+    expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+    expect(stdout).toContain("Missing kind ");
+    const bytes = Buffer.from(
+      await Bun.file(join(folder, "house.glb")).arrayBuffer(),
+    );
+    const gltf = JSON.parse(
+      bytes.toString("utf8", 20, 20 + bytes.readUInt32LE(12)),
+    );
+    expect(gltf.materials).toContainEqual(
+      expect.objectContaining({
+        name: "masonry",
+        pbrMetallicRoughness: expect.objectContaining({
+          baseColorFactor: [0.25, 0.5, 0.75, 1],
+        }),
+      }),
+    );
+  });
+
+  test.each([
+    ["absent", undefined, /Cannot find|Module not found/],
+    [
+      "throws",
+      'throw new Error("Load failed\\nDetails");',
+      /Load failed Details/,
+    ],
+    ["no-default", "export const look = {};", /default export/],
+    [
+      "missing-interface",
+      'export default { name: "Test", materials: {}, kinds: {} };',
+      /default export/,
+    ],
+    [
+      "missing-name",
+      "export default { interface: 1, materials: {}, kinds: {} };",
+      /default export/,
+    ],
+    [
+      "missing-materials",
+      'export default { interface: 1, name: "Test", kinds: {} };',
+      /default export/,
+    ],
+    [
+      "missing-kinds",
+      'export default { interface: 1, name: "Test", materials: {} };',
+      /default export/,
+    ],
+    [
+      "version",
+      'export default { interface: 2, name: "Test", materials: {}, kinds: {} };',
+      /Unsupported look interface/,
+    ],
+    [
+      "missing-masonry",
+      'export default { interface: 1, name: "Test", materials: { earth: { colour: [0, 0, 0] } }, kinds: {} };',
+      /define masonry and earth/,
+    ],
+    [
+      "missing-earth",
+      'export default { interface: 1, name: "Test", materials: { masonry: { colour: [1, 1, 1] } }, kinds: {} };',
+      /define masonry and earth/,
+    ],
+    [
+      "malformed-colour",
+      'export default { interface: 1, name: "Broken", materials: { masonry: {}, earth: {} }, kinds: {} };',
+      /Material masonry must have a colour of three numbers from 0 to 1$/,
+    ],
+  ] as const)(
+    "rejects the %s look with one error line",
+    async (name, source, reason) => {
+      const filename = `${name}.mjs`;
+      const path =
+        source === undefined
+          ? join(scratch, filename)
+          : scratchFile(filename, source);
+      const { stdout, stderr, code } = await run(
+        "build",
+        "examples/house.building.json",
+        "--out",
+        scratch,
+        "--look",
+        path,
+      );
+      expect({ code, stdout }).toEqual({ code: 1, stdout: "" });
+      const lines = stderr.trimEnd().split(/\r?\n/);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toStartWith(`Cannot load the look ${path}: `);
+      expect(lines[0]).toMatch(reason);
+    },
+  );
+
+  test("loads a standalone look from outside the repository", async () => {
+    const path = scratchFile(
+      "standalone look #1.mjs",
+      'export default { interface: 1, name: "Test", materials: { masonry: { colour: [1, 1, 1] }, earth: { colour: [0, 0, 0] } }, kinds: {} };',
+    );
+    const { stdout, stderr, code } = await run(
+      "build",
+      "examples/house.building.json",
+      "--out",
+      scratch,
+      "--look",
+      path,
+    );
+    expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+    expect(stdout).toContain("Missing kind ");
+  });
+
   test("writes the house as a binary glTF file named for the building file", async () => {
     const folder = join(scratch, "built");
     const { stdout, code } = await run(
@@ -686,10 +810,10 @@ describe("main", () => {
     const { err, code } = await runMain("unknown");
     expect(err).toEqual([
       "Usage: precinct validate <file>",
-      "       precinct build <file> --out <folder>",
+      "       precinct build <file> --out <folder> [--look <module>]",
       "       precinct plan <file> --out <folder>",
-      "       precinct serve <file> [--host <address>] [--port <n>]",
-      "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>]",
+      "       precinct serve <file> [--host <address>] [--port <n>] [--look <module>]",
+      "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>]",
     ]);
     expect(code).toBe(2);
   });
@@ -747,6 +871,38 @@ describe("main", () => {
 });
 
 describe("precinct serve", () => {
+  test("forwards the look and includes missing kinds in the findings", async () => {
+    const viewerPackage = "precinct-viewer";
+    const viewer = await import(viewerPackage);
+    const serve = viewer.serve;
+    const file = join(root, "examples", "house.building.json");
+    const host = "127.0.0.1";
+    const log = () => {};
+    const serveSpy = spyOn(viewer, "serve").mockImplementation(serve);
+    try {
+      const code = await main(
+        ["serve", file, "--look", lookPath, "--host", host, "--port", "0"],
+        log,
+      );
+      const running = await serveSpy.mock.results[0]?.value;
+      try {
+        expect(code).toBe(0);
+        expect(serveSpy.mock.calls).toEqual([
+          [file, { host, port: 0, look: testLook, log }],
+        ]);
+        const findings = running.report.findings;
+        expect(findings).toContainEqual(
+          expect.stringMatching(/^Missing kind /),
+        );
+        expect((await running.rebuild()).findings).toEqual(findings);
+      } finally {
+        await running?.stop();
+      }
+    } finally {
+      serveSpy.mockRestore();
+    }
+  });
+
   test("serves the viewer for a building file until it is stopped", async () => {
     const child = Bun.spawn(
       [
@@ -786,6 +942,37 @@ describe("precinct serve", () => {
     }
   }, 30_000);
 });
+
+test.each(["serve", "render"] as const)(
+  "reports a look load failure from %s",
+  async (command) => {
+    const path = scratchFile(
+      `invalid-${command}-look.mjs`,
+      "throw Object.create(null);",
+    );
+    const errors: string[] = [];
+    const args =
+      command === "serve"
+        ? ["examples/house.building.json"]
+        : [
+            "examples/house.scene.json",
+            "--out",
+            scratch,
+            "--browser",
+            "browser",
+          ];
+    expect(
+      await main(
+        [command, ...args, "--look", path],
+        () => {},
+        (line) => errors.push(line),
+      ),
+    ).toBe(1);
+    expect(errors).toEqual([
+      `Cannot load the look ${path}: Module loading failed`,
+    ]);
+  },
+);
 
 describe("addressesOf", () => {
   const info = (address: string, family: string, internal = false) => ({
