@@ -21,6 +21,7 @@ const usage = [
   "       precinct build <file> --out <folder>",
   "       precinct plan <file> --out <folder>",
   "       precinct serve <file> [--host <address>] [--port <n>]",
+  "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>]",
 ];
 
 /** Runs the command with the given arguments and returns its exit code. */
@@ -30,6 +31,9 @@ export async function main(
   err: (line: string) => void = console.error,
 ): Promise<number> {
   const [command, file, ...rest] = args;
+  if (command === "render" && file !== undefined) {
+    return renderFile(file, rest, out, err);
+  }
   if ((command === "build" || command === "plan") && file !== undefined) {
     const [flag, folder, ...extra] = rest;
     if (flag === "--out" && folder !== undefined && extra.length === 0) {
@@ -175,16 +179,119 @@ function serveOptions(
   return options;
 }
 
-/** The viewer's module, which `precinct serve` loads only when it runs. */
+interface RenderOptions {
+  browser: string;
+  browserArgs: string[];
+  folder: string;
+  width: number;
+  height: number;
+}
+
+/** The viewer's module, which the viewer commands load only when they run. */
 interface ViewerModule {
   serve(
     file: string,
     options: { host?: string; port?: number; log?: (line: string) => void },
   ): Promise<{ url: URL }>;
+  render(
+    file: string,
+    options: RenderOptions & { log: (line: string) => void },
+  ): Promise<boolean>;
 }
 
 /** The viewer's package. The library does not depend on it, so it is loaded by name. */
 const viewerPackage = "precinct-viewer";
+
+async function loadViewer(
+  command: "serve" | "render",
+  err: (line: string) => void,
+): Promise<ViewerModule | undefined> {
+  try {
+    Bun.resolveSync(viewerPackage, import.meta.dir);
+  } catch {
+    err(
+      `precinct ${command} needs the ${viewerPackage} package, which runs from the Precinct repository and is not yet released`,
+    );
+    return undefined;
+  }
+  return import(viewerPackage);
+}
+
+async function renderFile(
+  file: string,
+  args: string[],
+  out: (line: string) => void,
+  err: (line: string) => void,
+): Promise<number> {
+  if (!file.endsWith(".scene.json")) {
+    err("The file name must end in .scene.json");
+    return 2;
+  }
+  const options = new Map<string, string>();
+  const browserArgs: string[] = [];
+  for (let i = 0; i < args.length; i += 2) {
+    const [flag, value] = [args[i], args[i + 1]];
+    if (flag === "--browser-arg" && value) {
+      browserArgs.push(value);
+      continue;
+    }
+    if (
+      flag === undefined ||
+      !["--out", "--browser", "--width", "--height"].includes(flag) ||
+      options.has(flag) ||
+      !value ||
+      value.startsWith("--")
+    ) {
+      err(`Invalid option: ${flag}`);
+      return 2;
+    }
+    options.set(flag, value);
+  }
+  const folder = options.get("--out");
+  if (folder === undefined) {
+    err("An output folder is required. Use --out <folder>.");
+    return 2;
+  }
+  const browser = options.get("--browser") ?? process.env.PRECINCT_BROWSER;
+  if (!browser) {
+    err(
+      "A browser path is required. Use --browser <path> or set PRECINCT_BROWSER.",
+    );
+    return 2;
+  }
+  const width = options.get("--width") ?? "1600";
+  const height = options.get("--height") ?? "1000";
+  for (const [flag, size] of [
+    ["--width", width],
+    ["--height", height],
+  ] as const) {
+    if (
+      !/^\d+$/.test(size) ||
+      !Number.isSafeInteger(Number(size)) ||
+      Number(size) < 1
+    ) {
+      err(`${flag} must be a positive integer in pixels`);
+      return 2;
+    }
+  }
+  try {
+    const viewer = await loadViewer("render", err);
+    if (viewer === undefined) return 2;
+    return (await viewer.render(file, {
+      browser,
+      browserArgs,
+      folder,
+      width: Number(width),
+      height: Number(height),
+      log: out,
+    }))
+      ? 0
+      : 1;
+  } catch (error) {
+    err(`Cannot render: ${error instanceof Error ? error.message : error}`);
+    return 1;
+  }
+}
 
 /**
  * Serves the viewer for a building file, or for a scene file and the building file it names, which
@@ -201,17 +308,10 @@ async function serveFile(
     err("The file name must end in .building.json or .scene.json");
     return 2;
   }
-  try {
-    Bun.resolveSync(viewerPackage, import.meta.dir);
-  } catch {
-    err(
-      `precinct serve needs the ${viewerPackage} package, which runs from the Precinct repository and is not yet released`,
-    );
-    return 2;
-  }
-  const viewer: ViewerModule = await import(viewerPackage);
   let url: URL;
   try {
+    const viewer = await loadViewer("serve", err);
+    if (viewer === undefined) return 2;
     ({ url } = await viewer.serve(file, { ...options, log: out }));
   } catch (error) {
     err(`Cannot serve: ${error instanceof Error ? error.message : error}`);

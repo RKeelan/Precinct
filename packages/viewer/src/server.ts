@@ -23,6 +23,7 @@ import {
 } from "node:path";
 import {
   formatFinding,
+  isError,
   type model as m,
   parseScene,
   type SceneFile,
@@ -40,6 +41,8 @@ export interface ServeOptions {
   port?: number;
   /** Where the server writes a line after each build. The default writes nowhere. */
   log?: (line: string) => void;
+  /** Receives stills for a fixed build, without watching the input files. */
+  stills?: (request: Request) => Response | Promise<Response>;
 }
 
 /** A running viewer. */
@@ -48,6 +51,8 @@ export interface Viewer {
   readonly url: URL;
   /** The latest report. */
   readonly report: Report;
+  /** Whether the building built and its scene has no errors. */
+  readonly canRender: boolean;
   /**
    * Builds the files again now, and resolves when the build and its report are done. Once the viewer
    * is stopped, it builds nothing and resolves to the latest report.
@@ -89,6 +94,7 @@ export async function serve(
   };
   /** The building file built: the file served, or the one its scene last named. */
   let building: string | undefined = isScene ? undefined : path;
+  let canRender = false;
 
   const send = (chunk: string) => {
     const bytes = encoder.encode(chunk);
@@ -109,13 +115,14 @@ export async function serve(
    * checks the scene against it.
    */
   const buildOnce = async (): Promise<Report> => {
+    canRender = false;
     const read = isScene
       ? await readScene(path, labelOf(path, cwd))
       : undefined;
     if (read?.file !== undefined) {
       building = join(dirname(path), read.file.building);
     }
-    watchFiles();
+    if (options.stills === undefined) watchFiles();
     if (building === undefined) {
       report = { ...report, built: false, findings: read?.findings ?? [] };
       for (const line of report.findings) log(`  ${line}`);
@@ -135,6 +142,7 @@ export async function serve(
       ...(checked?.findings ?? []),
     ];
     if (outcome.built) {
+      canRender = checked?.valid === true;
       glbs = outcome.glbs;
       report = {
         file: name,
@@ -310,7 +318,16 @@ export async function serve(
         });
       },
     },
-    fetch: () => new Response("Not found", { status: 404 }),
+    fetch(request) {
+      if (
+        options.stills !== undefined &&
+        request.method === "POST" &&
+        new URL(request.url).pathname === "/stills"
+      ) {
+        return options.stills(request);
+      }
+      return new Response("Not found", { status: 404 });
+    },
   });
 
   const beat = setInterval(() => send(": keep-alive\n\n"), heartbeat);
@@ -319,6 +336,9 @@ export async function serve(
     url: server.url,
     get report() {
       return report;
+    },
+    get canRender() {
+      return canRender;
     },
     rebuild,
     async stop() {
@@ -408,7 +428,7 @@ async function checkScene(
   outcome: Outcome,
   building: string,
   name: string,
-): Promise<{ scene?: SceneReport; findings: string[] }> {
+): Promise<{ scene?: SceneReport; findings: string[]; valid?: boolean }> {
   let model: m.BuildingModel | string;
   if (outcome.built) model = outcome.model;
   else if (outcome.model !== undefined) model = outcome.model;
@@ -432,6 +452,7 @@ async function checkScene(
   const { figures, cameras, time } = result.scene;
   return {
     scene: {
+      id: file.id,
       label: file.name ?? file.id,
       figures,
       cameras,
@@ -439,5 +460,6 @@ async function checkScene(
       spaces,
     },
     findings,
+    valid: !result.findings.some(isError),
   };
 }

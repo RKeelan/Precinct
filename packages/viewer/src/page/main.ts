@@ -92,6 +92,14 @@ const walkHint = element("walk-hint");
 const stick = element("stick");
 const knob = element("knob");
 
+const query = new URLSearchParams(location.search);
+const renderToken = query.get("render");
+if (renderToken !== null) {
+  document.body.classList.add("stills");
+  canvas.style.width = `${query.get("width")}px`;
+  canvas.style.height = `${query.get("height")}px`;
+}
+
 const renderer = new WebGLRenderer({ canvas, antialias: true });
 renderer.localClippingEnabled = true;
 const scene = litScene();
@@ -151,18 +159,20 @@ function draw() {
   drawing = true;
   requestAnimationFrame(() => {
     drawing = false;
-    if (choice.view === "walk") {
-      render(walkCamera);
-      return;
-    }
-    if (choice.view === "free") {
-      freeControls.update();
-      render(freeCamera);
-      return;
-    }
+    drawFrame();
+  });
+}
+
+function drawFrame() {
+  if (choice.view === "walk") {
+    render(walkCamera);
+  } else if (choice.view === "free") {
+    freeControls.update();
+    render(freeCamera);
+  } else {
     controls.update();
     render(camera);
-  });
+  }
 }
 
 /** Draws the scene as a camera sees it, with the figures' labels sized for it. */
@@ -190,7 +200,9 @@ function aspect() {
 
 function resize() {
   const { clientWidth: width, clientHeight: height } = canvas;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(
+    renderToken === null ? Math.min(window.devicePixelRatio, 2) : 1,
+  );
   renderer.setSize(width, height, false);
   if (moved || shown === undefined) setAspect(camera, aspect());
   else frame();
@@ -201,7 +213,8 @@ function resize() {
   draw();
 }
 // The canvas changes size with the window, and with the controls above it as they wrap.
-new ResizeObserver(resize).observe(canvas);
+if (renderToken === null) new ResizeObserver(resize).observe(canvas);
+else resize();
 
 /** The subjects of the latest report: the whole precinct, each building, and the scene's spaces. */
 function allSubjects(): Subject[] {
@@ -299,7 +312,10 @@ function frame() {
   };
   const sight = sightOf(facing, tilt, 0);
   const corners = boundsOf(ownPoints(at), at.subject.rotation, plane(at));
-  if (corners === undefined) return;
+  if (corners === undefined) {
+    if (renderToken !== null) throw new Error("The subject has no bounds");
+    return;
+  }
   if (choice.view === "free") {
     freeCamera.fov = 50;
     freeControls.target.copy(
@@ -405,7 +421,7 @@ function walk(at: Shown) {
     walking.subject = subject;
     startAgain(at);
   }
-  if (lastFrame === null) {
+  if (renderToken === null && lastFrame === null) {
     lastFrame = performance.now();
     requestAnimationFrame(walkFrame);
   }
@@ -426,6 +442,7 @@ function standAtEye() {
   pitch = eye.pitch;
   walkCamera.fov = eye.fov;
   walkCamera.updateProjectionMatrix();
+  aimWalk(walking.walker.eye);
 }
 
 /** Puts the walker where a walk through the model shown starts. */
@@ -484,7 +501,12 @@ function walkFrame(time: number) {
     }
   }
   if (wish.lengthSq() > 0) leaveCamera();
-  const eye = walker.eye;
+  aimWalk(walker.eye);
+  render(walkCamera);
+  requestAnimationFrame(walkFrame);
+}
+
+function aimWalk(eye: Vector3) {
   walkCamera.position.copy(eye);
   walkCamera.up.set(0, 1, 0);
   walkCamera.lookAt(
@@ -496,8 +518,6 @@ function walkFrame(time: number) {
       ),
     ),
   );
-  render(walkCamera);
-  requestAnimationFrame(walkFrame);
 }
 
 /** Whether touch is in use: from the start on a touch screen, and from any touch until a mouse or pen is used. */
@@ -633,7 +653,7 @@ function onKey(event: KeyboardEvent, down: boolean) {
  * Keeps the choice to the subjects of the latest report, and shows the chosen subject's model,
  * loading it where the model shown is another.
  */
-function update(reframe: boolean) {
+async function update(reframe: boolean) {
   const subjects = report?.subjects;
   const model = report?.model;
   if (subjects == null || model == null) return;
@@ -646,11 +666,14 @@ function update(reframe: boolean) {
     apply(reframe);
     return;
   }
-  load(model, key).catch((error) => {
+  try {
+    await load(model, key);
+  } catch (error) {
+    if (renderToken !== null) throw error;
     console.error(error);
     failedModel = model;
     showPanel();
-  });
+  }
 }
 
 function option(value: string, text: string) {
@@ -754,7 +777,7 @@ function takeUpCamera(camera: scenes.Camera) {
     letGo(keys);
     if (document.pointerLockElement === canvas) document.exitPointerLock();
   }
-  update(true);
+  return update(true);
 }
 
 viewSelect.addEventListener("change", () => {
@@ -848,7 +871,7 @@ async function load(id: string, key: string) {
   const query = new URLSearchParams({ id, subject: key });
   const response = await fetch(`/model.glb?${query}`);
   // A 404 means a newer model has replaced this one, and its report is on its way.
-  if (response.status === 404) return;
+  if (response.status === 404 && renderToken === null) return;
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const gltf = await loader.parseAsync(await response.arrayBuffer(), "");
   const subject = chosenSubject();
@@ -885,6 +908,11 @@ events.addEventListener("report", (event) => {
   report = JSON.parse((event as MessageEvent<string>).data) as Report;
   shades.set(report.scene?.figures ?? []);
   showPanel();
+  if (renderToken !== null) {
+    events.close();
+    void captureStills(renderToken, report.scene?.cameras ?? []);
+    return;
+  }
   // The saved camera taken up follows the scene file as it changes.
   if (savedCamera !== null) {
     const next = follow(savedCamera, report.scene?.cameras ?? []);
@@ -899,3 +927,44 @@ events.addEventListener("report", (event) => {
   }
   update(!moved);
 });
+
+/** Takes up and captures one camera at a time, keeping its model and frame together. */
+async function captureStills(token: string, cameras: readonly scenes.Camera[]) {
+  for (const camera of cameras) {
+    const query = new URLSearchParams({ token, camera: camera.id });
+    try {
+      await takeUpCamera(camera);
+      if (
+        shown === undefined ||
+        saved === null ||
+        choice.subject !== saved.choice.subject ||
+        (saved.choice.level !== null && choice.level !== saved.choice.level) ||
+        eyePending
+      ) {
+        throw new Error("The viewer could not take up the camera");
+      }
+      await new Promise<void>((ready) => requestAnimationFrame(() => ready()));
+      // Capture in the same turn as drawing, before WebGL clears the drawing buffer.
+      drawFrame();
+      if (renderer.getContext().isContextLost()) {
+        throw new Error("The WebGL context was lost");
+      }
+      const png = await new Promise<Blob | null>((ready) =>
+        canvas.toBlob(ready, "image/png"),
+      );
+      if (png === null) throw new Error("Could not encode the PNG");
+      const response = await fetch(`/stills?${query}`, {
+        method: "POST",
+        body: png,
+      });
+      if (!response.ok) throw new Error(await response.text());
+    } catch (error) {
+      query.set("error", "");
+      await fetch(`/stills?${query}`, {
+        method: "POST",
+        body: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
+  }
+}

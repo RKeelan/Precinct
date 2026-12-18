@@ -219,3 +219,10 @@ body[data-touch] #walk-hint {
   max-width: none;
   transform: none;
 }
+
+body.stills #controls,
+body.stills #findings,
+body.stills #walk-hint,
+body.stills #stick {
+  display: none;
+}

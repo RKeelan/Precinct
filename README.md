@@ -15,6 +15,7 @@ See [docs/Design.md](docs/Design.md) for the design.
 - `bun test`—run the tests, failing below 75% coverage
 - `bun run build`—build the package into `dist/`
 - `bun src/cli.ts serve <file>`—serve the viewer for a building file, or a scene file with the building file it names, at `http://localhost:8080/`, rebuilding the model each time either file changes; `--port <n>` changes the port, and `--host 0.0.0.0` lets a phone on the same network open it at one of the addresses it prints
+- `bun src/cli.ts render <scene> --out <folder> [--browser-arg <arg>]...`—write a PNG of each saved camera in a scene. Give the path to Chromium, Chrome or Edge with `--browser <path>` or `PRECINCT_BROWSER`. Repeat `--browser-arg <arg>` to pass extra arguments to the browser. Set the size with `--width <pixels>` and `--height <pixels>`. It defaults to 1600 by 1000.
 
 The library is the package at the root of the repository. The viewer, which draws a building with Three.js, is the package `precinct-viewer` in `packages/viewer`.
 
