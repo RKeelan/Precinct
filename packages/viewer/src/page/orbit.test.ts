@@ -157,7 +157,7 @@ test.each([
   },
 );
 
-const views = ["whole", "cutaway", "three-quarters", "free"] as const;
+const views = ["whole", "floor-plan", "three-quarters", "free"] as const;
 type OrbitView = (typeof views)[number];
 
 function setting(orbit: OrbitViewCamera, view: OrbitView) {
@@ -176,7 +176,7 @@ function pitchOf(aim: Vector3) {
 test.each([
   ["whole", -90, 0],
   ["three-quarters", -90, 0],
-  ["cutaway", -90, -90],
+  ["floor-plan", -90, -90],
   ["free", -90, 90],
 ] as const)("large drags respect the pitch range in %s", (view, min, max) => {
   const { orbit, frame, canvas, document } = framedOrbit();
@@ -192,7 +192,7 @@ test.each([
     const { aim } = setting(orbit, view);
     const pitch = pitchOf(aim);
     expect(pitch).toBeCloseTo(limit, 2);
-    if (view === "cutaway") {
+    if (view === "floor-plan") {
       expect(aim.distanceTo(initial)).toBeCloseTo(0, 9);
     } else {
       expect(pitch).toBeGreaterThan(min);
@@ -201,7 +201,7 @@ test.each([
   }
 });
 
-test.each(["whole", "three-quarters", "cutaway"] as const)(
+test.each(["whole", "three-quarters", "floor-plan"] as const)(
   "%s clamps a saved pitch and keeps the clamped setting on return",
   (view) => {
     const { orbit, frame, box } = framedOrbit();
@@ -215,8 +215,8 @@ test.each(["whole", "three-quarters", "cutaway"] as const)(
       });
       const { aim } = setting(orbit, view);
       const pitch = pitchOf(aim);
-      expect(pitch).toBeCloseTo(view === "cutaway" ? -90 : limit, 2);
-      if (view !== "cutaway") {
+      expect(pitch).toBeCloseTo(view === "floor-plan" ? -90 : limit, 2);
+      if (view !== "floor-plan") {
         expect(pitch).toBeGreaterThan(-90);
         expect(pitch).toBeLessThan(0);
       }
@@ -254,7 +254,7 @@ test.each(views)("gestures in %s change only that view", (view) => {
   move();
   const moved = setting(orbit, view);
   expect(moved.scale).not.toBeCloseTo(initial.scale, 8);
-  if (view !== "cutaway")
+  if (view !== "floor-plan")
     expect(moved.aim.distanceTo(initial.aim)).toBeGreaterThan(0.1);
 
   const fitted = framedOrbit();
@@ -321,16 +321,16 @@ test("taking up a saved camera and resetting use the chosen frame", () => {
   ).toBeCloseTo(0, 9);
 });
 
-test("resetting the cutaway keeps a previously adjusted three-quarters view", () => {
+test("resetting the floor plan keeps a previously adjusted three-quarters view", () => {
   const { orbit, frame, move } = framedOrbit();
   frame("three-quarters");
   move();
   const previous = setting(orbit, "three-quarters");
-  frame("cutaway");
+  frame("floor-plan");
   move();
   expect(orbit.parallel.zoom).toBeGreaterThan(1);
-  orbit.reset("cutaway");
-  frame("cutaway");
+  orbit.reset("floor-plan");
+  frame("floor-plan");
   expect(orbit.parallel.zoom).toBe(1);
   frame("three-quarters");
   expect(direction(orbit.parallel).distanceTo(previous.aim)).toBeCloseTo(0, 9);

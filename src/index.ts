@@ -12,6 +12,14 @@ export * as model from "./model/index.ts";
 export { type ResolveResult, resolve } from "./model/resolve.ts";
 export { build, buildLayout, formatMissingKind } from "./layout/build.ts";
 export { layOut, type Unbuilt, UnbuiltError } from "./layout/index.ts";
+export type { FloorRegion } from "./layout/floors.ts";
+export {
+  clearFloor,
+  floorArea,
+  floorCentre,
+  floorClearance,
+  FLOOR_CENTRE_TOLERANCE,
+} from "./layout/floor-centre.ts";
 export { CUT, drawPlans, type LevelPlan } from "./plan/index.ts";
 export { version } from "./version.ts";
 export * as scene from "./scene/index.ts";

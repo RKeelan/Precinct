@@ -43,7 +43,7 @@ const radians = (degrees: number) => (degrees * Math.PI) / 180;
 
 /**
  * What the page sets to take up a saved camera. A camera at eye height is taken up as a walk, and
- * it and a free camera draw the whole precinct. A cutaway's cut and a three-quarters view's are
+ * it and a free camera draw the whole precinct. A floor plan's cut and a three-quarters view's are
  * left to the view's default where the camera states none.
  */
 export function takeUp(camera: scene.Camera): TakenUp {
@@ -72,10 +72,10 @@ export function takeUp(camera: scene.Camera): TakenUp {
         choice: { view: "whole", subject: camera.of, ...none },
         aim: { facing: camera.facing, pitch: camera.pitch },
       };
-    case "cutaway":
+    case "floor-plan":
       return {
         choice: {
-          view: "cutaway",
+          view: "floor-plan",
           subject: camera.of,
           level: levelKey(camera.level),
           cut: camera.cut ?? null,

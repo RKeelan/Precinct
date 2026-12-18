@@ -13,20 +13,25 @@ import {
   MeshLambertMaterial,
   type OrthographicCamera,
   type PerspectiveCamera,
+  Raycaster,
   SphereGeometry,
   Sprite,
   SpriteMaterial,
   SRGBColorSpace,
+  Vector2,
   Vector3,
 } from "three";
 import type { scene } from "precinct";
 import { toWorld } from "./stage.ts";
+import {
+  LABEL_FONT,
+  LABEL_LINE_HEIGHT,
+  LABEL_PADDING,
+  labelSize,
+} from "./label-layout.ts";
 
 /** The height of a label's text on the screen, in CSS pixels. */
 const LABEL_HEIGHT = 18;
-/** The size of a label's text as it is drawn into its texture, in texture pixels. */
-const FONT = 40;
-
 /** A figure as drawn: its shade and its label. */
 interface Shade {
   figure: scene.Figure;
@@ -66,6 +71,7 @@ function shadeForm(
 
 export class Shades {
   readonly group = new Group();
+  readonly #ray = new Raycaster();
   readonly #material = new MeshLambertMaterial({
     color: 0xc8553d,
     transparent: true,
@@ -84,6 +90,32 @@ export class Shades {
   /** Shows the figures the view draws, and hides the others. */
   show(draws: (figure: scene.Figure) => boolean) {
     for (const shade of this.#shades) shade.group.visible = draws(shade.figure);
+  }
+
+  name(id: string | undefined) {
+    for (const shade of this.#shades)
+      shade.label.visible = shade.figure.id === id;
+  }
+
+  /** Picks the nearest drawn figure at a point in normalized device coordinates. */
+  pick(x: number, y: number, camera: PerspectiveCamera | OrthographicCamera) {
+    camera.updateMatrixWorld();
+    this.group.updateWorldMatrix(true, true);
+    this.#ray.setFromCamera(new Vector2(x, y), camera);
+    return this.#hit(this.#ray);
+  }
+
+  #hit(ray: Raycaster) {
+    let nearest: string | undefined;
+    let distance = Infinity;
+    for (const { figure, group } of this.#shades) {
+      if (!group.visible) continue;
+      const hit = ray.intersectObjects(group.children.slice(0, 2), false)[0];
+      if (hit === undefined || hit.distance >= distance) continue;
+      nearest = figure.id;
+      distance = hit.distance;
+    }
+    return nearest;
   }
 
   /** Sizes each label to the same height on the screen, for a camera whose image is `pixels` tall. */
@@ -124,6 +156,7 @@ export class Shades {
     // The mark on the floor points along +x, which the group turns to the facing.
     group.add(...shadeForm(h, this.#material));
     const { sprite, aspect } = labelOf(figure.label);
+    sprite.visible = false;
     sprite.position.set(0, h + 0.08, 0);
     group.add(sprite);
     group.position.copy(toWorld(...figure.foot));
@@ -134,27 +167,41 @@ export class Shades {
 
 /** A label with a figure's name, drawn on a pale ground, which stands upright over a point. */
 function labelOf(text: string): { sprite: Sprite; aspect: number } {
-  const canvas = document.createElement("canvas");
-  const context = canvas.getContext("2d") as CanvasRenderingContext2D;
-  const font = `600 ${FONT}px system-ui, sans-serif`;
-  context.font = font;
-  const pad = FONT * 0.4;
-  canvas.width = Math.ceil(context.measureText(text).width + pad * 2);
-  canvas.height = Math.ceil(FONT * 1.5);
-  context.font = font;
-  context.fillStyle = "rgba(255, 255, 255, 0.85)";
-  context.beginPath();
-  context.roundRect(0, 0, canvas.width, canvas.height, FONT * 0.3);
-  context.fill();
-  context.fillStyle = "#1d2329";
-  context.textBaseline = "middle";
-  context.fillText(text, pad, canvas.height / 2);
-  const map = new CanvasTexture(canvas);
-  map.colorSpace = SRGBColorSpace;
+  const { map, aspect } = labelTexture([text]);
   const sprite = new Sprite(
     new SpriteMaterial({ map, transparent: true, depthWrite: false }),
   );
   sprite.center.set(0.5, 0);
   sprite.renderOrder = 2;
-  return { sprite, aspect: canvas.width / canvas.height };
+  return { sprite, aspect };
+}
+
+/** Draws a name on a pale ground. */
+export function labelTexture(lines: readonly string[]) {
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d") as CanvasRenderingContext2D;
+  context.font = LABEL_FONT;
+  const { width, height } = labelSize(
+    lines,
+    (text) => context.measureText(text).width,
+  );
+  canvas.width = width;
+  canvas.height = height;
+  context.font = LABEL_FONT;
+  context.fillStyle = "rgba(255, 255, 255, 0.85)";
+  context.beginPath();
+  context.roundRect(0, 0, width, height, 12);
+  context.fill();
+  context.fillStyle = "#1d2329";
+  context.textBaseline = "middle";
+  for (const [i, line] of lines.entries()) {
+    context.fillText(
+      line,
+      LABEL_PADDING,
+      height / 2 + (i - (lines.length - 1) / 2) * LABEL_LINE_HEIGHT,
+    );
+  }
+  const map = new CanvasTexture(canvas);
+  map.colorSpace = SRGBColorSpace;
+  return { map, aspect: canvas.width / canvas.height };
 }

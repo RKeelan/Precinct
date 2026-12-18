@@ -44,17 +44,17 @@ describe("takeUp", () => {
     });
   });
 
-  test("takes up a cutaway at its level, with its cut or the view's default", () => {
-    const camera: scene.CutawayCamera = {
+  test("takes up a floor plan at its level, with its cut or the view's default", () => {
+    const camera: scene.FloorPlanCamera = {
       ...named,
-      view: "cutaway",
+      view: "floor-plan",
       of: "house",
       level,
       facing: 180,
     };
     expect(takeUp(camera)).toEqual({
       choice: {
-        view: "cutaway",
+        view: "floor-plan",
         subject: "house",
         level: "house/ground",
         cut: null,

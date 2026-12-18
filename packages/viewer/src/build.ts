@@ -3,7 +3,7 @@
 import { basename } from "node:path";
 import {
   type BuildingFile,
-  build,
+  buildLayout,
   checkBuilding,
   formatFinding,
   formatMissingKind,
@@ -19,6 +19,7 @@ import {
   writeGltf,
 } from "precinct";
 import type { Subject } from "./report.ts";
+import { layoutWithLabels } from "./floor-labels.ts";
 import { subjectOf } from "./subjects.ts";
 
 /** The outcome of building a building file. */
@@ -90,10 +91,11 @@ export async function buildFile(
       return { built: false, findings: checked.map(formatFinding) };
     }
     building = resolve(parsed.file).building;
-    const model = build(building, look, "full");
+    const { layout, labels } = layoutWithLabels(building);
+    const model = buildLayout(layout, look);
     const derived = walls.deriveWalls(building).walls;
     const glbs = new Map([["", await writeGltf(model, { textureSize })]]);
-    const subjects = [subjectOf(building, null, derived, model.pieces)];
+    const subjects = [subjectOf(building, null, derived, model.pieces, labels)];
     const findings = new Set([
       ...checked.map(formatFinding),
       ...model.missing.map(formatMissingKind),
@@ -104,7 +106,7 @@ export async function buildFile(
         findings.add(
           `Showing ${id} from the whole precinct: it does not build alone (${alone.reason})`,
         );
-        subjects.push(subjectOf(building, id, derived, model.pieces));
+        subjects.push(subjectOf(building, id, derived, model.pieces, labels));
         continue;
       }
       glbs.set(id, alone.glb);
@@ -180,11 +182,18 @@ export async function buildAlone(
   }
   const building = resolve(parsed.file).building;
   try {
-    const model = build(building, look, "full");
+    const { layout, labels } = layoutWithLabels(building);
+    const model = buildLayout(layout, look);
     return {
       glb: await writeGltf(model, { textureSize }),
       findings: model.missing.map(formatMissingKind),
-      subject: subjectOf(building, id, walls.deriveWalls(building).walls),
+      subject: subjectOf(
+        building,
+        id,
+        walls.deriveWalls(building).walls,
+        undefined,
+        labels,
+      ),
     };
   } catch (error) {
     if (error instanceof UnbuiltError) {

@@ -17,6 +17,7 @@ import {
   sightOf,
   toPlot,
   toWorld,
+  verticalPlan,
 } from "./stage.ts";
 
 const near = (a: Vector3, b: Vector3) =>
@@ -30,6 +31,27 @@ describe("litScene", () => {
     ).toBe(true);
   });
 });
+
+test.each([0, 35, 90, 180, 270])(
+  "floor plan looks vertically down with heading %d",
+  (heading) => {
+    const target = new Vector3(8, 2, 4);
+    const orbit = new OrthographicCamera(-4, 4, 2, -2);
+    orbit.position.copy(target).addScaledVector(sightOf(heading, -90, 0), -12);
+    orbit.lookAt(target);
+    orbit.zoom = 2;
+    orbit.updateProjectionMatrix();
+    const plan = verticalPlan(new OrthographicCamera(), orbit, target);
+    near(plan.getWorldDirection(new Vector3()), new Vector3(0, -1, 0));
+    near(
+      new Vector3(0, 1, 0).applyQuaternion(plan.quaternion),
+      sightOf(heading, 0, 0),
+    );
+    expect(plan.projectionMatrix.elements).toEqual(
+      orbit.projectionMatrix.elements,
+    );
+  },
+);
 
 describe("toWorld and toPlot", () => {
   test("turn the plot's z up into the world's y up and back", () => {

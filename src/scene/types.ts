@@ -34,7 +34,7 @@ export interface Figure extends Named {
 }
 
 export type Camera =
-  EyeCamera | CutawayCamera | ThreeQuartersCamera | WholeCamera | FreeCamera;
+  EyeCamera | FloorPlanCamera | ThreeQuartersCamera | WholeCamera | FreeCamera;
 
 export interface EyeCamera extends Named {
   view: "eye";
@@ -56,8 +56,8 @@ export interface CutLevel {
   height: number;
 }
 
-export interface CutawayCamera extends Named {
-  view: "cutaway";
+export interface FloorPlanCamera extends Named {
+  view: "floor-plan";
   /** The building shown, or null for the whole precinct. */
   of: Id | null;
   level: CutLevel;

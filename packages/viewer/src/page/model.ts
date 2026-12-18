@@ -15,9 +15,26 @@ import {
   MeshBasicMaterial,
   type Object3D,
   Plane,
+  Raycaster,
   Vector3,
 } from "three";
 import { outsideRegions, type Region, type Vertex } from "./clip.ts";
+import { CUT_CLEARANCE, type FloorSupport } from "./cut.ts";
+
+function clipHeight(height: number) {
+  return height - CUT_CLEARANCE;
+}
+
+interface DrawnFloor {
+  piece: LoadedPiece;
+  mesh: Mesh;
+  start: number;
+  end: number;
+}
+
+function isFloor(piece: LoadedPiece) {
+  return piece.part === "floor" || piece.part === "ground";
+}
 
 /** A run of triangles in one of the model's meshes. */
 export interface LoadedPiece {
@@ -149,6 +166,7 @@ export class LoadedModel {
       remnant.scale.copy(mesh.scale);
       remnant.visible = false;
       mesh.parent?.add(remnant);
+      remnant.updateWorldMatrix(false, false);
       this.remnants.set(mesh, remnant);
     }
   }
@@ -159,16 +177,30 @@ export class LoadedModel {
    * is kept for each set of wall regions and pieces. When `towards` gives the direction to the
    * camera in the plot's frame, the earth and ground surface are cut along sightlines into
    * sunken spaces.
+   * The returned probe checks label anchors against the floor triangles drawn by this call.
    */
   show(
     keep: (piece: LoadedPiece) => boolean,
     regions: readonly Region[] = [],
     cuts: (piece: LoadedPiece) => boolean = () => false,
     towards?: readonly [number, number, number],
-  ) {
+    heightOf: (owner: string | null) => number | undefined = () => undefined,
+  ): FloorSupport {
     const terrain =
       towards === undefined ? [] : this.#sightlines(keep, towards);
     const regionsKey = JSON.stringify(regions);
+    const floors = new Map<string, DrawnFloor[]>();
+    const recordFloor = (
+      piece: LoadedPiece,
+      mesh: Mesh,
+      start: number,
+      end: number,
+    ) => {
+      if (!isFloor(piece) || start === end) return;
+      const patches = floors.get(piece.feature) ?? [];
+      patches.push({ piece, mesh, start, end });
+      floors.set(piece.feature, patches);
+    };
     this.meshes.forEach((mesh, number) => {
       const index = mesh.geometry.index as BufferAttribute;
       const array = index.array as Uint32Array | Uint16Array;
@@ -190,18 +222,40 @@ export class LoadedModel {
       let at = 0;
       for (const piece of kept) {
         if (wall.includes(piece) || ground.includes(piece)) continue;
+        recordFloor(piece, mesh, at, at + piece.count);
         for (let i = piece.start; i < piece.start + piece.count; i++) {
           array[at++] = source[i] as number;
         }
+      }
+      const remnant = this.remnants.get(mesh) as Mesh;
+      for (const { piece, whole, left } of cut.floors) {
+        recordFloor(piece, mesh, at + whole[0], at + whole[1]);
+        recordFloor(piece, remnant, left[0], left[1]);
       }
       for (const corner of cut.whole) array[at++] = corner;
       index.needsUpdate = true;
       mesh.geometry.setDrawRange(0, at);
       mesh.visible = at > 0;
-      const remnant = this.remnants.get(mesh) as Mesh;
       remnant.geometry = cut.remnant;
       remnant.visible = cut.remnant.getAttribute("position").count > 0;
     });
+    const ray = new Raycaster(new Vector3(), new Vector3(0, -1, 0), 0, 0.0002);
+    return ({ at: [x, y, z], feature, onGround }) => {
+      ray.ray.origin.set(x, z + 0.0001, -y);
+      return (floors.get(feature) ?? []).some(({ piece, mesh, start, end }) => {
+        if (piece.part !== (onGround ? "ground" : "floor")) return false;
+        const height = heightOf(piece.owner);
+        if (height !== undefined && z >= clipHeight(height)) return false;
+        return ray
+          .intersectObject(mesh, false)
+          .some(
+            ({ faceIndex }) =>
+              faceIndex != null &&
+              start <= faceIndex * 3 &&
+              faceIndex * 3 < end,
+          );
+      });
+    };
   }
 
   /** Frees the geometries of what regions left of the triangles they cut. */
@@ -294,6 +348,12 @@ interface PieceCuts {
   whole: number[];
   /** What is left of the others, as a geometry with the mesh's attributes. */
   remnant: BufferGeometry;
+  /** Each floor's index span in `whole` and vertex span in `remnant`. */
+  floors: {
+    piece: LoadedPiece;
+    whole: [number, number];
+    left: [number, number];
+  }[];
 }
 
 /** Cuts the triangles of some pieces of one mesh by regions. */
@@ -308,11 +368,14 @@ function cutPieces(
 ): PieceCuts {
   const left = new Remnant(mesh);
   const whole: number[] = [];
+  const floors: PieceCuts["floors"] = [];
   for (const [picked, cut] of [
     [pieces, regions],
     [terrain, sightlines],
   ] as const) {
     for (const piece of picked) {
+      const start = whole.length;
+      const first = left.count;
       const relevant =
         cut === regions
           ? cut.filter((region) => appliesTo(region, piece, cuts))
@@ -321,9 +384,15 @@ function cutPieces(
         const corners = [source[i], source[i + 1], source[i + 2]] as number[];
         if (!left.cut(corners, relevant)) whole.push(...corners);
       }
+      if (isFloor(piece))
+        floors.push({
+          piece,
+          whole: [start, whole.length],
+          left: [first, left.count],
+        });
     }
   }
-  return { whole, remnant: left.geometry() };
+  return { whole, remnant: left.geometry(), floors };
 }
 
 /** What is left of one mesh's triangles where regions cut them, gathered as triangles. */
@@ -331,6 +400,7 @@ class Remnant {
   readonly #mesh: Mesh;
   readonly #names: string[];
   readonly #values: number[][];
+  count = 0;
 
   constructor(mesh: Mesh) {
     this.#mesh = mesh;
@@ -386,6 +456,7 @@ class Remnant {
   }
 
   #add(vertex: Vertex) {
+    this.count++;
     let k = 0;
     this.#names.forEach((name, n) => {
       const size = this.#mesh.geometry.getAttribute(name).itemSize;
@@ -394,9 +465,6 @@ class Remnant {
     });
   }
 }
-
-/** How far below its height a cut clips. */
-const CLEARANCE = 0.002;
 
 /** The colour of the faces a cut makes through walls, slabs and the earth. */
 export const CAP_COLOUR = 0x3b3835;
@@ -462,7 +530,7 @@ export class Cut {
       const plane = this.#planes.get(owner) ?? this.plane.clone();
       this.#planes.set(owner, plane);
       // Clip away faces lying in the plane whole, despite rounding.
-      if (height !== undefined) plane.constant = height - CLEARANCE;
+      if (height !== undefined) plane.constant = clipHeight(height);
       material.clippingPlanes = height === undefined ? null : [plane];
       material.needsUpdate = true;
     }

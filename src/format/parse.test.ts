@@ -34,7 +34,7 @@ const scene = {
   },
   cameras: {
     "from-door": { view: "eye", in: "chapel-room", position: [3.4, 0.8] },
-    plan: { view: "cutaway", of: "chapel", level: "floor" },
+    plan: { view: "floor-plan", of: "chapel", level: "floor" },
     interior: { view: "three-quarters", of: "chapel-room", facing: 45 },
     outside: { view: "whole", facing: 60, pitch: -20 },
     "over-altar": {

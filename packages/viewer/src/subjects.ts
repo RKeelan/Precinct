@@ -5,7 +5,13 @@
  */
 
 import { model as m, type Piece, walls as w } from "precinct";
-import type { Entrance, HideableEdge, Level, Subject } from "./report.ts";
+import type {
+  Entrance,
+  HideableEdge,
+  Level,
+  SpaceLabel,
+  Subject,
+} from "./report.ts";
 
 type Model = m.BuildingModel;
 type Point = [number, number];
@@ -21,6 +27,7 @@ export function subjectOf(
   id: string | null,
   walls: w.Walls,
   pieces?: readonly Piece[],
+  labels: readonly SpaceLabel[] = [],
 ): Subject {
   const building = id === null ? undefined : model.buildings.get(id);
   const precinct = id === null ? m.precinctLevels(model) : undefined;
@@ -43,6 +50,7 @@ export function subjectOf(
     edges: hideableEdges(model, walls),
     entrances: entrancesOf(model, building),
     slabTops: slabTopsOf(model),
+    spaceLabels: labels.filter((label) => id === null || label.owner === id),
   };
   if (building !== undefined && pieces === undefined) subject.plot = model.id;
   if (pieces !== undefined || precinct !== undefined) {
@@ -70,6 +78,7 @@ export function spaceSubjectOf(
   id: string,
   walls: w.Walls,
   key: string,
+  labels: readonly SpaceLabel[] = [],
 ): Subject {
   const holder = m.holderOf(model, id) as m.Holder;
   const space = holder.spaces.get(id) as m.Space;
@@ -92,6 +101,7 @@ export function spaceSubjectOf(
     edges,
     entrances: [],
     slabTops: {},
+    spaceLabels: labels.filter((label) => label.id === id),
     space: {
       building: ownerOf(model, id),
       model: key,

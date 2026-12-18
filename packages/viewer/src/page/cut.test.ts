@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { HideableEdge, Subject } from "../report.ts";
 import {
-  CUTAWAY_CUT,
+  FLOOR_PLAN_CUT,
   defaultCut,
   defaultLevel,
   cutByRegions,
@@ -38,6 +38,7 @@ const house: Subject = {
   edges: [],
   entrances: [],
   slabTops: {},
+  spaceLabels: [],
 };
 
 const levelOf = (name: string) =>
@@ -77,8 +78,10 @@ describe("nextLevel", () => {
 });
 
 describe("defaultCut", () => {
-  test("is 1.2 in a cutaway", () => {
-    expect(defaultCut("cutaway", house, levelOf("first"))).toBe(CUTAWAY_CUT);
+  test("is 1.2 in a floor plan", () => {
+    expect(defaultCut("floor-plan", house, levelOf("first"))).toBe(
+      FLOOR_PLAN_CUT,
+    );
   });
 
   test("reaches the next level in a three-quarters view", () => {
@@ -100,7 +103,7 @@ describe("defaultCut", () => {
 
 describe("planeOf", () => {
   const choice = {
-    view: "cutaway" as const,
+    view: "floor-plan" as const,
     subject: "house",
     level: "house/first",
     cut: null,
@@ -188,6 +191,7 @@ describe("settle", () => {
     edges: [],
     entrances: [],
     slabTops: {},
+    spaceLabels: [],
   };
   const subjects = [precinct, house];
   const start = {
@@ -249,8 +253,8 @@ describe("settle", () => {
       subject: "kitchen",
     };
     expect(settle(chosen, all, true)).toEqual(chosen);
-    expect(settle({ ...chosen, view: "cutaway" }, all, true)).toEqual({
-      view: "cutaway",
+    expect(settle({ ...chosen, view: "floor-plan" }, all, true)).toEqual({
+      view: "floor-plan",
       subject: "house",
       level: "house/ground",
       cut: null,
