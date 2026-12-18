@@ -527,7 +527,7 @@ let touchedWalk = false;
 const fingers = new TouchWalk();
 
 const MOUSE_HINT =
-  "Click to look around. Move with WASD or the arrow keys. Press Esc to release the mouse.";
+  "Click to look around. Move with ESDF or the arrow keys. Press Esc to release the mouse.";
 const TOUCH_HINT = "Use the joystick to move. Drag to look around.";
 
 function showWalkHint() {

@@ -276,7 +276,7 @@ describe("startOf", () => {
 describe("press", () => {
   test("holds a key down only in a walk, away from the menus", () => {
     const held = { forward: false, back: false, left: false, right: false };
-    expect(press(held, "KeyW", true, false, false)).toBe(false);
+    expect(press(held, "KeyE", true, false, false)).toBe(false);
     expect(held.forward).toBe(false);
     expect(press(held, "ArrowUp", true, true, true)).toBe(false);
     expect(held.forward).toBe(false);
@@ -285,9 +285,32 @@ describe("press", () => {
     expect(press(held, "KeyQ", true, true, false)).toBe(false);
   });
 
+  test.each([
+    ["KeyE", "forward"],
+    ["KeyS", "left"],
+    ["KeyD", "back"],
+    ["KeyF", "right"],
+    ["ArrowUp", "forward"],
+    ["ArrowLeft", "left"],
+    ["ArrowDown", "back"],
+    ["ArrowRight", "right"],
+  ])("moves %s %s", (code, direction) => {
+    const idle = { forward: false, back: false, left: false, right: false };
+    const held = { ...idle };
+    expect(press(held, code, true, true, false)).toBe(true);
+    expect(held).toEqual({ ...idle, [direction]: true });
+  });
+
+  test.each(["KeyW", "KeyA"])("ignores %s during a walk", (code) => {
+    const idle = { forward: false, back: false, left: false, right: false };
+    const held = { ...idle };
+    expect(press(held, code, true, true, false)).toBe(false);
+    expect(held).toEqual(idle);
+  });
+
   test("lets a key go wherever it goes up, and lets every key go at once", () => {
     const held = { forward: true, back: false, left: true, right: false };
-    expect(press(held, "KeyW", false, false, false)).toBe(false);
+    expect(press(held, "KeyE", false, false, false)).toBe(false);
     expect(held.forward).toBe(false);
     expect(press(held, "ArrowLeft", false, true, true)).toBe(false);
     expect(held.left).toBe(false);
