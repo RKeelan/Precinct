@@ -3,6 +3,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import type { Look } from "precinct";
 import { serve } from "./server.ts";
 
 export interface RenderOptions {
@@ -11,6 +12,7 @@ export interface RenderOptions {
   folder: string;
   width: number;
   height: number;
+  look?: Look;
   log: (line: string) => void;
 }
 
@@ -73,7 +75,15 @@ function fitsPng(data: ArrayBuffer, width: number, height: number): boolean {
 /** Writes the scene's stills, returning false if the scene or its building has errors. */
 export async function render(
   file: string,
-  { browser, browserArgs = [], folder, width, height, log }: RenderOptions,
+  {
+    browser,
+    browserArgs = [],
+    folder,
+    width,
+    height,
+    look,
+    log,
+  }: RenderOptions,
   launch = launchBrowser,
   timeout = 60_000,
 ): Promise<boolean> {
@@ -118,7 +128,12 @@ export async function render(
     }
   }
 
-  const viewer = await serve(file, { host: "127.0.0.1", port: 0, stills });
+  const viewer = await serve(file, {
+    host: "127.0.0.1",
+    port: 0,
+    look,
+    stills,
+  });
   let profile: string | undefined;
   let child: Browser | undefined;
   let timer: Timer | undefined;

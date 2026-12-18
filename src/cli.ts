@@ -3,7 +3,8 @@
 
 import { mkdirSync } from "node:fs";
 import { networkInterfaces } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve as resolvePath } from "node:path";
+import { pathToFileURL } from "node:url";
 import { checkBuilding } from "./check.ts";
 import { type Finding, formatFinding, isError } from "./findings.ts";
 import { parseBuilding, parseScene } from "./format/parse.ts";
@@ -12,16 +13,17 @@ import type { BuildingModel } from "./model/types.ts";
 import { drawPlans } from "./plan/index.ts";
 import { build } from "./layout/build.ts";
 import { UnbuiltError } from "./layout/index.ts";
+import type { Look } from "./look.ts";
 import plain from "./looks/plain/index.ts";
 import { resolve } from "./model/resolve.ts";
 import * as scene from "./scene/index.ts";
 
 const usage = [
   "Usage: precinct validate <file>",
-  "       precinct build <file> --out <folder>",
+  "       precinct build <file> --out <folder> [--look <module>]",
   "       precinct plan <file> --out <folder>",
-  "       precinct serve <file> [--host <address>] [--port <n>]",
-  "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>]",
+  "       precinct serve <file> [--host <address>] [--port <n>] [--look <module>]",
+  "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>]",
 ];
 
 /** Runs the command with the given arguments and returns its exit code. */
@@ -34,11 +36,18 @@ export async function main(
   if (command === "render" && file !== undefined) {
     return renderFile(file, rest, out, err);
   }
-  if ((command === "build" || command === "plan") && file !== undefined) {
+  if (command === "build" && file !== undefined) {
+    const options = buildOptions(rest);
+    if (options !== undefined) {
+      const look = await loadLook(options.look, err);
+      if (look === null) return 1;
+      return buildFile(file, options.out, look ?? plain, out, err);
+    }
+  }
+  if (command === "plan" && file !== undefined) {
     const [flag, folder, ...extra] = rest;
     if (flag === "--out" && folder !== undefined && extra.length === 0) {
-      const write = command === "build" ? buildFile : planFile;
-      return write(file, folder, out, err);
+      return planFile(file, folder, out, err);
     }
   }
   if (command === "serve" && file !== undefined) {
@@ -66,6 +75,95 @@ export async function main(
   const findings = await check(text);
   for (const finding of findings) out(formatFinding(finding));
   return findings.some(isError) ? 1 : 0;
+}
+
+function buildOptions(
+  args: string[],
+): { out: string; look?: string } | undefined {
+  let out: string | undefined;
+  let look: string | undefined;
+  for (let i = 0; i < args.length; i += 2) {
+    const [flag, value] = [args[i], args[i + 1]];
+    if (!value || value.startsWith("--")) return undefined;
+    if (flag === "--out" && out === undefined) out = value;
+    else if (flag === "--look" && look === undefined) look = value;
+    else return undefined;
+  }
+  return out === undefined ? undefined : { out, look };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Loads a requested look, returning null after reporting a failure. */
+async function loadLook(
+  path: string | undefined,
+  err: (line: string) => void,
+): Promise<Look | null | undefined> {
+  if (path === undefined) return undefined;
+  try {
+    const { default: look }: { default?: unknown } = await import(
+      pathToFileURL(resolvePath(path)).href
+    );
+    if (
+      !isRecord(look) ||
+      !Object.hasOwn(look, "interface") ||
+      typeof look.name !== "string" ||
+      !isRecord(look.materials) ||
+      !isRecord(look.kinds)
+    ) {
+      throw new Error(
+        "The default export must be a look with interface, name, materials and kinds",
+      );
+    }
+    if (look.interface !== 1) {
+      throw new Error("Unsupported look interface version (expected 1)");
+    }
+    for (const [name, material] of Object.entries(look.materials)) {
+      if (!isRecord(material)) {
+        throw new Error(`Material ${name} must be an object`);
+      }
+      const { colour } = material;
+      if (
+        !Array.isArray(colour) ||
+        colour.length !== 3 ||
+        ![...colour].every(
+          (value) => Number.isFinite(value) && value >= 0 && value <= 1,
+        )
+      ) {
+        throw new Error(
+          `Material ${name} must have a colour of three numbers from 0 to 1`,
+        );
+      }
+    }
+    if (
+      !Object.hasOwn(look.materials, "masonry") ||
+      !Object.hasOwn(look.materials, "earth")
+    ) {
+      throw new Error("The look must define masonry and earth materials");
+    }
+    for (const [name, kind] of Object.entries(look.kinds)) {
+      if (!isRecord(kind)) {
+        throw new Error(`Kind ${name} must be an object`);
+      }
+    }
+    return look as unknown as Look;
+  } catch (error) {
+    const reason =
+      error instanceof Error
+        ? error.message
+        : typeof error === "string"
+          ? error
+          : "Module loading failed";
+    err(
+      `Cannot load the look ${path}: ${reason}`.replace(
+        /\s*[\r\n\u2028\u2029]+\s*/g,
+        " ",
+      ),
+    );
+    return null;
+  }
 }
 
 /**
@@ -100,13 +198,14 @@ async function readModel(
 }
 
 /**
- * Builds a building file with the plain look at full detail and writes it to `folder` as a binary
+ * Builds a building file with a look at full detail and writes it to `folder` as a binary
  * glTF file named for the building file. Returns 1, with the findings or what is not built, when
  * the file cannot be built.
  */
 async function buildFile(
   file: string,
   folder: string,
+  look: Look,
   out: (line: string) => void,
   err: (line: string) => void,
 ): Promise<number> {
@@ -114,7 +213,7 @@ async function buildFile(
   if (typeof building === "number") return building;
   let bytes: Uint8Array;
   try {
-    const model = build(building, plain, "full");
+    const model = build(building, look, "full");
     for (const { feature, kind } of model.missing) {
       out(`Missing kind ${kind} (${feature})`);
     }
@@ -158,11 +257,15 @@ async function planFile(
   return 0;
 }
 
+interface ServeOptions {
+  host?: string;
+  port?: number;
+  look?: string;
+}
+
 /** The options of `precinct serve`, or undefined when they are not valid. */
-function serveOptions(
-  args: string[],
-): { host?: string; port?: number } | undefined {
-  const options: { host?: string; port?: number } = {};
+function serveOptions(args: string[]): ServeOptions | undefined {
+  const options: ServeOptions = {};
   for (let i = 0; i < args.length; i += 2) {
     const [flag, value] = [args[i], args[i + 1]];
     if (value === undefined) return undefined;
@@ -172,6 +275,13 @@ function serveOptions(
       const port = Number(value);
       if (!/^\d+$/.test(value) || port > 65535) return undefined;
       options.port = port;
+    } else if (
+      flag === "--look" &&
+      options.look === undefined &&
+      value &&
+      !value.startsWith("--")
+    ) {
+      options.look = value;
     } else {
       return undefined;
     }
@@ -191,11 +301,14 @@ interface RenderOptions {
 interface ViewerModule {
   serve(
     file: string,
-    options: { host?: string; port?: number; log?: (line: string) => void },
+    options: Omit<ServeOptions, "look"> & {
+      look?: Look;
+      log?: (line: string) => void;
+    },
   ): Promise<{ url: URL }>;
   render(
     file: string,
-    options: RenderOptions & { log: (line: string) => void },
+    options: RenderOptions & { look?: Look; log: (line: string) => void },
   ): Promise<boolean>;
 }
 
@@ -237,7 +350,7 @@ async function renderFile(
     }
     if (
       flag === undefined ||
-      !["--out", "--browser", "--width", "--height"].includes(flag) ||
+      !["--out", "--browser", "--width", "--height", "--look"].includes(flag) ||
       options.has(flag) ||
       !value ||
       value.startsWith("--")
@@ -274,6 +387,8 @@ async function renderFile(
       return 2;
     }
   }
+  const look = await loadLook(options.get("--look"), err);
+  if (look === null) return 1;
   try {
     const viewer = await loadViewer("render", err);
     if (viewer === undefined) return 2;
@@ -283,6 +398,7 @@ async function renderFile(
       folder,
       width: Number(width),
       height: Number(height),
+      look,
       log: out,
     }))
       ? 0
@@ -300,7 +416,7 @@ async function renderFile(
  */
 async function serveFile(
   file: string,
-  options: { host?: string; port?: number },
+  { look: lookPath, ...options }: ServeOptions,
   out: (line: string) => void,
   err: (line: string) => void,
 ): Promise<number> {
@@ -308,11 +424,13 @@ async function serveFile(
     err("The file name must end in .building.json or .scene.json");
     return 2;
   }
+  const look = await loadLook(lookPath, err);
+  if (look === null) return 1;
   let url: URL;
   try {
     const viewer = await loadViewer("serve", err);
     if (viewer === undefined) return 2;
-    ({ url } = await viewer.serve(file, { ...options, log: out }));
+    ({ url } = await viewer.serve(file, { ...options, look, log: out }));
   } catch (error) {
     err(`Cannot serve: ${error instanceof Error ? error.message : error}`);
     return 2;

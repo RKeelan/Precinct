@@ -155,6 +155,34 @@ test(
 );
 
 test(
+  "the installed command loads a look that imports precinct from its own folder",
+  async () => {
+    const looks = join(consumer, "looks");
+    const look = "custom look.mjs";
+    await Bun.write(
+      join(looks, look),
+      'import { plainLook } from "precinct"; export default { ...plainLook, name: "Test look" };',
+    );
+    const file = join(root, "examples", "house.building.json");
+    const cli = join(consumer, "node_modules", "precinct", "dist", "cli.js");
+    const folder = join(consumer, "models");
+    const result =
+      await $`bun ${cli} build ${file} --out ${folder} --look ${look}`
+        .cwd(looks)
+        .nothrow()
+        .quiet();
+    expect({ code: result.exitCode, stderr: result.stderr.toString() }).toEqual(
+      {
+        code: 0,
+        stderr: "",
+      },
+    );
+    expect(await Bun.file(join(folder, "house.glb")).exists()).toBe(true);
+  },
+  timeout,
+);
+
+test(
   "the package ships the third-party notices",
   async () => {
     const listed = await $`tar -tzf precinct-${packageJson.version}.tgz`
