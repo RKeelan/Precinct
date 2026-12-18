@@ -141,6 +141,7 @@ let choice: Choice = {
 let subjectChosen = false;
 const nothingHidden = (): Hidden => ({ features: new Set(), regions: [] });
 let hidden = nothingHidden();
+let towards: [number, number, number] | undefined;
 /**
  * The saved camera taken up, until the user moves the camera or chooses another view, subject,
  * level or cut.
@@ -237,35 +238,47 @@ function inView(at: Shown, piece: LoadedPiece): boolean {
   );
 }
 
-/** Draws the pieces the view draws, less what the hidden walls take away, and the figures it draws. */
+/** Draws the model's pieces as cut by the plane, the hidden walls and the sightlines to floors. */
 function show(at: Shown) {
-  showFigures(at);
   if (choice.view === "walk") {
     at.model.show(() => true);
     at.cut.set(undefined, false);
     return;
   }
+  const height = plane(at);
   at.model.show(
     (piece) => inView(at, piece) && !hidden.features.has(piece.feature),
     hidden.regions,
     cutByRegions,
+    height === undefined ? undefined : towards,
   );
-  at.cut.set(plane(at), hidden.features.size > 0);
+  at.cut.set(height, hidden.features.size > 0);
 }
 
-/** Hides the walls nearest the camera in a three-quarters view, as the camera now stands. */
-function hideNearest() {
+/** Sets the hidden walls and sightlines as the three-quarters camera now stands. */
+function hideNearest(redraw = true) {
   if (shown === undefined) return;
   const at = shown;
-  const [x, y] = toPlot(camera.position.clone().sub(controls.target));
+  const direction = toPlot(
+    camera.position.clone().sub(controls.target).normalize(),
+  );
+  const previous = towards;
+  if (
+    previous !== undefined &&
+    direction.every(
+      (component, i) => Math.abs(component - (previous[i] ?? 0)) <= 1e-9,
+    )
+  )
+    return;
+  towards = direction;
+  const [x, y] = direction;
   const length = Math.hypot(x, y) || 1;
   const next = hiddenBy(at.subject.edges, at.subject.id, [
     x / length,
     y / length,
   ]);
-  if ([...next.features].join() === [...hidden.features].join()) return;
   hidden = next;
-  show(at);
+  if (redraw) show(at);
 }
 
 /** The points of the pieces the view draws of the subject's own, before any wall is hidden. */
@@ -335,14 +348,16 @@ function apply(reframe: boolean) {
   if (shown === undefined) return;
   const at = shown;
   hidden = nothingHidden();
+  towards = undefined;
   if (choice.view === "walk") {
     walk(at);
     if (eyePending) standAtEye();
   } else if (reframe) {
     frame();
   }
-  if (choice.view === "three-quarters") hideNearest();
+  if (choice.view === "three-quarters") hideNearest(false);
   showWalkHint();
+  showFigures(at);
   show(at);
   draw();
 }

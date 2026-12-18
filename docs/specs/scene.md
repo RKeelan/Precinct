@@ -221,6 +221,8 @@ An edge is hidden when the camera is on its outer side: when its outward normal 
 
 Nothing that stands on a hidden edge is drawn, through the whole height that is drawn: not its wall or arcade, nor the openings, supports, courses and fixtures placed on it.
 
+In a cut three-quarters view, each drawn floor below ground defines a volume over its footprint, from the floor up to the lower of the ground surface and the cut plane. That volume is swept towards the camera along its sightlines. The earth and ground surface inside the sweep are removed. Outside the sweep the usual cut plane still applies. Walls, slabs and other floors still cover whatever lies behind them.
+
 ```json
 { "view": "three-quarters", "of": "chapel", "level": "floor", "cut": 2.8, "facing": 135, "pitch": -40 }
 ```

@@ -156,6 +156,60 @@ describe("precinct render", () => {
   });
 
   test.skipIf(!process.env.PRECINCT_BROWSER)(
+    "renders the floor of a sunken room beside a ground-level room",
+    async () => {
+      const building = await Bun.file(
+        join(import.meta.dir, "test-fixtures", "sunken-room.building.json"),
+      ).text();
+      scratchFile("sunken-room.building.json", building);
+      const scene = scratchFile(
+        "sunken-room.scene.json",
+        JSON.stringify({
+          version: 1,
+          id: "sunken-room",
+          building: "sunken-room.building.json",
+          cameras: {
+            store: {
+              view: "three-quarters",
+              level: "yard",
+              facing: 45,
+              pitch: -25,
+            },
+          },
+        }),
+      );
+      const folder = join(scratch, "sunken-room-stills");
+      const width = 400;
+      const height = 300;
+      const { code, stderr, stdout } = await run(
+        "render",
+        scene,
+        "--out",
+        folder,
+        "--width",
+        String(width),
+        "--height",
+        String(height),
+        ...(process.env.PRECINCT_BROWSER_ARGS?.match(/\S+/g) ?? []).flatMap(
+          (arg) => ["--browser-arg", arg],
+        ),
+      );
+      expect(code, stdout + stderr).toBe(0);
+      const png = Buffer.from(
+        await Bun.file(join(folder, "sunken-room.store.png")).arrayBuffer(),
+      );
+      const pixels = decodePixels(png, width, height);
+      let tile = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        const [r = 0, g = 0, b = 0] = pixels.subarray(i, i + 3);
+        if (r > g * 1.45 && g > b * 1.2) tile++;
+      }
+      expect(tile).toBeGreaterThan(100);
+    },
+    20_000,
+  );
+
+  test.skipIf(!process.env.PRECINCT_BROWSER)(
     "renders the house through a browser",
     async () => {
       const folder = join(scratch, "house-stills");

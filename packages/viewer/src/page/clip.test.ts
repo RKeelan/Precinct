@@ -76,6 +76,26 @@ describe("outsideRegions", () => {
     }
   });
 
+  test("leaves the two corners beside a diagonal sweep", () => {
+    const face = [
+      vertex(0, 0, 1),
+      vertex(4, 0, 1),
+      vertex(4, 4, 1),
+      vertex(0, 4, 1),
+    ];
+    const parts = outsideRegions(face, [
+      { ...square(0, 0, 2, 2), base: 0, sweep: [2, 2, 1] },
+    ]);
+    expect(parts.map(area).sort()).toEqual([2, 2]);
+    for (const part of parts) {
+      const offsets = part.map(({ point: [x, y] }) => x - y);
+      expect(
+        offsets.every((offset) => offset >= 2) ||
+          offsets.every((offset) => offset <= -2),
+      ).toBe(true);
+    }
+  });
+
   test("cuts only between a region's base and top", () => {
     // A wall's face standing from a height of 0 to 4.
     const face = [

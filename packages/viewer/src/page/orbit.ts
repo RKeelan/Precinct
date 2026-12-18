@@ -32,6 +32,16 @@ export function directOrbit(
 
 type OrbitView = Exclude<View, "walk">;
 type OrbitSetting = { facing: number; pitch: number; zoom: number };
+
+// See docs/specs/scene.md. Keep a small margin at open endpoints and at the
+// cutaway's lower pole, where a slight tilt preserves the camera's facing.
+const PITCH_LIMITS: Record<OrbitView, readonly [number, number]> = {
+  whole: [-89.999, -0.001],
+  cutaway: [-89.999, -89.999],
+  "three-quarters": [-89.999, -0.001],
+  free: [-Infinity, Infinity],
+};
+
 const FREE_FOV = 50;
 const fieldScale = (fov: number) =>
   Math.tan(MathUtils.degToRad(FREE_FOV / 2)) /
@@ -102,10 +112,7 @@ export class OrbitViewCamera {
     );
     this.#settings.set(view, {
       facing: MathUtils.radToDeg(Math.atan2(y, x)),
-      pitch:
-        view === "cutaway"
-          ? VIEW_CAMERAS.cutaway.pitch
-          : MathUtils.radToDeg(Math.atan2(z, Math.hypot(x, y))),
+      pitch: MathUtils.radToDeg(Math.atan2(z, Math.hypot(x, y))),
       zoom:
         view === "free"
           ? (this.#freeDistance / controls.getDistance()) *
@@ -130,16 +137,22 @@ export class OrbitViewCamera {
       cameraSaved === undefined ? this.#settings.get(view) : undefined;
     const facing =
       cameraSaved?.aim?.facing ?? setting?.facing ?? defaults.facing + rotation;
-    const pitch = cameraSaved?.aim?.pitch ?? setting?.pitch ?? defaults.pitch;
-    const zoom = setting?.zoom ?? 1;
-    const sight = sightOf(
-      facing,
-      view === "cutaway" ? defaults.pitch : pitch,
-      0,
+    const [minPitch, maxPitch] = PITCH_LIMITS[view];
+    const pitch = MathUtils.clamp(
+      cameraSaved?.aim?.pitch ?? setting?.pitch ?? defaults.pitch,
+      minPitch,
+      maxPitch,
     );
+    const zoom = setting?.zoom ?? 1;
+    const sight = sightOf(facing, pitch, 0);
+    const controls = this.#controlsFor(view);
+    // Polar angle is measured from +Y to the offset from target to camera.
+    controls.minPolarAngle = MathUtils.degToRad(Math.max(0, 90 + minPitch));
+    controls.maxPolarAngle = MathUtils.degToRad(Math.min(180, 90 + maxPitch));
+    controls.enableRotate = minPitch !== maxPitch;
+    controls.touches.ONE = controls.enableRotate ? TOUCH.ROTATE : TOUCH.PAN;
     if (view === "free") {
       const camera = this.perspective;
-      const controls = this.freeControls;
       camera.fov = FREE_FOV;
       controls.target.copy(framePerspective(camera, corners, sight, aspect));
       this.#freeDistance = controls.getDistance();
@@ -159,17 +172,14 @@ export class OrbitViewCamera {
         camera.fov = free.fov;
       }
       camera.updateProjectionMatrix();
-      controls.update();
     } else {
-      this.controls.target.copy(
+      controls.target.copy(
         frameBounds(this.parallel, corners, sight, aspect, reach),
       );
       this.parallel.zoom = zoom;
       this.parallel.updateProjectionMatrix();
-      this.controls.enableRotate = view !== "cutaway";
-      this.controls.touches.ONE = view === "cutaway" ? TOUCH.PAN : TOUCH.ROTATE;
-      this.controls.update();
     }
+    controls.update();
     this.#remember(view);
     this.#framedView = view;
     this.enable(this.#selectedView);

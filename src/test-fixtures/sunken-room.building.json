@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "id": "sunken-room",
+  "defaults": {
+    "wall": { "construction": "masonry", "thickness": 0.3 },
+    "surface": "stone"
+  },
+  "plot": {
+    "outline": { "rect": [0, 0, 24, 20] },
+    "frontage": [0],
+    "surface": "grass",
+    "levels": { "lower": -4, "yard": 0, "upper": 3 }
+  },
+  "buildings": {
+    "range": {
+      "origin": [9, 8],
+      "levels": { "lower": -4, "yard": 0, "upper": 3 },
+      "spaces": {
+        "store": {
+          "level": "lower",
+          "outline": { "rect": [0, 0, 3, 3] },
+          "surface": "tile",
+          "ceiling": { "kind": "flat", "top": 0 }
+        },
+        "workroom": {
+          "level": "yard",
+          "outline": { "rect": [0, 4, 5, 4] },
+          "ceiling": { "kind": "flat", "top": 3 }
+        }
+      },
+      "roofs": {
+        "store-roof": { "kind": "flat", "over": "store", "eaves": 0 },
+        "workroom-roof": { "kind": "flat", "over": "workroom", "eaves": 3 }
+      },
+      "openings": {
+        "entry": {
+          "on": "workroom",
+          "edge": 0,
+          "at": 2.5,
+          "width": 0.9,
+          "height": 2,
+          "kind": "door.plank",
+          "entrance": true
+        }
+      }
+    }
+  }
+}
