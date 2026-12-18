@@ -1,6 +1,6 @@
 /**
  * A scene's figures as the page draws them: each an upright, semi-transparent shade of its height,
- * with a nose and a mark on the floor towards its facing, and a label with its name over its head.
+ * with a mark on the floor towards its facing and a label with its name over its head.
  */
 
 import {
@@ -8,7 +8,6 @@ import {
   CanvasTexture,
   CapsuleGeometry,
   CircleGeometry,
-  ConeGeometry,
   Group,
   Mesh,
   MeshLambertMaterial,
@@ -35,6 +34,34 @@ interface Shade {
   label: Sprite;
   /** The label's width over its height. */
   aspect: number;
+}
+
+/** The upright body, round head and floor marker that make up a shade. */
+function shadeForm(
+  h: number,
+  material: MeshLambertMaterial,
+): [Mesh<CapsuleGeometry>, Mesh<SphereGeometry>, Mesh<CircleGeometry>] {
+  const part = <G extends BufferGeometry>(
+    geometry: G,
+    x: number,
+    y: number,
+  ) => {
+    const mesh = new Mesh(geometry, material);
+    mesh.position.set(x, y, 0);
+    mesh.renderOrder = 1;
+    return mesh;
+  };
+  const radius = 0.12 * h;
+  const head = 0.07 * h;
+  return [
+    part(new CapsuleGeometry(radius, 0.8 * h - 2 * radius, 4, 16), 0, 0.4 * h),
+    part(new SphereGeometry(head, 16, 12), 0, h - head),
+    part(
+      new CircleGeometry(0.1 * h, 3).rotateX(-Math.PI / 2),
+      radius + 0.12 * h,
+      0.01,
+    ),
+  ];
 }
 
 export class Shades {
@@ -94,29 +121,8 @@ export class Shades {
   #shadeOf(figure: scene.Figure): Shade {
     const h = figure.height;
     const group = new Group();
-    const part = (geometry: BufferGeometry, x: number, y: number) => {
-      const mesh = new Mesh(geometry, this.#material);
-      mesh.position.set(x, y, 0);
-      mesh.renderOrder = 1;
-      group.add(mesh);
-      return mesh;
-    };
-    // The body reaches to the shoulders, and the head to the figure's height.
-    const radius = 0.12 * h;
-    const head = 0.07 * h;
-    part(new CapsuleGeometry(radius, 0.8 * h - 2 * radius, 4, 16), 0, 0.4 * h);
-    part(new SphereGeometry(head, 16, 12), 0, h - head);
-    // The nose and the mark on the floor point along +x, which the group turns to the facing.
-    part(
-      new ConeGeometry(0.025 * h, 0.08 * h, 12).rotateZ(-Math.PI / 2),
-      head + 0.03 * h,
-      h - 1.1 * head,
-    );
-    part(
-      new CircleGeometry(0.1 * h, 3).rotateX(-Math.PI / 2),
-      radius + 0.12 * h,
-      0.01,
-    );
+    // The mark on the floor points along +x, which the group turns to the facing.
+    group.add(...shadeForm(h, this.#material));
     const { sprite, aspect } = labelOf(figure.label);
     sprite.position.set(0, h + 0.08, 0);
     group.add(sprite);

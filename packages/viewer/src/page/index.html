@@ -18,10 +18,10 @@
       <label>
         View
         <select id="view-select">
-          <option value="walk">Walk</option>
-          <option value="whole">Whole</option>
+          <option value="three-quarters" selected>Three-quarters</option>
           <option value="cutaway">Cutaway</option>
-          <option value="three-quarters">Three-quarters</option>
+          <option value="whole">Whole</option>
+          <option value="walk">Walk</option>
           <option value="free">Free</option>
         </select>
       </label>
@@ -38,6 +38,7 @@
         <input id="cut-range" type="range" min="0.05" step="0.05" />
         <output id="cut-value" for="cut-range"></output>
       </label>
+      <button id="reset-view" type="button">Reset view</button>
     </form>
     <div id="stage">
       <canvas id="view"></canvas>

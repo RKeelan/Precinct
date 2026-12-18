@@ -20,6 +20,26 @@
   },
   "overrides": [
     {
+      "includes": [
+        "packages/viewer/src/page/**",
+        "!packages/viewer/src/page/orbit.ts"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "three/addons/controls/OrbitControls.js": "Use directOrbit so viewer controls follow the pointer."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["src/**"],
       "linter": {
         "rules": {
