@@ -435,6 +435,48 @@ describe("the checks that need the bodies", () => {
     );
   });
 
+  test.each([
+    { storey: "cellar", floor: -3, above: -0.5 },
+    { storey: "first floor", floor: 3, above: 6 },
+  ])(
+    "a $storey door with no face sizes starts at its floor",
+    ({ floor, above }) => {
+      const { bodies, findings } = bodiesFrom(
+        fileWith({
+          levels: { lower: floor, upper: above },
+          spaces: {
+            lower: {
+              level: "lower",
+              outline: { rect: [0, 0, 6, 4] },
+              ceiling: { kind: "flat", top: above },
+            },
+            upper: {
+              level: "upper",
+              outline: { rect: [0, 0, 6, 4] },
+              ceiling: { kind: "flat", top: above + 3 },
+            },
+          },
+          roofs: { roof: { kind: "flat", over: "upper", eaves: above + 3.5 } },
+          openings: {
+            door: {
+              on: "lower",
+              edge: 0,
+              at: 2,
+              width: 0.9,
+              height: 2,
+              kind: "door",
+              entrance: true,
+            },
+          },
+        }),
+      );
+      expect(findings).toEqual([]);
+      expect(bodies.openings).toMatchObject([
+        { opening: "door", half: 0.45, low: floor, high: floor + 2 },
+      ]);
+    },
+  );
+
   test("an opening cuts an arcade's openings", () => {
     const findings = bodyFindings(
       room({

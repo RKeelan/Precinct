@@ -82,18 +82,13 @@ export function placeAll(layout: Layout): Placed[] {
         opening.sill !== undefined
           ? opening.sill + spot.datum
           : (spot.space?.floor ?? footOf(stretch, spot.at));
-      const sizes = [opening, opening.front, opening.back].filter(
+      const faces = [opening.front, opening.back].filter(
         (s) => s !== undefined,
       );
-      const half = Math.max(...sizes.map((s) => s.width)) / 2;
-      const drops = [opening.front, opening.back].map((s) => s?.drop ?? 0);
-      const low = sill - Math.max(0, ...drops);
-      const high = Math.max(
-        sill + opening.height,
-        ...[opening.front, opening.back].map((s) =>
-          s === undefined ? 0 : sill - s.drop + s.height,
-        ),
-      );
+      const half = Math.max(opening.width, ...faces.map((s) => s.width)) / 2;
+      const low = sill - Math.max(0, ...faces.map((s) => s.drop));
+      const high =
+        sill + Math.max(opening.height, ...faces.map((s) => s.height - s.drop));
       const centre = stationAt(stretch.edge, spot.at).point;
       const band = standingAt(stretch, spot.at, sill + TOLERANCE);
       const z = sill + Math.min(opening.height / 2, 0.01);
