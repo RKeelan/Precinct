@@ -12,14 +12,18 @@ export interface Vertex {
   values: number[];
 }
 
-/** An upright prism: a convex outline in plan, anticlockwise, between two heights. */
-export interface Region {
+/** A prism, optionally swept upwards towards the camera and clipped at the top. */
+export type Region = {
+  /** The prism's convex outline in plan, anticlockwise. */
   plan: readonly (readonly [number, number])[];
-  /** Absent where the region has no foot. */
-  base?: number;
   /** Absent where the region has no top. */
   top?: number;
-}
+} & (
+  | { base?: number; sweep?: undefined }
+  | { base: number; sweep: readonly [number, number, number] }
+);
+
+type Side = (vertex: Vertex) => number;
 
 /**
  * The parts of a convex polygon that lie outside every region, each a convex polygon. A polygon
@@ -31,14 +35,14 @@ export function outsideRegions(
 ): Vertex[][] {
   let parts = [polygon];
   for (const region of regions) {
-    parts = parts.flatMap((part) => outside(part, region));
+    const sides = sidesOf(region);
+    parts = parts.flatMap((part) => outside(part, sides));
   }
   return parts;
 }
 
 /** The parts of a convex polygon outside one convex region. */
-function outside(polygon: Vertex[], region: Region): Vertex[][] {
-  const sides = sidesOf(region);
+function outside(polygon: Vertex[], sides: readonly Side[]): Vertex[][] {
   if (sides.some((side) => polygon.every((v) => side(v) <= 0))) {
     return [polygon];
   }
@@ -55,13 +59,32 @@ function outside(polygon: Vertex[], region: Region): Vertex[][] {
 }
 
 /** For each face of a region, a function that is positive on the region's side of it. */
-function sidesOf(region: Region): ((v: Vertex) => number)[] {
-  const { plan, base, top } = region;
-  const sides = plan.map((a, i) => {
+function sidesOf(region: Region): Side[] {
+  const { plan, base, top, sweep } = region;
+  const [dx, dy, up] = sweep ?? [0, 0, 1];
+  const sides: Side[] = plan.map((a, i) => {
     const b = plan[(i + 1) % plan.length] as readonly [number, number];
-    return (v: Vertex) =>
-      (b[0] - a[0]) * (v.point[1] - a[1]) - (b[1] - a[1]) * (v.point[0] - a[0]);
+    const u = b[0] - a[0];
+    const v = b[1] - a[1];
+    const drift = u * dy - v * dx;
+    // At height z, the outline is expanded by the segment from zero to
+    // (z - base) * (dx, dy) / up. Only the leading edges move.
+    if (drift < 0)
+      return ({ point: [x, y, z] }) =>
+        up * (u * (y - a[1]) - v * (x - a[0])) - drift * (z - (base ?? 0));
+    return ({ point: [x, y] }) => u * (y - a[1]) - v * (x - a[0]);
   });
+  if (dx !== 0 || dy !== 0) {
+    // The expanded outline also has two sides parallel to the sweep.
+    const across = ([x, y]: readonly [number, number]) => dx * y - dy * x;
+    const offsets = plan.map(across);
+    const low = Math.min(...offsets);
+    const high = Math.max(...offsets);
+    sides.push(
+      ({ point: [x, y] }) => across([x, y]) - low,
+      ({ point: [x, y] }) => high - across([x, y]),
+    );
+  }
   if (base !== undefined) sides.push((v) => v.point[2] - base);
   if (top !== undefined) sides.push((v) => top - v.point[2]);
   return sides;

@@ -45,6 +45,8 @@ export class LoadedModel {
   readonly #indices = new Map<Mesh, ArrayLike<number>>();
   /** What regions left of the triangles of picked pieces, by mesh, regions and pieces. */
   readonly #cuts = new Map<string, PieceCuts>();
+  /** Terrain cuts follow the camera, so only the current cut for each mesh is kept. */
+  readonly #terrainCuts = new Map<Mesh, PieceCuts>();
 
   constructor(root: Object3D) {
     root.updateMatrixWorld(true);
@@ -95,30 +97,38 @@ export class LoadedModel {
   /**
    * Draws the pieces `keep` keeps, and leaves the others out. Of the pieces `cuts` picks, what lies
    * within any of the regions, in the plot's frame, is cut away. What is left of the triangles cut
-   * is kept for each set of regions and pieces, so that showing the same again makes nothing new.
+   * is kept for each set of wall regions and pieces. When `towards` gives the direction to the
+   * camera in the plot's frame, the earth and ground surface are cut along sightlines into
+   * sunken spaces.
    */
   show(
     keep: (piece: LoadedPiece) => boolean,
     regions: readonly Region[] = [],
     cuts: (piece: LoadedPiece) => boolean = () => false,
+    towards?: readonly [number, number, number],
   ) {
+    const terrain =
+      towards === undefined ? [] : this.#sightlines(keep, towards);
     const regionsKey = JSON.stringify(regions);
     this.meshes.forEach((mesh, number) => {
       const index = mesh.geometry.index as BufferAttribute;
       const array = index.array as Uint32Array | Uint16Array;
       const source = this.#indices.get(mesh) as ArrayLike<number>;
       const kept = this.pieces.filter((p) => p.mesh === mesh && keep(p));
-      const picked =
-        regions.length === 0 ? [] : kept.filter((piece) => cuts(piece));
-      const key = `${number}|${regionsKey}|${picked.map((p) => this.pieces.indexOf(p)).join()}`;
-      let cut = this.#cuts.get(key);
+      const wall = regions.length === 0 ? [] : kept.filter(cuts);
+      const ground = terrain.length === 0 ? [] : kept.filter(isTerrain);
+      const key = `${number}|${regionsKey}|${wall.map((p) => this.pieces.indexOf(p)).join()}`;
+      this.#terrainCuts.get(mesh)?.remnant.dispose();
+      this.#terrainCuts.delete(mesh);
+      let cut = ground.length === 0 ? this.#cuts.get(key) : undefined;
       if (cut === undefined) {
-        cut = cutPieces(mesh, source, picked, regions);
-        this.#cuts.set(key, cut);
+        cut = cutPieces(mesh, source, wall, regions, ground, terrain);
+        if (ground.length === 0) this.#cuts.set(key, cut);
+        else this.#terrainCuts.set(mesh, cut);
       }
       let at = 0;
       for (const piece of kept) {
-        if (picked.includes(piece)) continue;
+        if (wall.includes(piece) || ground.includes(piece)) continue;
         for (let i = piece.start; i < piece.start + piece.count; i++) {
           array[at++] = source[i] as number;
         }
@@ -136,7 +146,39 @@ export class LoadedModel {
   /** Frees the geometries of what regions left of the triangles they cut. */
   dispose() {
     for (const { remnant } of this.#cuts.values()) remnant.dispose();
+    for (const { remnant } of this.#terrainCuts.values()) remnant.dispose();
     this.#cuts.clear();
+    this.#terrainCuts.clear();
+  }
+
+  /**
+   * The volume above each drawn floor, swept towards the parallel camera. Terrain ends at
+   * ground level and the view clips it at the cut plane, so only slices below both matter.
+   * At those heights the sweep depends only on the floor and the camera direction.
+   */
+  #sightlines(
+    keep: (piece: LoadedPiece) => boolean,
+    towards: readonly [number, number, number],
+  ): Region[] {
+    if (towards[2] <= 0) return [];
+    const regions: Region[] = [];
+    for (const [a, b, c] of this.triangles(
+      (piece) => piece.part === "floor" && piece.top < 0 && keep(piece),
+    )) {
+      // In the plot's frame the upward-facing triangles wind anticlockwise.
+      const area = (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z);
+      if (area <= 1e-9) continue;
+      regions.push({
+        plan: [
+          [a.x, -a.z],
+          [b.x, -b.z],
+          [c.x, -c.z],
+        ],
+        base: a.y,
+        sweep: towards,
+      });
+    }
+    return regions;
   }
 
   /** The points, in the world, of the triangles of the pieces `keep` keeps. */
@@ -167,6 +209,10 @@ export class LoadedModel {
   }
 }
 
+function isTerrain(piece: LoadedPiece): boolean {
+  return piece.part === "ground" || piece.part === "earth";
+}
+
 /** The triangles of some pieces of one mesh, as regions leave them. */
 interface PieceCuts {
   /** The corners of the triangles no region reaches. */
@@ -181,13 +227,20 @@ function cutPieces(
   source: ArrayLike<number>,
   pieces: readonly LoadedPiece[],
   regions: readonly Region[],
+  terrain: readonly LoadedPiece[],
+  sightlines: readonly Region[],
 ): PieceCuts {
   const left = new Remnant(mesh);
   const whole: number[] = [];
-  for (const piece of pieces) {
-    for (let i = piece.start; i < piece.start + piece.count; i += 3) {
-      const corners = [source[i], source[i + 1], source[i + 2]] as number[];
-      if (!left.cut(corners, regions)) whole.push(...corners);
+  for (const [picked, cut] of [
+    [pieces, regions],
+    [terrain, sightlines],
+  ] as const) {
+    for (const piece of picked) {
+      for (let i = piece.start; i < piece.start + piece.count; i += 3) {
+        const corners = [source[i], source[i + 1], source[i + 2]] as number[];
+        if (!left.cut(corners, cut)) whole.push(...corners);
+      }
     }
   }
   return { whole, remnant: left.geometry() };

@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { OrthographicCamera, PerspectiveCamera, Vector3 } from "three";
+import {
+  MathUtils,
+  OrthographicCamera,
+  PerspectiveCamera,
+  Vector3,
+} from "three";
 import { directOrbit, OrbitViewCamera } from "./orbit.ts";
 import { boundsOf, frameBounds, sightOf, VIEW_CAMERAS } from "./stage.ts";
 
@@ -163,6 +168,84 @@ function setting(orbit: OrbitViewCamera, view: OrbitView) {
       }
     : { aim: direction(orbit.parallel), scale: orbit.parallel.zoom };
 }
+
+function pitchOf(aim: Vector3) {
+  return MathUtils.radToDeg(Math.atan2(aim.y, Math.hypot(aim.x, aim.z)));
+}
+
+test.each([
+  ["whole", -90, 0],
+  ["three-quarters", -90, 0],
+  ["cutaway", -90, -90],
+  ["free", -90, 90],
+] as const)("large drags respect the pitch range in %s", (view, min, max) => {
+  const { orbit, frame, canvas, document } = framedOrbit();
+  frame(view);
+  const initial = setting(orbit, view).aim;
+  for (const [dy, limit] of [
+    [1200, min],
+    [-1200, max],
+  ] as const) {
+    pointer(canvas, "pointerdown", 450, 300, 0);
+    pointer(document, "pointermove", 450, 300 + dy, 0);
+    pointer(document, "pointerup", 450, 300 + dy, 0);
+    const { aim } = setting(orbit, view);
+    const pitch = pitchOf(aim);
+    expect(pitch).toBeCloseTo(limit, 2);
+    if (view === "cutaway") {
+      expect(aim.distanceTo(initial)).toBeCloseTo(0, 9);
+    } else {
+      expect(pitch).toBeGreaterThan(min);
+      expect(pitch).toBeLessThan(max);
+    }
+  }
+});
+
+test.each(["whole", "three-quarters", "cutaway"] as const)(
+  "%s clamps a saved pitch and keeps the clamped setting on return",
+  (view) => {
+    const { orbit, frame, box } = framedOrbit();
+    for (const [savedPitch, limit] of [
+      [-110, -90],
+      [45, 0],
+    ] as const) {
+      frame(view, box(10), 0, {
+        choice: { view, subject: null, level: null, cut: null },
+        aim: { facing: 10, pitch: savedPitch },
+      });
+      const { aim } = setting(orbit, view);
+      const pitch = pitchOf(aim);
+      expect(pitch).toBeCloseTo(view === "cutaway" ? -90 : limit, 2);
+      if (view !== "cutaway") {
+        expect(pitch).toBeGreaterThan(-90);
+        expect(pitch).toBeLessThan(0);
+      }
+      frame("free");
+      frame(view);
+      expect(setting(orbit, view).aim.distanceTo(aim)).toBeCloseTo(0, 8);
+    }
+  },
+);
+
+test.each(["whole", "three-quarters"] as const)(
+  "%s clamps a remembered upward pitch",
+  (view) => {
+    const { orbit, frame, canvas, document } = framedOrbit();
+    frame(view);
+    // Record a setting as the controls would with unrestricted rotation.
+    orbit.controls.maxPolarAngle = Math.PI;
+    pointer(canvas, "pointerdown", 450, 300, 0);
+    pointer(document, "pointermove", 450, 150, 0);
+    pointer(document, "pointerup", 450, 150, 0);
+    expect(pitchOf(direction(orbit.parallel))).toBeGreaterThan(0);
+
+    frame("free");
+    frame(view);
+    const pitch = pitchOf(direction(orbit.parallel));
+    expect(pitch).toBeLessThan(0);
+    expect(pitch).toBeCloseTo(0, 2);
+  },
+);
 
 test.each(views)("gestures in %s change only that view", (view) => {
   const { orbit, frame, move } = framedOrbit();
