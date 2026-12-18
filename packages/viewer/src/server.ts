@@ -1,10 +1,9 @@
 /**
- * The viewer's server. It serves a building file, or a scene file with the building file it names.
- * It builds the building file when it starts and again each time either file changes, checks the
- * scene against the building, and serves:
+ * The viewer's server. It builds the supplied building files, checks their scenes, and rebuilds
+ * when the inputs change. It serves:
  *
- * - `/`, the page, which Bun bundles with Three.js when it is first asked for;
- * - `/events`, a stream of server-sent events, each a `report` event whose data is a `Report` as
+ * - `/`, the page, bundled with Three.js;
+ * - `/events`, a stream of server-sent events, each a `report` event whose data is a `ViewerReport` as
  *   JSON, sent when a page connects and after each build;
  * - `/model.glb`, the model the server holds of a subject, as a binary glTF file: of the building
  *   `?subject=` names, built alone, or of the whole precinct without it. Asked for with `?id=`, it
@@ -26,13 +25,24 @@ import {
   isError,
   type Look,
   type model as m,
-  parseScene,
   type SceneFile,
   scene,
 } from "precinct";
 import { buildFile, type Outcome } from "./build.ts";
-import page from "./page/index.html";
-import type { Report, SceneReport, Subject } from "./report.ts";
+import {
+  discover,
+  isBuilding,
+  isFolder,
+  isScene,
+  pathKey,
+} from "./discovery.ts";
+import type {
+  FileReport,
+  Report,
+  SceneReport,
+  Subject,
+  ViewerReport,
+} from "./report.ts";
 import { ownerOf, spaceSubjectOf } from "./subjects.ts";
 
 export interface ServeOptions {
@@ -72,32 +82,74 @@ const settle = 100;
 const heartbeat = 15_000;
 
 const encoder = new TextEncoder();
+type Builds = Map<string, { entry: FileReport; glbs: Map<string, Uint8Array> }>;
+let pageAssets: Promise<Map<string, Bun.BuildArtifact>> | undefined;
+
+async function bundlePage() {
+  const { outputs } = await Bun.build({
+    entrypoints: [join(import.meta.dir, "page/index.html")],
+    publicPath: "./",
+    minify: true,
+    target: "browser",
+  });
+  return new Map(
+    outputs.map((asset) => [
+      basename(asset.path) === "index.html" ? "/" : `/${basename(asset.path)}`,
+      asset,
+    ]),
+  );
+}
 
 /**
- * Serves the viewer for a building file, or for a scene file and the building file it names,
- * building the building file again when either changes.
+ * Serves the viewer for building files, scene files and folders of building and scene files.
  */
 export async function serve(
-  file: string,
+  files: string | readonly string[],
   options: ServeOptions = {},
 ): Promise<Viewer> {
-  const path = resolve(file);
-  const name = basename(path);
-  const isScene = name.toLowerCase().endsWith(".scene.json");
+  const paths = (typeof files === "string" ? [files] : files).map((file) =>
+    resolve(file),
+  );
+  const folders = new Set(paths.filter(isFolder));
+  const explicit = paths.filter((path) => !folders.has(path));
+  if (
+    paths.length === 0 ||
+    explicit.some((path) => !isBuilding(path) && !isScene(path))
+  ) {
+    throw new Error(
+      "Expected a folder or a file ending in .building.json or .scene.json",
+    );
+  }
   const cwd = process.cwd();
   const log = options.log ?? (() => {});
   const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
-  let glbs = new Map<string, Uint8Array>();
-  let report: Report = {
-    file: name,
+  const emptyReport = (file: string, findings: string[] = []): Report => ({
+    file,
     built: false,
     model: null,
     pieces: [],
     subjects: null,
-    findings: [],
+    findings,
+  });
+  let report = emptyReport(basename(paths[0] as string));
+  let snapshot: ViewerReport = {
+    files: [],
+    initialFile: null,
+    initialScene: null,
+    fallback: report,
   };
-  /** The building file built: the file served, or the one its scene last named. */
-  let building: string | undefined = isScene ? undefined : path;
+  let builds: Builds = new Map();
+  const previousScenes = new Map<string, SceneFile>();
+  const publicKeys = new Map<string, string>();
+  const publicKey = (path: string) => {
+    const key = pathKey(path);
+    let id = publicKeys.get(key);
+    if (id === undefined) {
+      id = crypto.randomUUID();
+      publicKeys.set(key, id);
+    }
+    return id;
+  };
   let canRender = false;
 
   const send = (chunk: string) => {
@@ -112,7 +164,7 @@ export async function serve(
       }
     }
   };
-  const event = (r: Report) => `event: report\ndata: ${JSON.stringify(r)}\n\n`;
+  const event = () => `event: report\ndata: ${JSON.stringify(snapshot)}\n\n`;
 
   /**
    * Builds the building file once, keeping the last model that built when this build fails, and
@@ -120,75 +172,120 @@ export async function serve(
    */
   const buildOnce = async (): Promise<Report> => {
     canRender = false;
-    const read = isScene
-      ? await readScene(path, labelOf(path, cwd))
-      : undefined;
-    if (read?.file !== undefined) {
-      building = join(dirname(path), read.file.building);
+    const { buildings, initial, initialBuilding, unresolved, scanned } =
+      await discover(
+        explicit,
+        folders,
+        previousScenes,
+        options.stills !== undefined,
+      );
+    if (options.stills === undefined) {
+      watchFiles(
+        [
+          ...explicit,
+          ...[...buildings.values()].flatMap(({ path, scenes }) => [
+            path,
+            ...scenes.map((s) => s.path),
+          ]),
+        ],
+        scanned,
+      );
     }
-    if (options.stills === undefined) watchFiles();
-    if (building === undefined) {
-      report = { ...report, built: false, findings: read?.findings ?? [] };
-      for (const line of report.findings) log(`  ${line}`);
-      send(event(report));
-      return report;
-    }
-    const buildingName = basename(building);
-    const outcome = await buildFile(building, {
-      label: labelOf(building, cwd),
-      look: options.look,
-      textureSize: options.textureSize,
-    });
-    const checked =
-      read?.file === undefined
-        ? undefined
-        : await checkScene(read.file, outcome, building, name);
-    const sceneLines = [
-      ...(read?.findings ?? []),
-      ...(checked?.findings ?? []),
-    ];
-    if (outcome.built) {
-      canRender = checked?.valid === true;
-      glbs = outcome.glbs;
-      report = {
-        file: name,
-        built: true,
-        model: crypto.randomUUID(),
-        pieces: outcome.pieces,
-        subjects: outcome.subjects,
-        findings: [...outcome.findings, ...sceneLines],
-        // While the scene file cannot be read or parsed, the last scene that could is kept.
-        ...(checked === undefined
-          ? report.scene === undefined
-            ? {}
-            : { scene: report.scene }
-          : { scene: checked.scene }),
-      };
+    const unresolvedFindings = unresolved.flatMap(
+      (input) => input.read.findings,
+    );
+    for (const line of unresolvedFindings) log(`  ${line}`);
+    const next: Builds = new Map();
+    const sceneKey = initial === undefined ? null : publicKey(initial);
+    for (const [key, { path, scenes }] of buildings) {
+      const name = basename(path);
+      const outcome = await buildFile(path, {
+        label: labelOf(path, cwd),
+        look: options.look,
+        textureSize: options.textureSize,
+      });
       const count = outcome.findings.length;
-      log(
-        count === 0
-          ? `Built ${buildingName}`
-          : `Built ${buildingName} with ${count} findings`,
-      );
-    } else {
-      report = {
-        ...report,
-        built: false,
-        findings: [...outcome.findings, ...sceneLines],
+      if (outcome.built)
+        log(
+          count === 0
+            ? `Built ${name}`
+            : `Built ${name} with ${count} findings`,
+        );
+      else {
+        log(`Build failed for ${name}:`);
+        for (const line of outcome.findings) log(`  ${line}`);
+      }
+      const old = builds.get(key);
+      const listed: FileReport["scenes"] = [];
+      const findings = [...outcome.findings];
+      for (const input of scenes) {
+        if (input.file === undefined) continue;
+        const sceneName = basename(input.path);
+        const id = publicKey(input.path);
+        const checked = await checkScene(input.file, outcome, path, sceneName);
+        const lines = [...input.read.findings, ...checked.findings];
+        findings.push(...lines);
+        log(
+          lines.length === 0
+            ? `Checked ${sceneName}`
+            : `Checked ${sceneName} with ${lines.length} findings:`,
+        );
+        for (const line of lines) log(`  ${line}`);
+        const placed =
+          checked.scene ?? old?.entry.scenes.find((scene) => scene.key === id);
+        if (placed !== undefined) listed.push({ ...placed, key: id });
+        if (id === sceneKey)
+          canRender = input.read.file !== undefined && checked.valid === true;
+      }
+      const base = outcome.built
+        ? {
+            model: crypto.randomUUID(),
+            pieces: outcome.pieces,
+            subjects: outcome.subjects,
+          }
+        : (old?.entry.report ?? emptyReport(name));
+      const current: Report = {
+        file: name,
+        built: outcome.built,
+        model: base.model,
+        pieces: base.pieces,
+        subjects: base.subjects,
+        findings,
       };
-      log(`Build failed for ${buildingName}:`);
-      for (const line of outcome.findings) log(`  ${line}`);
+      next.set(key, {
+        entry: {
+          key: publicKey(key),
+          report: current,
+          scenes: listed.sort((a, b) => a.label.localeCompare(b.label)),
+        },
+        glbs: outcome.built ? outcome.glbs : (old?.glbs ?? new Map()),
+      });
     }
-    if (isScene) {
-      const count = sceneLines.length;
-      log(
-        count === 0
-          ? `Checked ${name}`
-          : `Checked ${name} with ${count} findings:`,
-      );
-      for (const line of sceneLines) log(`  ${line}`);
+    const listed = [...next.values()]
+      .map(({ entry }) => entry)
+      .sort((a, b) => a.report.file.localeCompare(b.report.file));
+    const first =
+      initialBuilding === undefined
+        ? listed[0]
+        : next.get(initialBuilding)?.entry;
+    const initialScene = first?.scenes.find((scene) => scene.key === sceneKey);
+    const fallback = emptyReport(basename(initial ?? (paths[0] as string)), [
+      ...unresolvedFindings,
+      ...(unresolvedFindings.length === 0 ? ["No building files found"] : []),
+    ]);
+    if (first !== undefined) first.report.findings.push(...unresolvedFindings);
+    report = first?.report ?? fallback;
+    if (initialBuilding !== undefined && initial !== undefined) {
+      report = { ...report, file: basename(initial), scene: initialScene };
     }
-    send(event(report));
+    builds = next;
+    snapshot = {
+      files: listed,
+      initialFile: first?.key ?? null,
+      initialScene: sceneKey,
+      ...(first === undefined ? { fallback } : {}),
+    };
+    send(event());
     return report;
   };
 
@@ -219,7 +316,8 @@ export async function serve(
   let timer: Timer | undefined;
   const watchers = new Map<string, FSWatcher>();
   let wanted = new Map<string, Watched[]>();
-  const watchFiles = () => {
+  let scannedFolders = new Set<string>();
+  const watchFiles = (files: string[], scanned: Set<string>) => {
     if (stopped) return;
     const folders = new Map<string, Watched[]>();
     const add = (
@@ -231,9 +329,12 @@ export async function serve(
         ...(folders.get(folder) ?? []),
         { name, ...(isFolder === undefined ? {} : { isFolder }) },
       ]);
-    for (const file of [path, building]) {
-      if (file === undefined) continue;
+    for (const file of [
+      ...files,
+      ...[...scanned].filter((folder) => !existsSync(folder)),
+    ]) {
       const real = existsSync(file) ? realpathSync.native(file) : file;
+      if (real !== file) add(dirname(file), basename(file));
       let child = real;
       let folder = dirname(child);
       while (!existsSync(folder) && dirname(folder) !== folder) {
@@ -247,6 +348,14 @@ export async function serve(
         basename(child),
         child === real ? undefined : { existed: false },
       );
+    }
+    scannedFolders = new Set(
+      [...scanned]
+        .filter(existsSync)
+        .map((folder) => realpathSync.native(folder)),
+    );
+    for (const folder of scannedFolders) {
+      if (!folders.has(folder)) folders.set(folder, []);
     }
     // Each folder's parent is watched for the folder's name too, since a watcher follows its folder
     // when it is renamed, and says nothing of the rename.
@@ -266,13 +375,17 @@ export async function serve(
         // A folder is watched for being made, or removed or renamed away: for whether it exists,
         // and not for changes within it, which some systems also report against its name.
         const names = wanted.get(folder) ?? [];
-        const matches = names.some(
-          (n) =>
-            changed !== null &&
-            sameName(basename(changed), n.name) &&
-            (!n.isFolder ||
-              existsSync(join(folder, n.name)) !== n.isFolder.existed),
-        );
+        const matches =
+          (changed !== null &&
+            scannedFolders.has(folder) &&
+            (isBuilding(changed) || isScene(changed))) ||
+          names.some(
+            (n) =>
+              changed !== null &&
+              sameName(basename(changed), n.name) &&
+              (!n.isFolder ||
+                existsSync(join(folder, n.name)) !== n.isFolder.existed),
+          );
         if (changed !== null && !matches) return;
         clearTimeout(timer);
         timer = setTimeout(() => void rebuild(), settle);
@@ -288,7 +401,11 @@ export async function serve(
     port: options.port ?? 8080,
     development: false,
     routes: {
-      "/": page,
+      "/": async () => {
+        pageAssets ??= bundlePage();
+        return new Response((await pageAssets).get("/"));
+      },
+      "/favicon.ico": new Response(null, { status: 204 }),
       "/events": (request, server) => {
         server.timeout(request, 0);
         let controller: ReadableStreamDefaultController<Uint8Array>;
@@ -296,7 +413,7 @@ export async function serve(
           start(c) {
             controller = c;
             streams.add(c);
-            c.enqueue(encoder.encode(event(report)));
+            c.enqueue(encoder.encode(event()));
           },
           cancel() {
             streams.delete(controller);
@@ -312,8 +429,13 @@ export async function serve(
       "/model.glb": (request) => {
         const query = new URL(request.url).searchParams;
         const id = query.get("id");
-        const glb = glbs.get(query.get("subject") ?? "");
-        if (glb === undefined || (id !== null && id !== report.model)) {
+        const build = [...builds.values()].find(({ entry }) =>
+          id === null
+            ? entry.key === snapshot.initialFile
+            : entry.report.model === id,
+        );
+        const glb = build?.glbs.get(query.get("subject") ?? "");
+        if (glb === undefined) {
           return new Response("Not found", { status: 404 });
         }
         return new Response(glb as Uint8Array<ArrayBuffer>, {
@@ -324,14 +446,17 @@ export async function serve(
         });
       },
     },
-    fetch(request) {
+    async fetch(request) {
+      const path = new URL(request.url).pathname;
       if (
         options.stills !== undefined &&
         request.method === "POST" &&
-        new URL(request.url).pathname === "/stills"
+        path === "/stills"
       ) {
         return options.stills(request);
       }
+      const asset = (await pageAssets)?.get(path);
+      if (asset !== undefined) return new Response(asset);
       return new Response("Not found", { status: 404 });
     },
   });
@@ -394,35 +519,6 @@ interface Watched {
   name: string;
   /** For a folder, whether it existed when the watch began. */
   isFolder?: { existed: boolean };
-}
-
-/** A scene file as it was read: the file, where it matches its schema, and its findings. */
-interface ReadScene {
-  file?: SceneFile;
-  findings: string[];
-}
-
-/** Reads and parses a scene file, never throwing. Its findings are given after its name. */
-async function readScene(path: string, label: string): Promise<ReadScene> {
-  const name = basename(path);
-  let text: string;
-  try {
-    text = await Bun.file(path).text();
-  } catch (error) {
-    const code = (error as { code?: unknown } | null)?.code;
-    return {
-      findings: [
-        `Cannot read ${label}${typeof code === "string" ? ` (${code})` : ""}`,
-      ],
-    };
-  }
-  const parsed = parseScene(text);
-  if (!parsed.ok) {
-    return {
-      findings: parsed.findings.map((f) => `${name}: ${formatFinding(f)}`),
-    };
-  }
-  return { file: parsed.file, findings: [] };
 }
 
 /**

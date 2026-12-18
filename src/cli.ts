@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /** The `precinct` command. */
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -22,7 +22,7 @@ const usage = [
   "Usage: precinct validate <file>",
   "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>]",
   "       precinct plan <file> --out <folder>",
-  "       precinct serve <file> [--host <address>] [--port <n>] [--look <module>] [--texture-size <pixels>]",
+  "       precinct serve <path>... [--host <address>] [--port <n>] [--look <module>] [--texture-size <pixels>]",
   "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>] [--texture-size <pixels>]",
 ];
 
@@ -58,8 +58,12 @@ export async function main(
     }
   }
   if (command === "serve" && file !== undefined) {
-    const options = serveOptions(rest);
-    if (options !== undefined) return serveFile(file, options, out, err);
+    const inputs = args.slice(1);
+    const firstFlag = inputs.findIndex((arg) => arg.startsWith("--"));
+    const paths = firstFlag < 0 ? inputs : inputs.slice(0, firstFlag);
+    const options = serveOptions(firstFlag < 0 ? [] : inputs.slice(firstFlag));
+    if (paths.length > 0 && options !== undefined)
+      return serveFiles(paths, options, out, err);
   }
   if (command !== "validate" || file === undefined || rest.length > 0) {
     for (const line of usage) err(line);
@@ -328,7 +332,7 @@ interface RenderOptions {
 /** The viewer's module, which the viewer commands load only when they run. */
 interface ViewerModule {
   serve(
-    file: string,
+    file: string | readonly string[],
     options: Omit<ServeOptions, "look"> & {
       look?: Look;
       log?: (line: string) => void;
@@ -457,28 +461,38 @@ async function renderFile(
  * rebuilds the model each time either file changes. The server runs until the process ends.
  * Returns 2 when the viewer's package cannot be found or the server cannot start.
  */
-async function serveFile(
-  file: string,
+async function serveFiles(
+  paths: string[],
   { look: lookPath, ...options }: ServeOptions,
   out: (line: string) => void,
   err: (line: string) => void,
 ): Promise<number> {
-  if (!file.endsWith(".building.json") && !file.endsWith(".scene.json")) {
-    err("The file name must end in .building.json or .scene.json");
-    return 2;
-  }
   const look = await loadLook(lookPath, err);
   if (look === null) return 1;
   let url: URL;
   try {
+    if (
+      paths.some(
+        (path) =>
+          !/\.(?:building|scene)\.json$/i.test(path) &&
+          !statSync(path, { throwIfNoEntry: false })?.isDirectory(),
+      )
+    ) {
+      err(
+        "Expected a folder or a file ending in .building.json or .scene.json",
+      );
+      return 2;
+    }
     const viewer = await loadViewer("serve", err);
     if (viewer === undefined) return 2;
-    ({ url } = await viewer.serve(file, { ...options, look, log: out }));
+    ({ url } = await viewer.serve(paths, { ...options, look, log: out }));
   } catch (error) {
     err(`Cannot serve: ${error instanceof Error ? error.message : error}`);
     return 2;
   }
-  out(`Serving ${file} at ${addressesOf(url, networkInterfaces()).join(", ")}`);
+  out(
+    `Serving ${paths.join(", ")} at ${addressesOf(url, networkInterfaces()).join(", ")}`,
+  );
   return 0;
 }
 

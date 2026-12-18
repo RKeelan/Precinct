@@ -18,7 +18,14 @@ import {
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { scene as scenes } from "precinct";
-import { panelFor, type Report, type Subject } from "../report.ts";
+import {
+  type FileReport,
+  panelFor,
+  type Report,
+  type SceneReport,
+  type Subject,
+  type ViewerReport,
+} from "../report.ts";
 import {
   type Choice,
   cutByRegions,
@@ -36,8 +43,14 @@ import {
   type View,
 } from "./cut.ts";
 import { Cut, LoadedModel, type LoadedPiece } from "./model.ts";
-import { OrbitViewCamera } from "./orbit.ts";
-import { drawsFigure, follow, type TakenUp, takeUp } from "./scenes.ts";
+import { type OrbitPose, OrbitViewCamera } from "./orbit.ts";
+import {
+  drawsFigure,
+  type Eye,
+  follow,
+  type TakenUp,
+  takeUp,
+} from "./scenes.ts";
 import { Shades } from "./shades.ts";
 import {
   boundsOf,
@@ -73,7 +86,9 @@ const title = element("findings-title");
 const note = element("findings-note");
 const list = element<HTMLUListElement>("findings-list");
 const controlsForm = element<HTMLFormElement>("controls");
-const cameraField = element("camera-field");
+const fileField = element("file-field");
+const fileSelect = element<HTMLSelectElement>("file-select");
+const sceneSelect = element<HTMLSelectElement>("scene-select");
 const cameraSelect = element<HTMLSelectElement>("camera-select");
 const viewSelect = element<HTMLSelectElement>("view-select");
 const subjectSelect = element<HTMLSelectElement>("subject-select");
@@ -86,6 +101,12 @@ const resetView = element<HTMLButtonElement>("reset-view");
 const walkHint = element("walk-hint");
 const stick = element("stick");
 const knob = element("knob");
+
+// Browsers otherwise look for a favicon at the root of the origin.
+const icon = document.createElement("link");
+icon.rel = "icon";
+icon.href = "./favicon.ico";
+document.head.append(icon);
 
 const query = new URLSearchParams(location.search);
 const renderToken = query.get("render");
@@ -126,17 +147,23 @@ interface Shown {
 
 let shown: Shown | undefined;
 let report: Report | undefined;
+let catalog: ViewerReport | undefined;
+let fileKey: string | null = null;
+let sceneKey = "";
+let activeScene: SceneReport | undefined;
+const sceneByFile = new Map<string, string>();
 let connected = true;
 /** The identifier of the latest model the page failed to load. */
 let failedModel: string | null = null;
 /** Whether the user has moved the camera; until then, the view is framed again on each resize. */
 let moved = false;
-let choice: Choice = {
+const defaultChoice: Choice = {
   view: "three-quarters",
   subject: null,
   level: null,
   cut: null,
 };
+let choice = defaultChoice;
 /** Whether a subject has been chosen; until one is, the page shows the first building. */
 let subjectChosen = false;
 const nothingHidden = (): Hidden => ({ features: new Set(), regions: [] });
@@ -149,8 +176,52 @@ let towards: [number, number, number] | undefined;
 let saved: TakenUp | null = null;
 /** The saved camera taken up, as the scene last had it. */
 let savedCamera: scenes.Camera | null = null;
+let cameraId = "";
 /** Whether the walk is yet to be put where the saved camera stands. */
 let eyePending = false;
+
+interface ViewState {
+  choice: Choice;
+  subjectChosen: boolean;
+  moved: boolean;
+  cameraId: string;
+  followed: scenes.Camera | null;
+  settings: ReturnType<OrbitViewCamera["useSettings"]>;
+  orbit?: OrbitPose;
+  eye?: Eye;
+}
+
+const views = new Map<string, ViewState>();
+let restoring: ViewState | undefined;
+let orbitSettings = orbitView.useSettings();
+const viewKey = () => JSON.stringify([fileKey, sceneKey]);
+
+function rememberView() {
+  if (fileKey === null || restoring !== undefined) return;
+  views.set(viewKey(), {
+    choice,
+    subjectChosen,
+    moved,
+    cameraId,
+    followed: savedCamera,
+    settings: orbitSettings,
+    ...(shown?.id !== report?.model
+      ? {}
+      : choice.view !== "walk"
+        ? { orbit: orbitView.pose(choice.view) }
+        : walking === undefined
+          ? {}
+          : {
+              eye: {
+                foot: toPlot(walking.walker.foot),
+                height: walking.walker.eyeHeight,
+                heading,
+                pitch,
+                fov: walkCamera.fov,
+              },
+            }),
+  });
+}
 
 // The page draws a frame when the camera, size or model changes.
 let drawing = false;
@@ -216,7 +287,7 @@ else resize();
 
 /** The subjects of the latest report: the whole precinct, each building, and the scene's spaces. */
 function allSubjects(): Subject[] {
-  return [...(report?.subjects ?? []), ...(report?.scene?.spaces ?? [])];
+  return [...(report?.subjects ?? []), ...(activeScene?.spaces ?? [])];
 }
 
 /** The subject chosen, among those of the latest report. */
@@ -351,10 +422,14 @@ function apply(reframe: boolean) {
   towards = undefined;
   if (choice.view === "walk") {
     walk(at);
-    if (eyePending) standAtEye();
+    if (restoring?.eye !== undefined) standAtEye(restoring.eye);
+    else if (eyePending && saved?.eye !== undefined) standAtEye(saved.eye);
   } else if (reframe) {
     frame();
+    if (restoring?.orbit !== undefined)
+      orbitView.restore(choice.view, restoring.orbit);
   }
+  restoring = undefined;
   if (choice.view === "three-quarters") hideNearest(false);
   showWalkHint();
   showFigures(at);
@@ -432,9 +507,8 @@ function walk(at: Shown) {
 }
 
 /** Puts the walker where the saved camera taken up stands, looking as it looks. */
-function standAtEye() {
-  const eye = saved?.eye;
-  if (walking === undefined || eye === undefined) return;
+function standAtEye(eye: Eye) {
+  if (walking === undefined) return;
   eyePending = false;
   // The walker is held where the camera stands, which may be on a wall walk or a table, until
   // it walks.
@@ -689,10 +763,22 @@ function option(value: string, text: string) {
 
 /** Shows the controls as the choice and the subjects stand. */
 function showControls() {
+  const files = catalog?.files ?? [];
+  const file = files.find((entry) => entry.key === fileKey);
+  controlsForm.hidden = files.length === 0;
+  fileField.hidden = files.length < 2;
+  fileSelect.replaceChildren(
+    ...files.map(({ key, report }) => option(key, report.file)),
+  );
+  fileSelect.value = fileKey ?? "";
+  sceneSelect.replaceChildren(
+    option("", "None"),
+    ...(file?.scenes ?? []).map((scene) => option(scene.key, scene.label)),
+  );
+  sceneSelect.value = sceneKey;
+  showCameras();
   const subject = chosenSubject();
   if (subject === undefined) return;
-  controlsForm.hidden = false;
-  showCameras();
   viewSelect.value = choice.view;
   // A space is listed while it is the subject, as a saved camera chooses it.
   const listed = [...(report?.subjects ?? [])];
@@ -733,33 +819,28 @@ function showControls() {
 
 /** Lists the scene's saved cameras, showing the one taken up, if any. */
 function showCameras() {
-  const cameras = report?.scene?.cameras ?? [];
-  cameraField.hidden = cameras.length === 0;
+  const cameras = activeScene?.cameras ?? [];
+  cameraSelect.disabled = activeScene === undefined;
   cameraSelect.replaceChildren(
     option("", "None"),
     ...cameras.map((c) => option(c.id, c.label)),
   );
-  const id = cameraSelect.dataset.chosen ?? "";
-  cameraSelect.value = cameras.some((c) => c.id === id) ? id : "";
+  cameraSelect.value = cameras.some((c) => c.id === cameraId) ? cameraId : "";
 }
 
 /** Stops following the saved camera taken up, as the user moves or chooses another view. */
 function leaveCamera() {
-  if (saved === null && cameraSelect.value === "") return;
   saved = null;
   savedCamera = null;
   eyePending = false;
-  delete cameraSelect.dataset.chosen;
-  cameraSelect.value = "";
 }
 
 cameraSelect.addEventListener("change", () => {
-  const camera = report?.scene?.cameras.find(
-    (c) => c.id === cameraSelect.value,
-  );
+  const camera = activeScene?.cameras.find((c) => c.id === cameraSelect.value);
   // The arrow keys move a walker, or turn a view, rather than choosing another camera.
   cameraSelect.blur();
   if (camera === undefined) {
+    cameraId = "";
     leaveCamera();
     return;
   }
@@ -768,9 +849,10 @@ cameraSelect.addEventListener("change", () => {
 
 /** Takes up a saved camera: its view, subject, level and cut, and where it stands and looks. */
 function takeUpCamera(camera: scenes.Camera) {
+  restoring = undefined;
   saved = takeUp(camera);
   savedCamera = camera;
-  cameraSelect.dataset.chosen = camera.id;
+  cameraId = camera.id;
   eyePending = saved.eye !== undefined;
   choice = saved.choice;
   subjectChosen = true;
@@ -881,10 +963,21 @@ function dispose(root: Object3D) {
   });
 }
 
+function clearModel() {
+  if (shown === undefined) return;
+  shown.cut.dispose();
+  shown.model.dispose();
+  scene.remove(shown.root);
+  dispose(shown.root);
+  shown = undefined;
+  walking = undefined;
+  draw();
+}
+
 /** Loads a subject's model of the build with this identifier and puts it in place of the one shown. */
 async function load(id: string, key: string) {
   const query = new URLSearchParams({ id, subject: key });
-  const response = await fetch(`/model.glb?${query}`);
+  const response = await fetch(`./model.glb?${query}`);
   // A 404 means a newer model has replaced this one, and its report is on its way.
   if (response.status === 404 && renderToken === null) return;
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -894,12 +987,9 @@ async function load(id: string, key: string) {
   if (report?.model !== id || subject === undefined) return;
   if (modelKey(subject) !== key) return;
   const root = gltf.scene;
-  if (shown !== undefined) {
-    shown.cut.dispose();
-    shown.model.dispose();
-    scene.remove(shown.root);
-    dispose(shown.root);
-  }
+  const previousWalk = walking;
+  clearModel();
+  walking = previousWalk;
   scene.add(root);
   const model = new LoadedModel(root);
   shown = { id, key, root, model, cut: new Cut(model), subject };
@@ -909,7 +999,7 @@ async function load(id: string, key: string) {
 
 showWalkHint();
 
-const events = new EventSource("/events");
+const events = new EventSource("./events");
 events.addEventListener("open", () => {
   connected = true;
   showPanel();
@@ -918,29 +1008,82 @@ events.addEventListener("error", () => {
   connected = false;
   showPanel();
 });
-events.addEventListener("report", (event) => {
-  connected = true;
-  report = JSON.parse((event as MessageEvent<string>).data) as Report;
-  shades.set(report.scene?.figures ?? []);
+/** Shows the building and scene chosen in the latest report. */
+function select(file: FileReport | undefined, key: string) {
+  const next = file?.scenes.find((scene) => scene.key === key);
+  const switched =
+    fileKey !== (file?.key ?? null) || sceneKey !== (next?.key ?? "");
+  if (switched) {
+    rememberView();
+    fileKey = file?.key ?? null;
+    sceneKey = next?.key ?? "";
+    if (fileKey !== null) sceneByFile.set(fileKey, sceneKey);
+    restoring = views.get(viewKey());
+    orbitSettings = orbitView.useSettings(restoring?.settings);
+    choice = restoring?.choice ?? defaultChoice;
+    subjectChosen = restoring?.subjectChosen ?? false;
+    moved = restoring?.moved ?? false;
+    cameraId = restoring?.cameraId ?? "";
+    savedCamera = restoring?.followed ?? null;
+    saved = savedCamera === null ? null : takeUp(savedCamera);
+    eyePending = false;
+    if (walking !== undefined) walking.subject = "";
+    letGo(keys);
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+  }
+  report = file?.report ?? catalog?.fallback;
+  activeScene = next;
+  if (report?.model == null) clearModel();
+  shades.set(next?.figures ?? []);
+  shades.show(() => false);
   showPanel();
+  showControls();
   if (renderToken !== null) {
     events.close();
-    void captureStills(renderToken, report.scene?.cameras ?? []);
+    void captureStills(renderToken, next?.cameras ?? []);
     return;
   }
   // The saved camera taken up follows the scene file as it changes.
   if (savedCamera !== null) {
-    const next = follow(savedCamera, report.scene?.cameras ?? []);
-    if (next === "leave") {
+    const updateCamera = follow(savedCamera, next?.cameras ?? []);
+    if (updateCamera === "leave") {
       // The view stays where the camera left it, as though the user had moved it there.
       leaveCamera();
       moved = true;
-    } else if (next !== "keep") {
-      takeUpCamera(next);
+    } else if (updateCamera !== "keep") {
+      takeUpCamera(updateCamera);
       return;
     }
   }
-  update(!moved);
+  update(switched || !moved);
+}
+
+fileSelect.addEventListener("change", () => {
+  const file = catalog?.files.find(({ key }) => key === fileSelect.value);
+  fileSelect.blur();
+  select(file, sceneByFile.get(fileSelect.value) ?? "");
+});
+sceneSelect.addEventListener("change", () => {
+  sceneSelect.blur();
+  select(
+    catalog?.files.find(({ key }) => key === fileKey),
+    sceneSelect.value,
+  );
+});
+
+events.addEventListener("report", (event) => {
+  connected = true;
+  catalog = JSON.parse((event as MessageEvent<string>).data) as ViewerReport;
+  const current = catalog.files.find(({ key }) => key === fileKey);
+  const file =
+    current ?? catalog.files.find(({ key }) => key === catalog?.initialFile);
+  const key =
+    current !== undefined
+      ? sceneKey
+      : fileKey === null
+        ? (catalog.initialScene ?? "")
+        : "";
+  select(file, key);
 });
 
 /** Takes up and captures one camera at a time, keeping its model and frame together. */
@@ -968,14 +1111,14 @@ async function captureStills(token: string, cameras: readonly scenes.Camera[]) {
         canvas.toBlob(ready, "image/png"),
       );
       if (png === null) throw new Error("Could not encode the PNG");
-      const response = await fetch(`/stills?${query}`, {
+      const response = await fetch(`./stills?${query}`, {
         method: "POST",
         body: png,
       });
       if (!response.ok) throw new Error(await response.text());
     } catch (error) {
       query.set("error", "");
-      await fetch(`/stills?${query}`, {
+      await fetch(`./stills?${query}`, {
         method: "POST",
         body: error instanceof Error ? error.message : String(error),
       });

@@ -11,13 +11,26 @@ import {
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import type { Report } from "./report.ts";
+import type { Report, ViewerReport } from "./report.ts";
 import { labelOf, sameName, serve, type Viewer } from "./server.ts";
 
 const examples = join(import.meta.dir, "..", "..", "..", "examples");
 const scratch = mkdtempSync(join(tmpdir(), "precinct-viewer-server-"));
 const file = join(scratch, "house.building.json");
 const timeout = 30_000;
+
+test("the page uses relative URLs", async () => {
+  const page = join(import.meta.dir, "page");
+  for await (const name of new Bun.Glob("**/*.ts").scan(page)) {
+    if (name.endsWith(".test.ts")) continue;
+    const script = await Bun.file(join(page, name)).text();
+    expect(script, name).not.toMatch(
+      /(?:\b(?:fetch|EventSource)\s*\(\s*|\b(?:src|href)\s*=\s*)["'`][\\/]/,
+    );
+  }
+  const html = await Bun.file(join(page, "index.html")).text();
+  expect(html).not.toMatch(/\b(?:src|href)\s*=\s*["']?[\\/]/i);
+});
 
 let viewer: Viewer;
 const logged: string[] = [];
@@ -46,6 +59,13 @@ class Events {
   async until(
     match: (report: Report) => boolean = () => true,
   ): Promise<Report> {
+    const snapshot = await this.snapshot((current) => match(primary(current)));
+    return primary(snapshot);
+  }
+
+  async snapshot(
+    match: (report: ViewerReport) => boolean = () => true,
+  ): Promise<ViewerReport> {
     for (;;) {
       const end = this.#buffer.indexOf("\n\n");
       if (end >= 0) {
@@ -54,7 +74,7 @@ class Events {
         const lines = block.split("\n");
         if (!lines.includes("event: report")) continue;
         const data = lines.find((line) => line.startsWith("data: "));
-        const report = JSON.parse((data as string).slice(6)) as Report;
+        const report = JSON.parse((data as string).slice(6)) as ViewerReport;
         if (match(report)) return report;
         continue;
       }
@@ -68,6 +88,81 @@ class Events {
     return this.#reader.cancel();
   }
 }
+
+function primary(snapshot: ViewerReport): Report {
+  const file = snapshot.files.find((file) => file.key === snapshot.initialFile);
+  if (file === undefined) return snapshot.fallback as Report;
+  const scene = file.scenes.find(
+    (scene) => scene.key === snapshot.initialScene,
+  );
+  return scene === undefined ? file.report : { ...file.report, scene };
+}
+
+test(
+  "discovers sibling scenes and follows files added to and removed from a folder",
+  async () => {
+    const folder = mkdtempSync(join(scratch, "discovery-"));
+    const house = join(folder, "house.building.json");
+    const other = join(folder, "other.building.json");
+    const sceneFile = join(folder, "arrival.scene.json");
+    copyFileSync(join(examples, "house.building.json"), house);
+    mkdirSync(join(folder, "nested"));
+    copyFileSync(house, join(folder, "nested", "hidden.building.json"));
+    const writeScene = (path: string, id: string, building: string) =>
+      writeFileSync(path, JSON.stringify({ version: 1, id, building }));
+    writeScene(sceneFile, "arrival", "house.building.json");
+    writeScene(
+      join(folder, "other.scene.json"),
+      "other",
+      "other.building.json",
+    );
+    writeScene(
+      join(folder, "external.scene.json"),
+      "external",
+      "nested/hidden.building.json",
+    );
+    const own = await serve([folder, house], { port: 0 });
+    const events = await connect(own);
+    try {
+      const first = await events.snapshot();
+      expect(first.files.map(({ report }) => report.file)).toEqual([
+        "house.building.json",
+      ]);
+      expect(first.files[0]?.scenes.map((scene) => scene.id)).toEqual([
+        "arrival",
+      ]);
+      expect(first.initialScene).toBeNull();
+      copyFileSync(house, other);
+      const added = await events.snapshot((r) => r.files.length === 2);
+      const second = added.files.find(
+        ({ report }) => report.file === "other.building.json",
+      );
+      expect(second?.scenes.map((scene) => scene.id)).toEqual(["other"]);
+      expect(
+        (await fetch(new URL(`model.glb?id=${second?.report.model}`, own.url)))
+          .ok,
+      ).toBe(true);
+      const extra = join(folder, "departure.scene.json");
+      writeScene(extra, "departure", "house.building.json");
+      await events.snapshot((r) => r.files.some((f) => f.scenes.length === 2));
+      rmSync(sceneFile);
+      rmSync(other);
+      const removed = await events.snapshot(
+        (r) =>
+          r.files.length === 1 &&
+          r.files[0]?.scenes.length === 1 &&
+          r.files[0].scenes[0]?.id === "departure",
+      );
+      expect(removed.files[0]?.report.model).not.toBe(
+        first.files[0]?.report.model,
+      );
+    } finally {
+      await events.cancel();
+      await own.stop();
+    }
+  },
+  timeout,
+);
 
 async function connect(to: Viewer): Promise<Events> {
   const response = await fetch(new URL("/events", to.url));
@@ -128,6 +223,7 @@ describe("serve", () => {
       expect(html).toContain('id="findings"');
       const script = html.match(/<script[^>]*src="([^"]+)"/)?.[1];
       expect(script).toBeDefined();
+      expect(html).not.toMatch(/\b(?:src|href)\s*=\s*["']?[\\/]/i);
       const bundle = await fetch(new URL(script as string, viewer.url));
       expect(bundle.status).toBe(200);
       expect(await bundle.text()).toContain("/model.glb?");
@@ -352,7 +448,7 @@ describe("serve with a scene", () => {
     () =>
       withScene(async (_, __, events) => {
         const report = await events.until();
-        expect(report.file).toBe("house.scene.json");
+        expect(report.file).toBe("house.building.json");
         expect(report.built).toBe(true);
         expect(report.findings).toEqual([]);
         const scene = report.scene;
