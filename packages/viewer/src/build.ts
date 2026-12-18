@@ -93,7 +93,7 @@ export async function buildFile(
     const model = build(building, look, "full");
     const derived = walls.deriveWalls(building).walls;
     const glbs = new Map([["", await writeGltf(model, { textureSize })]]);
-    const subjects = [subjectOf(building, null, derived)];
+    const subjects = [subjectOf(building, null, derived, model.pieces)];
     const findings = new Set([
       ...checked.map(formatFinding),
       ...model.missing.map(formatMissingKind),

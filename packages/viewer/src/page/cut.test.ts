@@ -382,4 +382,56 @@ describe("hiddenBy", () => {
       "shed:1",
     ]);
   });
+
+  test("hides exactly the part of a shared band that survives on the camera-facing side alone", () => {
+    for (const base of [-3, 0, 3]) {
+      for (const span of [1, 2, 5]) {
+        const top = base + span;
+        const edge: HideableEdge = {
+          features: ["shared"],
+          normal: [-1, 0],
+          owner: "hall",
+          far: "shed",
+          base,
+          top,
+        };
+        const other: HideableEdge = {
+          ...edge,
+          owner: "shed",
+          far: "hall",
+          normal: [1, 0],
+        };
+        const planes = [
+          base - 1,
+          base,
+          base + span / 2,
+          top,
+          top + 1,
+          undefined,
+        ];
+        for (const near of planes) {
+          for (const far of planes) {
+            for (const sign of [-1, 1]) {
+              const hidden = hiddenBy(
+                [edge, other],
+                null,
+                towards(sign, 0),
+                (owner) => ((owner === "hall") === sign < 0 ? near : far),
+              );
+              for (const z of [base + span / 4, base + span * 0.75]) {
+                expect(
+                  hidden.regions.some(
+                    (region) =>
+                      region.features?.includes("shared") &&
+                      z > (region.base ?? -Infinity) &&
+                      z < (region.top ?? Infinity),
+                  ),
+                ).toBe(z < (near ?? Infinity) && z >= (far ?? Infinity));
+              }
+            }
+          }
+        }
+      }
+    }
+  });
 });

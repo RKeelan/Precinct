@@ -291,6 +291,7 @@ A building can be built, exported or placed without the rest of the precinct, wi
 `levels` is an object keyed by level name. A level is a named height: either a number, or an object.
 
 - `height` (required): the level's height.
+- `as`: the identifier the level uses in precinct-wide views. It defaults to the level's key. References within a building file still use the key.
 - `solid`: when `true`, the level is a podium. See [Masses](#masses).
 - `from`: the height a solid level's masonry starts from.
 - `construction`: the construction kind of a solid level's masonry.
@@ -1084,6 +1085,7 @@ A file that matches the schema is then checked for consistency. A finding about 
 Identifiers and references:
 
 - An identifier used twice in the file, counting the identifiers of copies, or a level name used twice among a building and its wings.
+- Two levels with the same precinct name in the plot, or among a building and its wings. Each level's precinct name is its `as` value if present, otherwise its key.
 - A reference to a level, space, wall, mass, roof, division or type that does not exist, or that is held by another building or wing.
 - An edge number that the outline or path does not have: in `frontage`, in `edge`, or in the `edges` of a course or a parapet.
 - `inside` or `outside` given for a path, or `left` or `right` for an edge of a space.

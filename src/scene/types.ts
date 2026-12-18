@@ -24,6 +24,8 @@ interface Named {
 }
 
 export interface Figure extends Named {
+  /** The building whose frame or space places the figure, if any. */
+  owner?: Id;
   /** Where its foot is. */
   foot: Position;
   height: number;
@@ -47,7 +49,7 @@ export interface EyeCamera extends Named {
 
 /** The level a cut is made above. */
 export interface CutLevel {
-  /** The identifier of the plot, building or wing that holds the level. */
+  /** The building or wing that holds the level, or an empty string for a precinct level. */
   holder: Id;
   name: string;
   /** The level's height in the plot's z. */

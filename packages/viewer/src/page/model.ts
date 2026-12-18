@@ -30,6 +30,56 @@ export interface LoadedPiece {
   mesh: Mesh;
   /** The height of the piece's highest point in the plot's z. */
   top: number;
+  /** The height of the piece's lowest point in the plot's z. */
+  bottom: number;
+  owner: string | null;
+}
+
+type PieceRecord = [
+  string,
+  string,
+  string,
+  number,
+  number,
+  string | null | undefined,
+  (true | null)?,
+  (string | null)?,
+];
+
+/** Gives each owner its own indices and material, sharing the original vertex attributes. */
+function partition(
+  mesh: Mesh,
+  records: PieceRecord[],
+  ownerOf: (feature: string) => string | null,
+): { mesh: Mesh; records: PieceRecord[]; owner: string | null }[] {
+  const groups = new Map<string | null, PieceRecord[]>();
+  for (const record of records) {
+    const owner = ownerOf(record[7] ?? record[0]);
+    const group = groups.get(owner) ?? [];
+    group.push(record);
+    groups.set(owner, group);
+  }
+  const source = mesh.geometry.index as BufferAttribute;
+  mesh.geometry.setDrawRange(0, 0);
+  return [...groups].map(([owner, group]) => {
+    const indices: number[] = [];
+    const pieces = group.map((record): PieceRecord => {
+      const [, , , start, count] = record;
+      const at = indices.length;
+      for (let i = start; i < start + count; i++) indices.push(source.getX(i));
+      const piece: PieceRecord = [...record];
+      piece[3] = at;
+      return piece;
+    });
+    const geometry = new BufferGeometry();
+    for (const [name, attribute] of Object.entries(mesh.geometry.attributes)) {
+      geometry.setAttribute(name, attribute);
+    }
+    geometry.setIndex(indices);
+    const batch = new Mesh(geometry, (mesh.material as Material).clone());
+    mesh.add(batch);
+    return { mesh: batch, records: pieces, owner };
+  });
 }
 
 /**
@@ -40,6 +90,7 @@ export interface LoadedPiece {
 export class LoadedModel {
   readonly pieces: LoadedPiece[] = [];
   readonly meshes: Mesh[] = [];
+  readonly owners = new Map<Mesh, string | null>();
   /** For each mesh, its remnant. */
   readonly remnants = new Map<Mesh, Mesh>();
   readonly #indices = new Map<Mesh, ArrayLike<number>>();
@@ -48,29 +99,35 @@ export class LoadedModel {
   /** Terrain cuts follow the camera, so only the current cut for each mesh is kept. */
   readonly #terrainCuts = new Map<Mesh, PieceCuts>();
 
-  constructor(root: Object3D) {
-    root.updateMatrixWorld(true);
+  constructor(root: Object3D, ownerOf?: (feature: string) => string | null) {
+    const sources: { mesh: Mesh; records: PieceRecord[] }[] = [];
     root.traverse((object) => {
       const mesh = object as Mesh;
       const records = mesh.userData?.pieces;
       if (!mesh.isMesh || !Array.isArray(records)) return;
+      sources.push({ mesh, records });
+    });
+    const batches = sources.flatMap(({ mesh, records }) =>
+      ownerOf === undefined
+        ? [{ mesh, records, owner: null }]
+        : partition(mesh, records, ownerOf),
+    );
+    root.updateMatrixWorld(true);
+    for (const { mesh, records, owner } of batches) {
       const index = mesh.geometry.index as BufferAttribute;
       this.meshes.push(mesh);
+      this.owners.set(mesh, owner);
       this.#indices.set(mesh, index.array.slice());
       const position = mesh.geometry.getAttribute("position");
       const point = new Vector3();
-      for (const [feature, part, , start, count, kind] of records as [
-        string,
-        string,
-        string,
-        number,
-        number,
-        string | null | undefined,
-      ][]) {
+      for (const [feature, part, , start, count, kind] of records) {
         let top = Number.NEGATIVE_INFINITY;
+        let bottom = Number.POSITIVE_INFINITY;
         for (let i = start; i < start + count; i++) {
           point.fromBufferAttribute(position, index.getX(i));
-          top = Math.max(top, point.applyMatrix4(mesh.matrixWorld).y);
+          const height = point.applyMatrix4(mesh.matrixWorld).y;
+          top = Math.max(top, height);
+          bottom = Math.min(bottom, height);
         }
         this.pieces.push({
           feature,
@@ -80,9 +137,11 @@ export class LoadedModel {
           count,
           mesh,
           top,
+          bottom,
+          owner,
         });
       }
-    });
+    }
     for (const mesh of this.meshes) {
       const remnant = new Mesh(new BufferGeometry(), mesh.material);
       remnant.position.copy(mesh.position);
@@ -115,14 +174,16 @@ export class LoadedModel {
       const array = index.array as Uint32Array | Uint16Array;
       const source = this.#indices.get(mesh) as ArrayLike<number>;
       const kept = this.pieces.filter((p) => p.mesh === mesh && keep(p));
-      const wall = regions.length === 0 ? [] : kept.filter(cuts);
+      const wall = kept.filter((piece) =>
+        regions.some((region) => appliesTo(region, piece, cuts)),
+      );
       const ground = terrain.length === 0 ? [] : kept.filter(isTerrain);
       const key = `${number}|${regionsKey}|${wall.map((p) => this.pieces.indexOf(p)).join()}`;
       this.#terrainCuts.get(mesh)?.remnant.dispose();
       this.#terrainCuts.delete(mesh);
       let cut = ground.length === 0 ? this.#cuts.get(key) : undefined;
       if (cut === undefined) {
-        cut = cutPieces(mesh, source, wall, regions, ground, terrain);
+        cut = cutPieces(mesh, source, wall, regions, ground, terrain, cuts);
         if (ground.length === 0) this.#cuts.set(key, cut);
         else this.#terrainCuts.set(mesh, cut);
       }
@@ -182,15 +243,21 @@ export class LoadedModel {
   }
 
   /** The points, in the world, of the triangles of the pieces `keep` keeps. */
-  *points(keep: (piece: LoadedPiece) => boolean): Generator<Vector3> {
+  *points(
+    keep: (piece: LoadedPiece) => boolean,
+    ceiling: (owner: string | null) => number | undefined = () => undefined,
+  ): Generator<Vector3> {
     for (const piece of this.pieces) {
       if (!keep(piece)) continue;
       const source = this.#indices.get(piece.mesh) as ArrayLike<number>;
       const position = piece.mesh.geometry.getAttribute("position");
+      const top = ceiling(piece.owner);
       for (let i = piece.start; i < piece.start + piece.count; i++) {
-        yield new Vector3()
+        const point = new Vector3()
           .fromBufferAttribute(position, source[i] as number)
           .applyMatrix4(piece.mesh.matrixWorld);
+        if (top !== undefined) point.y = Math.min(point.y, top);
+        yield point;
       }
     }
   }
@@ -213,6 +280,14 @@ function isTerrain(piece: LoadedPiece): boolean {
   return piece.part === "ground" || piece.part === "earth";
 }
 
+function appliesTo(
+  region: Region,
+  piece: LoadedPiece,
+  cuts: (piece: LoadedPiece) => boolean,
+): boolean {
+  return region.features?.includes(piece.feature) ?? cuts(piece);
+}
+
 /** The triangles of some pieces of one mesh, as regions leave them. */
 interface PieceCuts {
   /** The corners of the triangles no region reaches. */
@@ -229,6 +304,7 @@ function cutPieces(
   regions: readonly Region[],
   terrain: readonly LoadedPiece[],
   sightlines: readonly Region[],
+  cuts: (piece: LoadedPiece) => boolean,
 ): PieceCuts {
   const left = new Remnant(mesh);
   const whole: number[] = [];
@@ -237,9 +313,13 @@ function cutPieces(
     [terrain, sightlines],
   ] as const) {
     for (const piece of picked) {
+      const relevant =
+        cut === regions
+          ? cut.filter((region) => appliesTo(region, piece, cuts))
+          : cut;
       for (let i = piece.start; i < piece.start + piece.count; i += 3) {
         const corners = [source[i], source[i + 1], source[i + 2]] as number[];
-        if (!left.cut(corners, cut)) whole.push(...corners);
+        if (!left.cut(corners, relevant)) whole.push(...corners);
       }
     }
   }
@@ -331,53 +411,66 @@ export const CAP_COLOUR = 0x3b3835;
  */
 export class Cut {
   readonly plane = new Plane(new Vector3(0, -1, 0), 0);
-  readonly #backs: Mesh[] = [];
-  readonly #materials = new Set<Material>();
+  readonly #planes = new Map<string | null, Plane>([[null, this.plane]]);
+  readonly #backs = new Map<Mesh, string | null>();
+  readonly #materials = new Map<Material, string | null>();
 
   constructor(model: LoadedModel) {
-    for (const mesh of [...model.meshes, ...model.remnants.values()]) {
-      const material = mesh.material as Material;
-      this.#materials.add(material);
-      if (material.transparent) continue;
-      const back = new Mesh(
-        mesh.geometry,
-        // The offset lets a front face that lies in the same plane as a back face show over it.
-        new MeshBasicMaterial({
-          color: CAP_COLOUR,
-          side: BackSide,
-          polygonOffset: true,
-          polygonOffsetFactor: 1,
-          polygonOffsetUnits: 1,
-        }),
-      );
-      back.visible = false;
-      mesh.add(back);
-      this.#backs.push(back);
-      this.#materials.add(back.material as Material);
+    for (const [original, remnant] of model.remnants) {
+      const owner = model.owners.get(original) ?? null;
+      for (const mesh of [original, remnant]) this.#add(mesh, owner);
     }
+  }
+
+  #add(mesh: Mesh, owner: string | null) {
+    const material = mesh.material as Material;
+    this.#materials.set(material, owner);
+    if (material.transparent) return;
+    const back = new Mesh(
+      mesh.geometry,
+      // The offset lets a front face that lies in the same plane as a back face show over it.
+      new MeshBasicMaterial({
+        color: CAP_COLOUR,
+        side: BackSide,
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
+      }),
+    );
+    back.visible = false;
+    mesh.add(back);
+    this.#backs.set(back, owner);
+    this.#materials.set(back.material as Material, owner);
   }
 
   /**
    * Cuts at a height in the world, or takes the cut away where the height is undefined, and draws
    * the backs of faces where it cuts or `open` says a view has hidden some walls.
    */
-  set(height: number | undefined, open: boolean) {
-    // Faces lying in the plane are clipped away whole, rather than in specks as rounding falls.
-    if (height !== undefined) this.plane.constant = height - CLEARANCE;
-    for (const back of this.#backs) {
+  set(
+    cut: number | undefined | ((owner: string | null) => number | undefined),
+    open: boolean,
+  ) {
+    const heightOf = typeof cut === "function" ? cut : () => cut;
+    for (const [back, owner] of this.#backs) {
       // A remnant's geometry is made anew each time the model is shown.
       back.geometry = (back.parent as Mesh).geometry;
-      back.visible = height !== undefined || open;
+      back.visible = heightOf(owner) !== undefined || open;
     }
-    for (const material of this.#materials) {
-      material.clippingPlanes = height === undefined ? null : [this.plane];
+    for (const [material, owner] of this.#materials) {
+      const height = heightOf(owner);
+      const plane = this.#planes.get(owner) ?? this.plane.clone();
+      this.#planes.set(owner, plane);
+      // Clip away faces lying in the plane whole, despite rounding.
+      if (height !== undefined) plane.constant = height - CLEARANCE;
+      material.clippingPlanes = height === undefined ? null : [plane];
       material.needsUpdate = true;
     }
   }
 
   /** Frees what the cut made. */
   dispose() {
-    for (const back of this.#backs) {
+    for (const back of this.#backs.keys()) {
       back.removeFromParent();
       (back.material as Material).dispose();
     }

@@ -915,6 +915,7 @@ interface MeshData {
 
 interface Piece {
   feature: string;
+  facingSpace?: string;
   part: string;
   kind?: string;
   fallback?: true;
@@ -934,6 +935,7 @@ interface Piece {
 A piece is a run of triangles in one material's buffer: `count` indices starting at `start` in `indices`. Every triangle is in exactly one piece.
 
 - `feature`: the identifier of the feature the piece belongs to. One feature may have several pieces, in several buffers.
+- `facingSpace`: on a wall between buildings, the identifier of the space the face looks into.
 - `part`: what the piece is. For a kind the look made, it is the placement's group. For the shell, it is one of the parts listed below.
 - `kind`: for a made kind, its full name.
 - `fallback`: present on a piece the builder makes in place of a missing placement kind. An ordinary shell face retained after a failed dressing keeps its ordinary attribution.

@@ -198,6 +198,7 @@ export function describeFaces(
         : markOf(context, opposite);
     const key = JSON.stringify([
       owner.feature,
+      owner.facingSpace,
       owner.side,
       owner.part,
       facing,

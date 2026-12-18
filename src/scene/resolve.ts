@@ -10,7 +10,12 @@ import type { Height, Id } from "../format/building.ts";
 import type * as File from "../format/scene.ts";
 import { pointOut } from "../model/frames.ts";
 import { pointer } from "../model/pointer.ts";
-import { allHolders, holderById, holderOf } from "../model/queries.ts";
+import {
+  allHolders,
+  holderById,
+  holderOf,
+  precinctLevels,
+} from "../model/queries.ts";
 import { distanceTo, placePoint } from "../model/region.ts";
 import { centroid, signedArea } from "../model/shape.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
@@ -192,12 +197,14 @@ class Placer {
   figure(id: Id, figure: File.Figure, path: string): Figure | undefined {
     const placed = this.#place(id, figure, path);
     if (placed === undefined) return undefined;
+    const owner = buildingOf(placed.holder);
     return {
       id,
       label: figure.name ?? id,
       foot: placed.foot,
       height: figure.height ?? FIGURE_HEIGHT,
       facing: turned(figure.facing ?? 0, placed.holder),
+      ...(owner === null ? {} : { owner }),
     };
   }
 
@@ -367,15 +374,23 @@ class Placer {
     return null;
   }
 
-  /** The level a cut is made above: of the building or its wings, or of the plot. */
+  /** The level a cut is made above: of the building or its wings, or of the precinct. */
   #cutLevel(
     id: Id,
     of: Building | undefined,
     name: string,
     path: string,
   ): CutLevel | undefined {
-    const holders =
-      of === undefined ? [this.#model.plot] : [of, ...of.wings.values()];
+    if (of === undefined) {
+      const local = this.#model.plot.levels.get(name);
+      const precinct = precinctLevels(this.#model);
+      const level =
+        precinct.find((level) => level.name === name) ??
+        precinct.find((level) => level.name === local?.as);
+      if (level !== undefined)
+        return { holder: "", name: level.name, height: level.height };
+    }
+    const holders = of === undefined ? [] : [of, ...of.wings.values()];
     for (const holder of holders) {
       const level = holder.levels.get(name);
       if (level !== undefined) {
@@ -386,7 +401,7 @@ class Placer {
         };
       }
     }
-    const subject = of === undefined ? "the plot" : `building "${of.id}"`;
+    const subject = of === undefined ? "the precinct" : `building "${of.id}"`;
     return this.#fail(
       id,
       pointer(path, "level"),

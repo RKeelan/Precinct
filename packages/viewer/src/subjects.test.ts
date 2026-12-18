@@ -4,13 +4,19 @@ import {
   type BuildingFile,
   build,
   checkBuilding,
+  model as m,
   parseBuilding,
   plainLook,
   resolve,
+  UnbuiltError,
   walls,
+  writeGltf,
 } from "precinct";
+import type { Material, Mesh } from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { aloneFile } from "./build.ts";
-import { hiddenBy } from "./page/cut.ts";
+import { type Choice, cutsOf, hiddenBy, levelKey } from "./page/cut.ts";
+import { Cut, LoadedModel } from "./page/model.ts";
 import { ownerOf, spaceSubjectOf, subjectOf } from "./subjects.ts";
 
 const examples = join(import.meta.dir, "..", "..", "..", "examples");
@@ -42,9 +48,15 @@ const hidden = (back: readonly [number, number]) =>
   hiddenBy(alone.edges, "house", back);
 
 describe("subjectOf", () => {
-  test("takes the whole precinct at the plot's levels", () => {
+  test("takes the whole precinct at its combined levels", () => {
     expect(precinct).toMatchObject({ id: null, label: "Precinct" });
-    expect(precinct.levels.map((l) => l.name)).toEqual(["street"]);
+    expect(precinct.levels.map((l) => l.name)).toEqual([
+      "basement",
+      "street",
+      "ground",
+      "first",
+      "eaves",
+    ]);
     expect(precinct.owners).toBeUndefined();
   });
 
@@ -88,6 +100,212 @@ describe("subjectOf", () => {
     expect(alone.slabTops.cellar).toBeCloseTo(0.2);
   });
 });
+
+const fixtureFiles = new Bun.Glob("**/*.building.json");
+const fixtures = [
+  examples,
+  join(examples, "..", "src", "test-fixtures"),
+].flatMap((cwd) => [...fixtureFiles.scanSync({ cwd, absolute: true })]);
+for (const path of fixtures) {
+  const file = (await Bun.file(path).json()) as BuildingFile;
+  test(`${file.id}: exported pieces and their back faces use their owner's plane`, async () => {
+    const model = modelOf(file);
+    let built: ReturnType<typeof build>;
+    try {
+      built = build(model, plainLook, "full");
+    } catch (error) {
+      // Files with unsupported construction still take part in the level checks.
+      if (error instanceof UnbuiltError) return;
+      throw error;
+    }
+    const subject = subjectOf(
+      model,
+      null,
+      walls.deriveWalls(model).walls,
+      built.pieces,
+    );
+    // Parse the real export without textures so GLTFLoader needs no browser image APIs.
+    const materials = Object.fromEntries(
+      Object.entries(built.materials).map(
+        ([name, { texture: _, ...material }]) => [name, material],
+      ),
+    );
+    const glb = await writeGltf({ ...built, materials });
+    const { scene } = await new GLTFLoader().parseAsync(
+      Uint8Array.from(glb).buffer,
+      "",
+    );
+    const loaded = new LoadedModel(
+      scene,
+      (feature) => subject.precinct?.owners[feature] ?? null,
+    );
+    const cut = new Cut(loaded);
+    const heightOf = (owner: string | null) => (owner === null ? 0 : 5);
+    cut.set(heightOf, false);
+    const counts = (
+      pieces: readonly { feature: string; part: string; count: number }[],
+      owner: (index: number) => string | null,
+    ) => {
+      const sums = new Map<string, number>();
+      pieces.forEach(({ feature, part, count }, index) => {
+        const key = JSON.stringify([feature, part, owner(index)]);
+        sums.set(key, (sums.get(key) ?? 0) + count);
+      });
+      return sums;
+    };
+    expect(
+      counts(loaded.pieces, (i) => loaded.pieces[i]?.owner ?? null),
+    ).toEqual(
+      counts(built.pieces, (i) => {
+        const piece = built.pieces[i];
+        if (piece === undefined) throw new Error("Missing exported piece");
+        return ownerOf(model, piece.facingSpace ?? piece.feature);
+      }),
+    );
+    for (const piece of loaded.pieces) {
+      const plane = (piece.mesh.material as Material).clippingPlanes?.[0];
+      expect(plane?.constant).toBeCloseTo(heightOf(piece.owner));
+      const remnant = loaded.remnants.get(piece.mesh);
+      if (remnant === undefined) throw new Error("Missing remnant");
+      for (const surface of [piece.mesh, remnant]) {
+        const material = surface.material as Material;
+        expect(material.clippingPlanes?.[0]).toBe(plane);
+        if (!material.transparent) {
+          const back = surface.children[0] as Mesh;
+          expect((back.material as Material).clippingPlanes?.[0]).toBe(plane);
+        }
+      }
+    }
+    cut.dispose();
+    loaded.dispose();
+  });
+
+  test(`${file.id}: precinct names and planes follow all local heights`, () => {
+    const model = modelOf({
+      ...file,
+      plot: { ...file.plot, levels: { ...file.plot.levels, "cut-shared": 15 } },
+      buildings: {
+        ...file.buildings,
+        "cut-low": {
+          origin: [0, 0],
+          levels: { "cut-shared": 10, "cut-tie": 10, "cut-upper": 12 },
+        },
+        "cut-high": {
+          origin: [0, 0],
+          datum: 2,
+          levels: { "cut-local": { as: "cut-shared", height: 9 } },
+        },
+        "cut-fallback": {
+          origin: [0, 0],
+          levels: { "cut-base": 9, "cut-next": 13 },
+        },
+        "cut-above": { origin: [0, 0], levels: { "cut-above-base": 14 } },
+        "cut-equal": { origin: [0, 0], levels: { "cut-equal-base": 10 } },
+        "cut-empty": { origin: [0, 0] },
+      },
+    });
+    const subject = subjectOf(model, null, walls.deriveWalls(model).walls);
+    const expected = new Map<string, number>();
+    const choice: Choice = {
+      view: "cutaway",
+      subject: null,
+      level: "/cut-shared",
+      cut: 0.5,
+    };
+    for (const holder of m.allHolders(model)) {
+      for (const local of holder.levels.values()) {
+        const name = local.as ?? local.name;
+        const height = m.heightToPlot(holder, local.height);
+        expected.set(name, Math.min(height, expected.get(name) ?? Infinity));
+        const owner =
+          holder.sort === "plot"
+            ? null
+            : holder.sort === "wing"
+              ? (holder as m.Wing).building
+              : holder.id;
+        if (owner !== null)
+          expect(
+            cutsOf({ ...choice, level: `/${name}` }, subject)(owner),
+          ).toBeCloseTo(height + 0.5);
+      }
+    }
+    expect(subject.levels.map((level) => [level.name, level.height])).toEqual(
+      [...expected].sort(([a, x], [b, y]) => x - y || (a < b ? -1 : 1)),
+    );
+    expect(subject.levels.map(levelKey)).not.toContain("/cut-local");
+    const cut = cutsOf(choice, subject);
+    expect(cut("cut-low")).toBe(10.5);
+    expect(cut("cut-high")).toBe(11.5);
+    expect(cut("cut-fallback")).toBe(9.5);
+    expect(cut("cut-equal")).toBe(10.5);
+    expect(cut("cut-above")).toBe(cut(null));
+    expect(cut("cut-empty")).toBe(cut(null));
+    expect(cutsOf({ ...choice, cut: null }, subject)("cut-high")).toBe(12.2);
+    const quarters = cutsOf(
+      { ...choice, view: "three-quarters", cut: null },
+      subject,
+    );
+    expect(quarters("cut-low")).toBe(12);
+    expect(quarters("cut-fallback")).toBe(13);
+    expect(quarters("cut-high")).toBeUndefined();
+    expect(quarters("cut-above")).toBe(quarters(null));
+    expect(
+      cutsOf({ ...choice, view: "whole" }, subject)("cut-above"),
+    ).toBeUndefined();
+    for (const level of subject.levels) {
+      for (const view of ["cutaway", "three-quarters"] as const) {
+        for (const offset of [null, 0.5, 3]) {
+          const plane = cutsOf(
+            { ...choice, view, cut: offset, level: levelKey(level) },
+            subject,
+          );
+          for (const owner of model.buildings.keys()) {
+            const height = plane(owner);
+            if (height !== undefined)
+              expect(plane(null) ?? Infinity).toBeLessThanOrEqual(height);
+            const qualifies = subject.precinct?.levels.some((local) =>
+              local.heights.some(
+                (entry) =>
+                  entry.owner === owner &&
+                  (local.name === level.name || entry.height <= level.height),
+              ),
+            );
+            if (!qualifies) expect(height).toBe(plane(null));
+          }
+        }
+      }
+    }
+  });
+
+  test(`${file.id}: precinct aliases must be unique within each cut group`, () => {
+    const duplicate = { height: 3, as: "cut-base" };
+    const changed: BuildingFile = {
+      ...file,
+      plot: {
+        ...file.plot,
+        levels: { ...file.plot.levels, "cut-base": 1, "cut-other": duplicate },
+      },
+      buildings: {
+        ...file.buildings,
+        "cut-building": {
+          origin: [0, 0],
+          levels: { "cut-base": 1 },
+          wings: {
+            "cut-wing": { origin: [0, 0], levels: { "cut-other": duplicate } },
+          },
+        },
+      },
+    };
+    expect(
+      checkBuilding(JSON.stringify(changed))
+        .filter((finding) => finding.message.includes("both map"))
+        .map((finding) => finding.path),
+    ).toEqual([
+      "/plot/levels/cut-other/as",
+      "/buildings/cut-building/wings/cut-wing/levels/cut-other/as",
+    ]);
+  });
+}
 
 describe("the entrances a walk starts at", () => {
   test("are a building's own, at the centre of the hole's sill, facing out through the front", () => {
@@ -136,7 +354,7 @@ describe("the walls a subject may hide", () => {
   });
 
   test("hide a fixture placed on the far side of a hidden wall", () => {
-    const fire = (houseFile.buildings?.house?.fixtures ?? {})["kitchen-fire"];
+    const fire = houseFile.buildings?.house?.fixtures?.["kitchen-fire"];
     const withBench: BuildingFile = {
       ...houseFile,
       plot: {

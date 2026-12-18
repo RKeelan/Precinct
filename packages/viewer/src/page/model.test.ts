@@ -9,6 +9,7 @@ import {
   MeshStandardMaterial,
 } from "three";
 import { Cut, LoadedModel } from "./model.ts";
+import { hiddenBy } from "./cut.ts";
 
 /**
  * A model of one mesh with two pieces, as GLTFLoader gives Precinct's glTF file: a floor of two
@@ -97,6 +98,47 @@ describe("LoadedModel", () => {
 });
 
 describe("LoadedModel's regions", () => {
+  test("keeps the wall below a neighbour's cut when hiding the exposed part above it", () => {
+    for (const neighbour of [0, 1.5, 2, 3.5, 5]) {
+      const { model, mesh } = loaded();
+      const hidden = hiddenBy(
+        [
+          {
+            features: ["hall:0"],
+            normal: [0, -1],
+            owner: "hall",
+            far: "neighbour",
+            base: 0,
+            top: 5,
+          },
+        ],
+        null,
+        [0, -1],
+        (owner) => (owner === "neighbour" ? neighbour : undefined),
+      );
+      model.show(() => true, hidden.regions);
+      const remnant = model.remnants.get(mesh) as Mesh;
+      const position = remnant.geometry.getAttribute("position");
+      if (neighbour < 1) {
+        expect(mesh.geometry.drawRange.count).toBe(6);
+        expect(remnant.visible).toBe(false);
+      } else if (neighbour < 4) {
+        expect(mesh.geometry.drawRange.count).toBe(6);
+        expect(remnant.visible).toBe(true);
+        const top = Math.max(
+          ...Array.from(
+            { length: position.count },
+            (_, i) => position.getY(i) + mesh.position.y,
+          ),
+        );
+        expect(top).toBeCloseTo(neighbour);
+      } else {
+        expect(mesh.geometry.drawRange.count).toBe(9);
+        expect(remnant.visible).toBe(false);
+      }
+      model.dispose();
+    }
+  });
   test("cuts away what lies within a region of the pieces it picks, keeping the rest", () => {
     const { model, mesh } = loaded();
     const remnant = model.remnants.get(mesh) as Mesh;
@@ -210,6 +252,64 @@ describe("LoadedModel's regions", () => {
 });
 
 describe("Cut", () => {
+  test("partitions a shared material by owner and keeps each remnant and back on its owner's plane", () => {
+    const { root, mesh, model: original } = loaded();
+    const heights = new Map([
+      ["hall", 2],
+      ["hall:0", 3],
+    ]);
+    const model = new LoadedModel(root, (feature) => feature);
+    const cut = new Cut(model);
+    expect(mesh.geometry.drawRange.count).toBe(0);
+    expect([...model.points(() => true)]).toEqual([
+      ...original.points(() => true),
+    ]);
+    model.show(
+      () => true,
+      [
+        {
+          plan: [
+            [0.5, -2],
+            [2, -2],
+            [2, 2],
+            [0.5, 2],
+          ],
+        },
+      ],
+      () => true,
+    );
+    cut.set((owner) => heights.get(owner ?? ""), true);
+    const planes = new Set();
+    for (const piece of model.pieces) {
+      const remnant = model.remnants.get(piece.mesh) as Mesh;
+      const plane = (piece.mesh.material as Material).clippingPlanes?.[0];
+      planes.add(plane);
+      expect(plane?.constant).toBeCloseTo(heights.get(piece.feature) as number);
+      expect(remnant.visible).toBe(true);
+      for (const surface of [piece.mesh, remnant]) {
+        const back = surface.children[0] as Mesh;
+        expect(back.visible).toBe(true);
+        expect(back.geometry).toBe(surface.geometry);
+        expect((surface.material as Material).clippingPlanes?.[0]).toBe(plane);
+        expect((back.material as Material).clippingPlanes?.[0]).toBe(plane);
+      }
+    }
+    expect(planes.size).toBe(2);
+    expect(
+      [
+        ...model.points(
+          () => true,
+          (owner) => heights.get(owner ?? ""),
+        ),
+      ].map((point) => point.y),
+    ).toContain(3);
+    cut.set(undefined, false);
+    for (const mesh of model.meshes) {
+      expect((mesh.material as Material).clippingPlanes).toBeNull();
+      expect(mesh.children[0]?.visible).toBe(false);
+    }
+  });
+
   test("clips every material at the plane, just below its height, and draws the backs of faces", () => {
     const { model, mesh } = loaded();
     const cut = new Cut(model);

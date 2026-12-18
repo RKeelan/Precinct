@@ -16,6 +16,8 @@ export interface Vertex {
 export type Region = {
   /** The prism's convex outline in plan, anticlockwise. */
   plan: readonly (readonly [number, number])[];
+  /** Feature IDs to which this region applies, regardless of their position in plan. */
+  features?: readonly string[];
   /** Absent where the region has no top. */
   top?: number;
 } & (

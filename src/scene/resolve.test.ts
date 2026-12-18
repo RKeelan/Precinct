@@ -106,6 +106,7 @@ describe("a figure", () => {
       label: "it",
       height: 1.7,
       facing: 90,
+      owner: "house",
     });
   });
 
@@ -312,8 +313,12 @@ describe("a camera", () => {
       camera({ view: "cutaway", level: "terrace", facing: 0 }),
     ).toMatchObject({
       of: null,
-      level: { holder: "test", name: "terrace", height: 0.3 },
+      level: { holder: "", name: "terrace", height: 0.3 },
       facing: 0,
+    });
+    expect(camera({ view: "cutaway", level: "stage" })).toMatchObject({
+      of: null,
+      level: { holder: "", name: "stage", height: 0.9 },
     });
   });
 
@@ -336,7 +341,7 @@ describe("a camera", () => {
       }),
     ).toMatchObject({
       of: null,
-      level: { holder: "test" },
+      level: { holder: "", name: "yard" },
       cut: 2,
       facing: 10,
       pitch: -30,
@@ -409,8 +414,8 @@ describe("a camera that cannot be placed", () => {
     expect(one({ view: "cutaway", of: "house", level: "yard" })).toEqual([
       '/cameras/it/level: unknown level "yard" of building "house"',
     ]);
-    expect(one({ view: "three-quarters", level: "ground" })).toEqual([
-      '/cameras/it/level: unknown level "ground" of the plot',
+    expect(one({ view: "three-quarters", level: "missing" })).toEqual([
+      '/cameras/it/level: unknown level "missing" of the precinct',
     ]);
   });
 

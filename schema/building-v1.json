@@ -390,6 +390,7 @@
           "additionalProperties": false,
           "properties": {
             "name": { "type": "string" },
+            "as": { "$ref": "#/$defs/id" },
             "height": { "type": "number" },
             "solid": { "type": "boolean" },
             "from": { "$ref": "#/$defs/height" },

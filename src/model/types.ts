@@ -103,6 +103,7 @@ export interface Defaults {
 }
 
 export interface Level {
+  as?: string;
   name: string;
   /** The identifier of the plot, building or wing that holds the level. */
   holder: Id;

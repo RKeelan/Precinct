@@ -34,6 +34,7 @@ export {
   holderById,
   holderOf,
   isBuilt,
+  precinctLevels,
   spaceById,
   toPlot,
 } from "./queries.ts";

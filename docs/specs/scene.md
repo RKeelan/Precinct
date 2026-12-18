@@ -167,13 +167,13 @@ The camera's line of sight passes through the centre of the bounds. The image is
 
 A cut removes the upper part of a subject at a horizontal plane. Walls, and whatever else stands through the plane, are cut off at it. A ceiling, a floor slab or a roof that reaches the plane or lies above it is removed whole, so a floor whose top is at the plane is not drawn. A figure whose foot is below the plane is drawn whole.
 
-- `level`: the level the cut is made above. With `of`, it is a level of the building or of one of its wings. Without `of`, it is a level of the plot, and the plane cuts every building at that height of the plot.
+- `level`: the level the cut is made above. With `of`, use a level key of the building or one of its wings. Without `of`, use a precinct level name. A plot level key with an alias also works if no precinct level has that key as its name.
 - `cut`: the height of the plane above the level.
 
 Without `cut`, the plane depends on the view:
 
 - In a `cutaway`, it is 1.2 above the level.
-- In a `three-quarters` view, it is at the next level up: the lowest level higher than `level`, among those of the building and its wings, or of the plot without `of`. The walls of the storey are then drawn to their full height, without the floor over them. Where no level is higher, the subject is not cut.
+- In a `three-quarters` view, each plane is at the next level above its base. The walls of the storey are then drawn to their full height, without the floor over them. Where no level is higher, that part of the subject is uncut. See [The viewer and the stills command](../Design.md#the-viewer-and-the-stills-command) for how a precinct cut chooses its bases.
 
 What a cut shows follows from the plane alone. Every space with a floor below the plane is seen from above, whichever level it belongs to, wherever nothing left below the plane covers it.
 
@@ -215,13 +215,13 @@ A `three-quarters` camera looks down at its subject from one side, with the wall
 The walls that may be hidden stand on the edges of spaces:
 
 - For a space, every edge of its outline.
-- For a building or the precinct, every stretch of an edge of a roofed space that has no roofed space of the subject on its far side. A wall between two rooms is never hidden, and neither is a free-standing wall.
+- For a building or the precinct, the part of each stretch of an edge of a roofed space where there is no roofed space of the subject on its far side. In a precinct cut this includes the part above the far side's cut plane. Free-standing walls stay visible.
 
 An edge is hidden when the camera is on its outer side: when its outward normal and the direction in plan from the subject back towards the camera, which is `facing` turned by 180, are less than 90 degrees apart. A curved edge is taken by the normal of its chord, and a circle's edge is never hidden. On a rectangle this hides one wall when the camera looks square at it and two otherwise.
 
 Nothing that stands on a hidden edge is drawn, through the whole height that is drawn: not its wall or arcade, nor the openings, supports, courses and fixtures placed on it.
 
-In a cut three-quarters view, each drawn floor below ground defines a volume over its footprint, from the floor up to the lower of the ground surface and the cut plane. That volume is swept towards the camera along its sightlines. The earth and ground surface inside the sweep are removed. Outside the sweep the usual cut plane still applies. Walls, slabs and other floors still cover whatever lies behind them.
+In a cutaway or cut three-quarters view, each drawn floor below ground defines a volume over its footprint, from the floor up to the lower of the ground surface and the cut plane. That volume is swept towards the camera along its sightlines. The earth and ground surface inside the sweep are removed. Outside the sweep the usual cut plane still applies. Walls, slabs and other floors still cover whatever lies behind them.
 
 ```json
 { "view": "three-quarters", "of": "chapel", "level": "floor", "cut": 2.8, "facing": 135, "pitch": -40 }

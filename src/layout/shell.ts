@@ -24,6 +24,7 @@ export interface Owner {
   side: Side;
   wallPart?: WallPart;
   wallFace?: number;
+  facingSpace?: string;
 }
 
 /** How a point on a face is given its texture coordinates, in metres. */
@@ -44,6 +45,7 @@ interface Group {
     start: number;
     wallPart: WallPart | undefined;
     wallFace: number | undefined;
+    facingSpace: string | undefined;
   }[];
 }
 
@@ -94,12 +96,14 @@ export class Shell {
       if (
         last === undefined ||
         last.wallPart !== owner.wallPart ||
-        last.wallFace !== owner.wallFace
+        last.wallFace !== owner.wallFace ||
+        last.facingSpace !== owner.facingSpace
       ) {
         runs.push({
           start: mesh.indices.length,
           wallPart: owner.wallPart,
           wallFace: owner.wallFace,
+          facingSpace: owner.facingSpace,
         });
       }
       const corners = facing > 0 ? [a, b, c] : [a, c, b];
@@ -178,6 +182,9 @@ export class Shell {
           start: start + run.start,
           count: (runs[i + 1]?.start ?? mesh.indices.length) - run.start,
           ...(run.wallPart === undefined ? {} : { wallPart: run.wallPart }),
+          ...(run.facingSpace === undefined
+            ? {}
+            : { facingSpace: run.facingSpace }),
         });
       }
     }

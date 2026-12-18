@@ -29,15 +29,14 @@ import {
 import {
   type Choice,
   cutByRegions,
+  cutsOf,
   defaultCut,
   defaultLevel,
-  drawsFeature,
   drawsPiece,
   type Hidden,
   hiddenBy,
   levelKey,
   modelKey,
-  planeOf,
   removedByCut,
   settle,
   type View,
@@ -143,6 +142,7 @@ interface Shown {
   model: LoadedModel;
   cut: Cut;
   subject: Subject;
+  heightOf: ReturnType<typeof cutsOf>;
 }
 
 let shown: Shown | undefined;
@@ -295,17 +295,14 @@ function chosenSubject(): Subject | undefined {
   return allSubjects().find((s) => s.id === choice.subject);
 }
 
-function plane(at: Shown): number | undefined {
-  return planeOf(choice, at.subject);
-}
-
 /** Whether the view draws a piece, before any wall is hidden. */
 function inView(at: Shown, piece: LoadedPiece): boolean {
   if (!drawsPiece(at.subject, piece)) return false;
-  const height = plane(at);
+  const height = at.heightOf(piece.owner);
   return (
     height === undefined ||
-    !removedByCut(piece, piece.top, height, at.subject.slabTops)
+    ((at.subject.precinct === undefined || piece.bottom < height - 0.001) &&
+      !removedByCut(piece, piece.top, height, at.subject.slabTops))
   );
 }
 
@@ -316,14 +313,23 @@ function show(at: Shown) {
     at.cut.set(undefined, false);
     return;
   }
-  const height = plane(at);
   at.model.show(
     (piece) => inView(at, piece) && !hidden.features.has(piece.feature),
     hidden.regions,
     cutByRegions,
-    height === undefined ? undefined : towards,
+    at.model.meshes.some(
+      (mesh) =>
+        typeof at.heightOf(at.model.owners.get(mesh) ?? null) === "number",
+    )
+      ? choice.view === "cutaway"
+        ? [0, 0, 1]
+        : towards
+      : undefined,
   );
-  at.cut.set(height, hidden.features.size > 0);
+  at.cut.set(
+    at.heightOf,
+    hidden.features.size > 0 || hidden.regions.length > 0,
+  );
 }
 
 /** Sets the hidden walls and sightlines as the three-quarters camera now stands. */
@@ -344,10 +350,12 @@ function hideNearest(redraw = true) {
   towards = direction;
   const [x, y] = direction;
   const length = Math.hypot(x, y) || 1;
-  const next = hiddenBy(at.subject.edges, at.subject.id, [
-    x / length,
-    y / length,
-  ]);
+  const next = hiddenBy(
+    at.subject.edges,
+    at.subject.id,
+    [x / length, y / length],
+    at.subject.precinct === undefined ? undefined : at.heightOf,
+  );
   hidden = next;
   if (redraw) show(at);
 }
@@ -356,7 +364,13 @@ function hideNearest(redraw = true) {
 function ownPoints(at: Shown) {
   return at.model.points(
     (piece) => inView(at, piece) && piece.feature !== at.subject.plot,
+    at.subject.precinct === undefined ? undefined : at.heightOf,
   );
+}
+
+/** The limit for bounds that use a single uniform plane. */
+function boundsTop(at: Shown) {
+  return at.subject.precinct === undefined ? at.heightOf(null) : undefined;
 }
 
 /**
@@ -364,9 +378,13 @@ function ownPoints(at: Shown) {
  * cut. A walk and a free view are not cut.
  */
 function showFigures(at: Shown) {
-  const height = plane(at);
-  const bounds = boxOf(ownPoints(at), at.subject.rotation, height);
-  shades.show((figure) => drawsFigure(figure, bounds, height));
+  const bounds = boxOf(ownPoints(at), at.subject.rotation, boundsTop(at));
+  shades.show((figure) => {
+    const owner =
+      at.subject.precinct === undefined ? null : (figure.owner ?? null);
+    const height = at.heightOf(owner);
+    return drawsFigure(figure, bounds, height);
+  });
 }
 
 /**
@@ -375,7 +393,7 @@ function showFigures(at: Shown) {
 function frame() {
   if (shown === undefined || choice.view === "walk") return;
   const at = shown;
-  const corners = boundsOf(ownPoints(at), at.subject.rotation, plane(at));
+  const corners = boundsOf(ownPoints(at), at.subject.rotation, boundsTop(at));
   if (corners === undefined) {
     if (choice.view === "free" && saved?.free !== undefined) {
       orbitView.frame("free", [], at.subject.rotation, aspect(), 0, saved);
@@ -418,6 +436,7 @@ function apply(reframe: boolean) {
   showControls();
   if (shown === undefined) return;
   const at = shown;
+  at.heightOf = cutsOf(choice, at.subject);
   hidden = nothingHidden();
   towards = undefined;
   if (choice.view === "walk") {
@@ -531,8 +550,7 @@ function startAgain(at: Shown) {
   const own = boundsOf(
     at.model.points(
       (piece) =>
-        drawsFeature(at.subject, piece.feature) &&
-        piece.feature !== at.subject.plot,
+        drawsPiece(at.subject, piece) && piece.feature !== at.subject.plot,
     ),
     at.subject.rotation,
   );
@@ -542,9 +560,18 @@ function startAgain(at: Shown) {
   // The bounds' diagonal in plan, from the lowest corner to its opposite on the same height.
   const across =
     own === undefined ? 0 : (own[0] as Vector3).distanceTo(own[6] as Vector3);
+  const plotFloors = at.subject.precinct?.levels
+    .flatMap(({ heights }) =>
+      heights.filter(({ owner }) => owner === null).map(({ height }) => height),
+    )
+    .sort((a, b) => a - b);
+  const floor =
+    plotFloors === undefined
+      ? defaultLevel(at.subject)?.height
+      : (plotFloors.find((height) => height >= -0.001) ?? plotFloors[0]);
   const start = startOf(at.subject.entrances, walking.world, {
     centre: [x, y],
-    floor: defaultLevel(at.subject)?.height ?? 0,
+    floor: floor ?? 0,
     rotation: at.subject.rotation,
     reach: across + START,
   });
@@ -805,16 +832,25 @@ function showControls() {
     return;
   }
   // The slider reaches from just above the level to the top of the subject.
-  let top = level.height;
+  const baseOf = cutsOf({ ...choice, cut: 0 }, subject);
+  let rise = 0;
   for (const piece of shown?.model.pieces ?? []) {
-    if (drawsFeature(subject, piece.feature)) top = Math.max(top, piece.top);
+    const base = baseOf(piece.owner);
+    if (typeof base === "number" && drawsPiece(subject, piece)) {
+      rise = Math.max(rise, piece.top - base);
+    }
   }
-  cutRange.max = String(
-    Math.max(0.05, Math.ceil((top - level.height) * 20) / 20),
-  );
+  cutRange.max = String(Math.max(0.05, Math.ceil(rise * 20) / 20));
   const cut = choice.cut ?? defaultCut(choice.view, subject, level);
   cutRange.value = String(cut ?? cutRange.max);
-  cutValue.textContent = cut === undefined ? "None" : `${cut.toFixed(2)} m`;
+  cutValue.textContent =
+    choice.cut === null &&
+    subject.precinct !== undefined &&
+    choice.view === "three-quarters"
+      ? "Auto"
+      : cut === undefined
+        ? "None"
+        : `${cut.toFixed(2)} m`;
 }
 
 /** Lists the scene's saved cameras, showing the one taken up, if any. */
@@ -991,8 +1027,26 @@ async function load(id: string, key: string) {
   clearModel();
   walking = previousWalk;
   scene.add(root);
-  const model = new LoadedModel(root);
-  shown = { id, key, root, model, cut: new Cut(model), subject };
+  const owners =
+    key === ""
+      ? report.subjects?.find((s) => s.id === null)?.precinct?.owners
+      : undefined;
+  const model = new LoadedModel(
+    root,
+    owners === undefined
+      ? undefined
+      : (feature) =>
+          Object.hasOwn(owners, feature) ? (owners[feature] ?? null) : null,
+  );
+  shown = {
+    id,
+    key,
+    root,
+    model,
+    cut: new Cut(model),
+    subject,
+    heightOf: cutsOf(choice, subject),
+  };
   apply(true);
   showPanel();
 }
