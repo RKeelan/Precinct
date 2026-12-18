@@ -1,0 +1,11 @@
+or {
+    `Bun.CryptoHasher`,
+    `Bun.hash($value)`,
+    `createHash($algorithm)`,
+    `crypto.subtle.digest($args)`
+} as $hash where {
+    register_diagnostic(
+        span = $hash,
+        message = "Use a golden digest helper with an explicit normalisation policy."
+    )
+}

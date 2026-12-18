@@ -1,3 +1,4 @@
+import { copyPlacement } from "./placement.ts";
 /** The plain look's opening kinds, which fill holes, and its shaft kinds, which fill shafts. */
 
 import type {
@@ -220,7 +221,8 @@ function filling(
   full: (p: OpeningPlacement, sink: Sink, context: Context) => void,
 ): Kind<OpeningPlacement> {
   return {
-    make(p, context) {
+    make(input, context) {
+      const p = copyPlacement(input);
       if (context.lod === "reduced") {
         panel(p, context, name);
         return;
@@ -266,7 +268,8 @@ const gate = filling("timber", (p, sink) => {
 });
 
 const window: Kind<OpeningPlacement> = {
-  make(p, context) {
+  make(input, context) {
+    const p = copyPlacement(input);
     const pane = p.variant === "shuttered" ? "door" : "glass";
     if (context.lod === "reduced") {
       panel(p, context, pane, pane === "glass" ? "glazing" : pane);
@@ -349,13 +352,15 @@ function lining(p: OpeningPlacement, name: string, buffers: Context["inside"]) {
 }
 
 const niche: Kind<OpeningPlacement> = {
-  make(p, _context, buffers) {
+  make(input, _context, buffers) {
+    const p = copyPlacement(input);
     lining(p, "plaster", buffers);
   },
 };
 
 const fireplace: Kind<OpeningPlacement> = {
-  make(p, context, buffers) {
+  make(input, context, buffers) {
+    const p = copyPlacement(input);
     lining(p, "soot", buffers);
     if (context.lod === "reduced") return;
     const { filling: profile, depth } = p.hole;
@@ -406,14 +411,16 @@ function shaftSlab(p: ShaftPlacement, sink: Sink, thickness: number): void {
 }
 
 const hatch: Kind<ShaftPlacement> = {
-  make(p, context) {
+  make(input, context) {
+    const p = copyPlacement(input);
     shaftSlab(p, shaftSink(p, context, "timber"), 0.06);
   },
 };
 
 /** A grid of bars at full detail, and at reduced detail an iron slab, which closes the shaft. */
 const shaftGrille: Kind<ShaftPlacement> = {
-  make(p, context) {
+  make(input, context) {
+    const p = copyPlacement(input);
     const sink = shaftSink(p, context, "iron");
     if (context.lod === "reduced") {
       shaftSlab(p, sink, 0.04);

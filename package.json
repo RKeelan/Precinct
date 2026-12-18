@@ -37,6 +37,7 @@
     "packages/*"
   ],
   "scripts": {
+    "baselines": "bun scripts/update-shell-baselines.ts",
     "generate": "bun scripts/generate-validators.ts",
     "build": "bun scripts/build.ts",
     "check": "bun run generate && bun check --no-script && bun check --no-script -p packages/viewer",

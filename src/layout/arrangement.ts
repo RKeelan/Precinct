@@ -9,7 +9,7 @@
  * cleanly.
  */
 
-import type { Point } from "../model/vector.ts";
+import { add, cross, dot, type Point, scale, sub } from "../model/vector.ts";
 import earcut from "earcut";
 
 /** The distance within which points are one. */
@@ -18,6 +18,64 @@ export const SNAP = 1e-6;
 /** A polygon: its points in order, without the first repeated at the end. */
 export type Ring = Point[];
 
+declare const sample: unique symbol;
+/** An interior point selected from an arrangement cell. */
+export type RegionSample = Point & { readonly [sample]: true };
+
+/** Stations where a line with unit direction meets the region boundaries. */
+export function boundaryStations(
+  origin: Point,
+  axis: Point,
+  rings: Ring[],
+): number[] {
+  const stations: number[] = [];
+  for (const ring of rings)
+    for (const [i, a] of ring.entries()) {
+      const b = ring[(i + 1) % ring.length] as Point;
+      const p = sub(a, origin);
+      const q = sub(b, origin);
+      const da = cross(axis, p);
+      const db = cross(axis, q);
+      if (Math.abs(da) <= SNAP) stations.push(dot(p, axis));
+      if (Math.abs(db) <= SNAP) stations.push(dot(q, axis));
+      if (da * db < 0)
+        stations.push(dot(add(p, scale(sub(q, p), da / (da - db))), axis));
+    }
+  return stations;
+}
+
+/** A station in the first open interval on the positive side of the origin. */
+export function adjacentStation(stations: readonly number[]): number {
+  let next = Infinity;
+  for (const at of stations) if (at > SNAP && at < next) next = at;
+  // With no further boundary the interval extends to infinity.
+  return Number.isFinite(next) ? next / 2 : 1;
+}
+
+/** Find a point beside a boundary, using the next boundary on the ray. */
+export function pointBeside(origin: Point, axis: Point, rings: Ring[]): Point {
+  return add(
+    origin,
+    scale(axis, adjacentStation(boundaryStations(origin, axis, rings))),
+  );
+}
+
+/** Look up the bounded arrangement cell on the right of a directed edge. */
+export function adjoiningCells(faces: Face[]) {
+  const left = new Map<Point, Map<Point, Face>>();
+  for (const face of faces) {
+    for (const ring of [face.outer, ...face.holes]) {
+      for (const [i, a] of ring.entries()) {
+        const b = ring[(i + 1) % ring.length] as Point;
+        const ends = left.get(a) ?? new Map<Point, Face>();
+        ends.set(b, face);
+        left.set(a, ends);
+      }
+    }
+  }
+  return (a: Point, b: Point) => left.get(b)?.get(a);
+}
+
 /** One face of an arrangement: an outer ring, anticlockwise, and its holes, clockwise. */
 export interface Face {
   outer: Ring;
@@ -25,7 +83,7 @@ export interface Face {
   /** The face as triangles, each anticlockwise. */
   triangles: [Point, Point, Point][];
   /** A point inside the face, away from its edges. */
-  sample: Point;
+  sample: RegionSample;
   /** The area within the outer ring, holes included. */
   area: number;
 }
@@ -59,7 +117,7 @@ export function triangulate(outer: Point[], holes: Point[][] = []): number[] {
 }
 
 /** Twice the signed area of a ring: positive where it runs anticlockwise. */
-export function ringArea(ring: readonly Point[]): number {
+export function ringArea(ring: readonly (readonly [...Point])[]): number {
   let sum = 0;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const a = ring[j] as Point;
@@ -70,7 +128,10 @@ export function ringArea(ring: readonly Point[]): number {
 }
 
 /** Whether a point lies inside a ring, by the crossing rule. A point on its edge may go either way. */
-export function inRing(p: Point, ring: readonly Point[]): boolean {
+export function inRing(
+  p: Point,
+  ring: readonly (readonly [...Point])[],
+): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const a = ring[i] as Point;
@@ -88,17 +149,24 @@ export function inRing(p: Point, ring: readonly Point[]): boolean {
 /** Whether a point lies inside a face: in its outer ring and in none of its holes. */
 export function inFace(
   p: Point,
-  face: { outer: Ring; holes: Ring[] },
+  face: {
+    outer: readonly (readonly [...Point])[];
+    holes: readonly (readonly (readonly [...Point])[])[];
+  },
 ): boolean {
   return inRing(p, face.outer) && !face.holes.some((h) => inRing(p, h));
 }
 
 /** The segments of the edges of rings. */
-export function ringSegments(rings: readonly Ring[]): [Point, Point][] {
+export function ringSegments(
+  rings: readonly (readonly (readonly [...Point])[])[],
+): [Point, Point][] {
   const segments: [Point, Point][] = [];
   for (const ring of rings) {
     for (let i = 0; i < ring.length; i++) {
-      segments.push([ring[i] as Point, ring[(i + 1) % ring.length] as Point]);
+      const a = ring[i];
+      const b = ring[(i + 1) % ring.length];
+      if (a !== undefined && b !== undefined) segments.push([[...a], [...b]]);
     }
   }
   return segments;
@@ -356,8 +424,18 @@ export function arrange(segments: [Point, Point][]): Face[] {
   }
   outers.sort((x, y) => x.area - y.area);
   for (const ring of inners) {
-    const probe = beside(ring);
-    const host = outers.find((o) => inRing(probe, o.ring));
+    const [a, b] = ring as [Point, Point, ...Point[]];
+    const middle: Point = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    // The arrangement splits both cycles at every shared vertex. If the
+    // probe edge also bounds a candidate, its direction tells which side
+    // contains the face. Otherwise its midpoint is strictly off that ring.
+    const host = outers.find(({ ring: outer }) => {
+      if (outer.some((p, i) => p === a && outer[(i + 1) % outer.length] === b))
+        return true;
+      if (outer.some((p, i) => p === b && outer[(i + 1) % outer.length] === a))
+        return false;
+      return inRing(middle, outer);
+    });
     host?.holes.push(ring);
   }
   const faces: Face[] = [];
@@ -385,29 +463,14 @@ export function arrange(segments: [Point, Point][]): Face[] {
       }
     }
     if (triangles.length > 0) {
-      faces.push({ outer: ring, holes, triangles, sample, area: area / 2 });
+      faces.push({
+        outer: ring,
+        holes,
+        triangles,
+        sample: sample as RegionSample,
+        area: area / 2,
+      });
     }
   }
   return faces;
-}
-
-/** A point just to the left of a ring's longest edge. */
-function beside(ring: Ring): Point {
-  let best = 0;
-  let at: [Point, Point] = [ring[0] as Point, ring[1] as Point];
-  for (let i = 0; i < ring.length; i++) {
-    const a = ring[i] as Point;
-    const b = ring[(i + 1) % ring.length] as Point;
-    const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (l > best) {
-      best = l;
-      at = [a, b];
-    }
-  }
-  const [a, b] = at;
-  const step = Math.min(1e-5, best / 4) / best;
-  return [
-    (a[0] + b[0]) / 2 - (b[1] - a[1]) * step,
-    (a[1] + b[1]) / 2 + (b[0] - a[0]) * step,
-  ];
 }

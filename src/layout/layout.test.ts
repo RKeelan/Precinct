@@ -17,10 +17,22 @@ import type {
 } from "../look.ts";
 import plain from "../looks/plain/index.ts";
 import { checkMesh, checkPieces } from "../mesh/data.ts";
-import { resolve } from "../model/resolve.ts";
+import { glbDigest } from "../test-golden.ts";
+import { resolve } from "./test-order.ts";
 import type { BuildingModel } from "../model/types.ts";
 import { build, buildLayout } from "./build.ts";
-import { layOut, layOutAsFarAsBuilt, UnbuiltError } from "./index.ts";
+import { UnbuiltError } from "./index.ts";
+import { houseWithHalfCellar } from "./test-shell-baselines.ts";
+import {
+  layOut as checkedLayout,
+  layOutAsFarAsBuilt as checkedPartialLayout,
+} from "./test-wall-faces.ts";
+import type { Lod } from "./facet.ts";
+
+const layOut = (model: BuildingModel, lod: Lod) =>
+  checkedLayout(model, lod, true);
+const layOutAsFarAsBuilt = (model: BuildingModel, lod: Lod) =>
+  checkedPartialLayout(model, lod, true);
 import { seedOf } from "./placements.ts";
 import { shellGaps } from "./test-closure.ts";
 
@@ -294,8 +306,7 @@ describe("the house's shell", () => {
     test("where the house's cellar runs under the kitchen alone", () => {
       // The cellar's front wall meets the party walls below the hall, so its corners there lie
       // between the hall's earth and the party walls' far faces.
-      const halfCellar = structuredClone(house);
-      halfCellar.buildings.house.spaces.cellar.outline.rect = [0, 5, 5.5, 3.5];
+      const halfCellar = houseWithHalfCellar();
       expectFarFaces(
         layOut(modelOf(halfCellar), "full"),
         housePartyWalls,
@@ -632,6 +643,9 @@ describe("building the house with the plain look", () => {
 
   test("writes a binary glTF file that the Khronos validator accepts", async () => {
     const bytes = await writeGltf(model, {});
+    expect(glbDigest(bytes)).toBe(
+      "23f53fadb4792a493eb39580f4415b721c3703f5ca76c5ed00310e4335f50b8d",
+    );
     const report = await validateBytes(bytes, { format: "glb", maxIssues: 0 });
     expect(report.issues.numErrors).toBe(0);
     expect(report.issues.numWarnings).toBe(0);
@@ -835,10 +849,14 @@ describe("the parish church", () => {
     }
   });
 
-  test("builds with the plain look, missing nothing", () => {
+  test("builds with the plain look and preserves the partial GLB", async () => {
     const model = buildLayout(layout, plain);
     expect(model.missing).toEqual([]);
     expect(checkPieces(model)).toEqual([]);
+    const bytes = await writeGltf(model, {});
+    expect(glbDigest(bytes)).toBe(
+      "c3f15b87c37643c502d474c84104ae4b7e179453dc99d54987a5ef4ad07cb16c",
+    );
   });
 
   test("encloses the nave, reached only through its doors", () => {

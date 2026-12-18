@@ -14,6 +14,7 @@ import type {
 import { createMeshBuffer } from "../mesh/buffer.ts";
 import { checkMesh, freezeMesh } from "../mesh/data.ts";
 import { cross, dot, sub } from "../mesh/vec3.ts";
+import { glbDigest } from "../test-golden.ts";
 import { writeGltf } from "./write.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: the glTF JSON is read without a schema.
@@ -88,6 +89,36 @@ function primitive(glb: Glb, material: string): Json {
   const mesh = glb.json.meshes.find((m: Json) => m.name === material);
   return mesh.primitives[0];
 }
+
+test("GLB goldens ignore near-zero normal round-off and retain geometry", async () => {
+  const bytes = await writeGltf(hall());
+  const expected = glbDigest(bytes);
+  const { json, bin } = parseGlb(bytes);
+  const { attributes, indices } = json.meshes[0].primitives[0];
+  const offset = (index: number) =>
+    json.bufferViews[json.accessors[index].bufferView].byteOffset ?? 0;
+  const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+  const normal = offset(attributes.NORMAL);
+  const zero = [0, 4, 8].find((i) => view.getFloat32(normal + i, true) === 0);
+  expect(zero).toBeDefined();
+  const component = normal + (zero as number);
+  view.setFloat32(component, -4e-16, true);
+  expect(glbDigest(bytes)).toBe(expected);
+  expect(view.getFloat32(component, true)).toBe(Math.fround(-4e-16));
+  view.setFloat32(component, 1e-5, true);
+  expect(glbDigest(bytes)).not.toBe(expected);
+  view.setFloat32(component, 0, true);
+
+  const position = offset(attributes.POSITION);
+  const x = view.getFloat32(position, true);
+  view.setFloat32(position, x + 0.01, true);
+  expect(glbDigest(bytes)).not.toBe(expected);
+  view.setFloat32(position, x, true);
+
+  const index = offset(indices);
+  view.setUint16(index, view.getUint16(index, true) + 1, true);
+  expect(glbDigest(bytes)).not.toBe(expected);
+});
 
 function piece(
   feature: string,

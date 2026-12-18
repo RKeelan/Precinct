@@ -19,25 +19,37 @@ import {
   left,
   normalise,
   type Point,
+  right,
   scale,
   sub,
 } from "../model/vector.ts";
 import type { PlanSpace } from "../walls/plan.ts";
+import { unsupportedUnderside } from "../walls/slabs.ts";
+import { type Plane, planeHeight } from "../walls/roofs.ts";
 import {
+  pointBeside,
+  adjoiningCells,
   arrange,
+  boundaryStations,
   inRing,
   type Ring,
+  type RegionSample,
   ringArea,
   ringSegments,
 } from "./arrangement.ts";
 import {
-  beyond,
+  beyondVertical,
   type Context,
   hasFloor,
   holdsAt,
-  markBeyond,
   markOf,
   solidAt,
+  slabBearing,
+  slabSupportRings,
+  regionRings,
+  beyondBoundary,
+  markBeyondBoundary,
+  heightBeside,
 } from "./context.ts";
 import { outlinePoints } from "./facet.ts";
 import { byPlan, type Owner, type Shell } from "./shell.ts";
@@ -100,20 +112,22 @@ function writeFlat(
   shell: Shell,
   owner: Owner,
   triangles: [Point, Point, Point][],
-  z: number,
+  z: number | Plane,
   up: boolean,
 ): void {
+  const height = (p: Point) => (typeof z === "number" ? z : planeHeight(z, p));
+  const [x, y] = typeof z === "number" ? [0, 0] : z.gradient;
   shell.triangles(
     owner,
     triangles.map(
       (t) =>
         [
-          [t[0][0], t[0][1], z],
-          [t[1][0], t[1][1], z],
-          [t[2][0], t[2][1], z],
+          [...t[0], height(t[0])],
+          [...t[1], height(t[1])],
+          [...t[2], height(t[2])],
         ] as [Vec3, Vec3, Vec3],
     ),
-    [0, 0, up ? 1 : -1],
+    up ? [-x, -y, 1] : [x, y, -1],
     byPlan,
   );
 }
@@ -124,19 +138,25 @@ function writeUpright(
   owner: Owner,
   a: Point,
   b: Point,
-  low: number,
-  high: number,
+  low: number | Plane,
+  high: number | Plane,
   normal: Point,
 ): void {
-  if (high - low <= 1e-9) return;
+  const height = (z: number | Plane, p: Point) =>
+    typeof z === "number" ? z : planeHeight(z, p);
+  const al = height(low, a);
+  const bl = height(low, b);
+  const ah = Math.max(al, height(high, a));
+  const bh = Math.max(bl, height(high, b));
+  if (Math.max(ah - al, bh - bl) <= 1e-9) return;
   const n: Vec3 = [normal[0], normal[1], 0];
   shell.polygon(
     owner,
     [
-      [a[0], a[1], low],
-      [b[0], b[1], low],
-      [b[0], b[1], high],
-      [a[0], a[1], high],
+      [...a, al],
+      [...b, bl],
+      [...b, bh],
+      [...a, ah],
     ],
     n,
     mappingFor(n),
@@ -206,7 +226,8 @@ function writeFloor(
 ): void {
   const areas = areasOf(space, context.lod);
   const side = markOf(context, space.id);
-  const segments = ringSegments([...rings, ...areas.map((a) => a.ring)]);
+  const boundaries = [...rings, ...areas.map((a) => a.ring)];
+  const segments = ringSegments(boundaries);
   const vertices: Point[] = [];
   for (const face of arrange(segments)) {
     vertices.push(...face.outer, ...face.holes.flat());
@@ -249,8 +270,8 @@ function writeFloor(
         const t1 = stops[k + 1] as number;
         if (t1 - t0 <= 1e-9) continue;
         const middle = add(a, scale(along, (t0 + t1) / 2));
-        const out = add(middle, scale(unit, 0.005));
-        const inside = add(middle, scale(unit, -0.005));
+        const out = pointBeside(middle, unit, boundaries);
+        const inside = pointBeside(middle, scale(unit, -1), boundaries);
         if (!keep(out) || !keep(inside)) continue;
         const around = areaAt(areas, out, area);
         const outer = around?.floor ?? space.floor;
@@ -342,7 +363,7 @@ export function makeFloors(
         ],
         [0, 0],
       );
-      const below = beyond(context, centre, underside - 0.01);
+      const below = beyondVertical(context, centre, underside, -1);
       const outside =
         side === "outside" ||
         (below.is === "space" ? below.side === "outside" : below.is === "air");
@@ -419,9 +440,17 @@ function makeSunkSides(
       const t1 = stops[k + 1] as number;
       if (t1 - t0 <= 1e-9) continue;
       const middle = add(a, scale(along, (t0 + t1) / 2));
-      const area = areaAt(areas, add(middle, scale(inward, 0.005)));
+      const area = areaAt(
+        areas,
+        pointBeside(middle, inward, [ring, ...areas.map((a) => a.ring)]),
+      );
       if (area === undefined || !(area.floor < space.floor - 1e-6)) continue;
-      const beside = add(middle, scale(inward, -0.005));
+      const outward = scale(inward, -1);
+      const beside = pointBeside(
+        middle,
+        outward,
+        regionRings(context, space.floor),
+      );
       const feet = solidAt(context, beside)
         .filter(
           ([base, top]) =>
@@ -433,7 +462,11 @@ function makeSunkSides(
       // across one to a neighbouring space, the risers between their floors do.
       if (feet.length === 0) {
         const z = (area.floor + space.floor) / 2;
-        if (beyond(context, beside, z).is !== "hidden") continue;
+        if (
+          beyondBoundary(context, middle, outward, z, undefined, space.floor)
+            .is !== "hidden"
+        )
+          continue;
         if (opensOnto(context, space, beside, area.floor)) continue;
       }
       const foot = feet.length > 0 ? Math.min(...feet) : space.floor;
@@ -486,21 +519,9 @@ function crossings(
   length: number,
   ring: Ring,
 ): number[] {
-  const normal: Point = [-along[1], along[0]];
-  const found: number[] = [];
-  for (let i = 0; i < ring.length; i++) {
-    const p = ring[i] as Point;
-    const q = ring[(i + 1) % ring.length] as Point;
-    const sp = dot(sub(p, a), normal);
-    const sq = dot(sub(q, a), normal);
-    if (Math.abs(sp) <= 1e-7) found.push(dot(sub(p, a), along));
-    if (!(sp * sq < 0) || Math.abs(sp) <= 1e-7 || Math.abs(sq) <= 1e-7) {
-      continue;
-    }
-    const t = sp / (sp - sq);
-    found.push(dot(sub(add(p, scale(sub(q, p), t)), a), along));
-  }
-  return found.filter((t) => t > 1e-9 && t < length - 1e-9);
+  return boundaryStations(a, along, [ring]).filter(
+    (t) => t > 1e-9 && t < length - 1e-9,
+  );
 }
 
 /**
@@ -517,18 +538,23 @@ function makeUnderside(
 ): void {
   const { lod } = context;
   const { plan, pieces, fills } = context.bodies;
-  if (!(space.floor - underside > 1e-6)) return;
+  const lowest = Math.min(underside, unsupportedUnderside(space));
+  if (!(space.floor - lowest > 1e-6)) return;
   const ring = outlinePoints(space.outline, lod);
   const box = boxOfRing(ring);
   const meets = (other: Ring) => boxesOverlap(box, boxOfRing(other));
-  const rings: Ring[] = [ring, ...cutting.map((s) => s.ring)];
+  const rings: Ring[] = [
+    ring,
+    ...cutting.map((s) => s.ring),
+    ...slabSupportRings(context, space).filter(meets),
+  ];
   for (const other of plan.spaces) {
     if (other === space) continue;
     const r = outlinePoints(other.outline, lod);
     if (meets(r)) rings.push(r);
   }
   const spans = (base: number, top: number) =>
-    base < space.floor - 1e-6 && top > underside - 0.02;
+    base < space.floor - 1e-6 && top > lowest - 0.02;
   for (const list of pieces) {
     for (const piece of list) {
       if (!spans(piece.base, piece.top)) continue;
@@ -541,15 +567,21 @@ function makeUnderside(
     const r = outlinePoints(fill.outline, lod);
     if (meets(r)) rings.push(r);
   }
-  const inSlab = underside + 0.005;
-  const openBelow = (p: Point): Side | undefined => {
+  for (const mass of plan.masses) {
+    if (mass.top > space.floor + 1e-6 || mass.top < lowest - 1e-6) continue;
+    const r = outlinePoints(mass.outline, lod);
+    if (meets(r)) rings.push(r);
+  }
+  const bearingAt = (p: RegionSample) => slabBearing(context, space, p);
+  const openBelow = (p: RegionSample, underside: number): Side | undefined => {
     if (!inRing(p, ring) || cutting.some((s) => inRing(p, s.ring))) {
       return undefined;
     }
+    const inSlab = heightBeside(context, p, underside, 1);
     if (solidAt(context, p).some(([a, b]) => a <= inSlab && inSlab <= b)) {
       return undefined;
     }
-    const below = beyond(context, p, underside - 0.01);
+    const below = beyondVertical(context, p, underside, -1);
     if (below.is === "air") return "outside";
     if (below.is !== "space") return undefined;
     const closes =
@@ -557,16 +589,27 @@ function makeUnderside(
       below.space.ceilingTop >= underside - 1e-6;
     return closes ? undefined : below.side;
   };
-  for (const face of arrange(ringSegments(rings))) {
-    const side = openBelow(face.sample);
-    if (side === undefined) continue;
-    writeFlat(
-      shell,
-      { buffer: "ceiling", feature: space.id, part: "slab", side },
-      face.triangles,
-      underside,
-      false,
-    );
+  const cells = arrange(ringSegments(rings));
+  const adjoining = adjoiningCells(cells);
+  for (const face of cells) {
+    if (
+      !inRing(face.sample, ring) ||
+      cutting.some((s) => inRing(face.sample, s.ring))
+    )
+      continue;
+    const bearing = bearingAt(face.sample);
+    const underside =
+      typeof bearing === "number" ? bearing : planeHeight(bearing, face.sample);
+    if (space.floor - underside <= 1e-6) continue;
+    const side = openBelow(face.sample, underside);
+    if (side !== undefined)
+      writeFlat(
+        shell,
+        { buffer: "ceiling", feature: space.id, part: "slab", side },
+        face.triangles,
+        bearing,
+        false,
+      );
     // The edge of the slab, wherever the face's boundary meets what the slab does not hide.
     for (const boundary of [face.outer, ...face.holes]) {
       const n = boundary.length;
@@ -575,27 +618,31 @@ function makeUnderside(
         const b = boundary[(i + 1) % n] as Point;
         const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
         if (length <= 1e-9) continue;
-        // Outward from a face's outer ring, which runs anticlockwise, is to the right of its edges.
-        const sign = boundary === face.outer ? 1 : -1;
-        const out: Point = [
-          (sign * (b[1] - a[1])) / length,
-          (sign * -(b[0] - a[0])) / length,
-        ];
-        const probe = add(scale(add(a, b), 0.5), scale(out, 0.005));
-        const mark = markBeyond(
-          context,
-          probe,
-          (underside + space.floor) / 2,
-          scale(add(a, b), 0.5),
-        );
+        // The cell lies to the left of both its outer ring and its holes.
+        const out = scale(right(sub(b, a)), 1 / length);
+        const middle = scale(add(a, b), 0.5);
+        const next = adjoining(a, b);
+        const beside =
+          next !== undefined &&
+          inRing(next.sample, ring) &&
+          !cutting.some((s) => inRing(next.sample, s.ring));
+        if (!beside && side === undefined) continue;
+        const upper = beside ? bearingAt(next.sample) : space.floor;
+        const bottom =
+          typeof bearing === "number" ? bearing : planeHeight(bearing, middle);
+        const top =
+          typeof upper === "number" ? upper : planeHeight(upper, middle);
+        if (top - bottom <= 1e-6) continue;
+        const z = (bottom + top) / 2;
+        const mark = markBeyondBoundary(context, middle, out, z, middle, rings);
         if (mark === undefined) continue;
         writeUpright(
           shell,
           { buffer: "ceiling", feature: space.id, part: "slab", side: mark },
           a,
           b,
-          underside,
-          space.floor,
+          bearing,
+          upper,
           out,
         );
       }
@@ -660,7 +707,14 @@ function makeRisers(context: Context, shell: Shell): void {
         toward: Point,
         p: Point,
       ) => {
-        const area = areaAt(areas, add(p, scale(toward, 0.005)));
+        const area = areaAt(
+          areas,
+          pointBeside(
+            p,
+            toward,
+            areas.map((a) => a.ring),
+          ),
+        );
         return {
           floor: area?.floor ?? space.floor,
           area,
@@ -897,7 +951,7 @@ function groundShafts(
       continue;
     }
     holes.push(shaft.ring);
-    const above = beyond(context, centre, 0.01);
+    const above = beyondVertical(context, centre, 0, 1);
     const side: Side =
       above.is === "space" &&
       above.side === "inside" &&

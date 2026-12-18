@@ -1,3 +1,4 @@
+import { copyPlacement } from "./placement.ts";
 /** The plain look's roof kinds: coverings, dormers and parapets. */
 
 import type {
@@ -207,7 +208,8 @@ function parapet(p: ParapetPlacement, buffers: MeshBuffers): void {
 }
 
 export const roof: Kind<RoofPlacement | DormerPlacement | ParapetPlacement> = {
-  make(p, context, buffers) {
+  make(input, context, buffers) {
+    const p = copyPlacement(input);
     if (p.kind === "dormer") dormer(p, buffers);
     else if (p.kind === "parapet") parapet(p, buffers);
     else covering(p, context);

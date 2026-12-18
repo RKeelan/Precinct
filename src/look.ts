@@ -18,6 +18,11 @@ export type Vec3 = [number, number, number];
 /** A colour in linear RGB, each component from 0 to 1. */
 export type Rgb = [number, number, number];
 
+/** The data supplied to a look is observational. */
+export type LookInput<T> = T extends object
+  ? { readonly [K in keyof T]: LookInput<T[K]> }
+  : T;
+
 /** The mark of a face. */
 export type Side = "inside" | "outside";
 
@@ -64,6 +69,117 @@ export type WallPart =
 export interface Construction {
   material: string;
   parts?: Partial<Record<WallPart, string>>;
+  dress?: (face: LookInput<WallFace>) => WallDressing | undefined;
+}
+
+export interface WallFace {
+  feature: string;
+  building: string;
+  buildingSeed: number;
+  construction: string;
+  frame: { origin: Vec3; rotation: number };
+  thickness: number;
+  outline: Vec2[];
+  holes: WallHole[];
+  cuts: Vec2[][];
+  side: Side;
+  back: Side;
+  face: "inside" | "outside" | "left" | "right";
+  party: boolean;
+  run: WallRun;
+  storeys: WallStorey[];
+  boundaries: WallBoundary[];
+  junctions: WallJunction[];
+  lod: "full" | "reduced";
+  seed: number;
+  projection: number;
+  flat: Vec2[][];
+}
+
+export interface WallHole {
+  feature: string;
+  kind?: string;
+  head: OpeningPlacement["hole"]["head"];
+  through: boolean;
+  front: boolean;
+  profile: Vec2[];
+  filling: Vec2[];
+  opposite?: Vec2[];
+  inset: number;
+  depth: number;
+}
+
+export interface WallRun {
+  id: string;
+  seed: number;
+  length: number;
+  start: number;
+  direction: 1 | -1;
+  /** Metres along the centreline per metre of local x. */
+  scale: number;
+}
+
+export interface WallStorey {
+  space: string;
+  side: "near" | "far";
+  from: number;
+  to: number;
+  floor: number;
+  underside: Vec2[];
+  ceiling?: Vec2[];
+  springing?: number;
+}
+
+export interface WallBoundary {
+  kind:
+    | "foot"
+    | "top"
+    | "roof"
+    | "storey"
+    | "jetty"
+    | "band"
+    | "end"
+    | "step"
+    | "seam";
+  points: Vec2[];
+  neighbour?: string;
+  construction?: string;
+  offset?: number;
+}
+
+export interface WallJunction {
+  id: string;
+  seed: number;
+  x: number;
+  bottom: number;
+  top: number;
+  kind: "corner" | "tee" | "cross" | "continuation" | "end";
+  walls: AdjoiningWall[];
+}
+
+export interface AdjoiningWall {
+  feature: string;
+  construction: string;
+  thickness: number;
+  direction: Vec2;
+  party: boolean;
+}
+
+export interface WallDressing {
+  field: WallFinish;
+  panels: WallPanel[];
+}
+
+export interface WallFinish {
+  material: string;
+  uv?: (point: readonly [...Vec3], normal: readonly [...Vec3]) => Vec2;
+  colour?: Rgb | ((point: readonly [...Vec3]) => Rgb);
+}
+
+export interface WallPanel extends WallFinish {
+  outline: Vec2[];
+  projection?: number;
+  edge?: WallFinish;
 }
 
 export interface Material {
@@ -87,7 +203,11 @@ export interface Texture {
 }
 
 export interface Kind<P extends Placement = Placement> {
-  make(placement: P, context: Context, buffers: MeshBuffers): void;
+  make: (
+    placement: LookInput<P>,
+    context: Context,
+    buffers: MeshBuffers,
+  ) => void;
 }
 
 export interface Context {
@@ -334,6 +454,13 @@ export interface Layout {
   buffers: Record<string, MeshData>;
   pieces: LayoutPiece[];
   placements: Placement[];
+  wallFaces: LayoutWallFace[];
+}
+
+export interface LayoutWallFace {
+  face: WallFace;
+  /** Indices of the ordinary face's pieces in the layout. */
+  pieces: number[];
 }
 
 export interface LayoutPiece extends Piece {
