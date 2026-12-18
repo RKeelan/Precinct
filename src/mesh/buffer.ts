@@ -92,7 +92,7 @@ class ArrayMeshBuffer implements MeshBuffer {
     }
   }
 
-  private vertexCount(): number {
+  vertexCount(): number {
     return this.positions.length / 3;
   }
 

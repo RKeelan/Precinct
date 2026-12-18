@@ -42,6 +42,7 @@ export interface ServeOptions {
   port?: number;
   /** The look the building is made with. The default is the plain look. */
   look?: Look;
+  textureSize?: number;
   /** Where the server writes a line after each build. The default writes nowhere. */
   log?: (line: string) => void;
   /** Receives stills for a fixed build, without watching the input files. */
@@ -136,6 +137,7 @@ export async function serve(
     const outcome = await buildFile(building, {
       label: labelOf(building, cwd),
       look: options.look,
+      textureSize: options.textureSize,
     });
     const checked =
       read?.file === undefined

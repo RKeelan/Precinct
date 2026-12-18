@@ -603,7 +603,7 @@ The hole is the file's. It is the same whatever fills it.
     - `circle`: the whole hole is a circle. `width` and `height` are both its diameter.
 - `rise`: the height of the head, from its springing to its crown.
 - `front`, `back`: the size of the hole at its front face and at its back face, where either differs from the size above. Each has `width`, `height` and `drop`, the distance its sill lies below the hole's sill, which defaults to 0. It is centred on the hole and has a head of the same shape. With either, `width` and `height` are the size at the filling, and the builder cuts the wall evenly from the filling to each face: a splayed window has a larger `back`, and a portal in stepped orders a larger `front`. With neither, the hole is the same size through the wall, and any splay or orders are part of the kind, made within the hole.
-- `inset`: the distance of the filling from the front face. The default is 0 with a `back` alone, the wall's thickness with a `front` alone, and half the thickness otherwise. It is greater than 0 with a `front`, and less than the wall's thickness with a `back`.
+- `inset`: the distance from the front face to the filling's reference plane. The filling closes the hole at this plane and may extend in depth within the hole. The default is 0 with a `back` alone, the wall's thickness with a `front` alone, and half the thickness otherwise. It is greater than 0 with a `front`, and less than the wall's thickness with a `back`.
 - `depth`: the depth of a recess. With `depth`, the opening is a recess cut into one face, and does not pass through the wall. A recess is the same size through its depth, and takes no `front`, `back` or `inset`.
 - `kind`: the filling. Without `kind` the hole is empty: an open arch, a doorway with no door, a plain niche.
 - `leaves`, `wicket`, `lights`: dimensions of the filling. See [Opening kinds](#opening-kinds).
@@ -905,7 +905,7 @@ A fixture is placed in one of three ways:
 - By `on`, `edge` and a [position along the edge](#positions-along-an-edge), with `face` and `base`. It stands against that face of the wall, or against the back of a recess there, with its front away from the wall. `base` defaults to the floor of the space named by `on`.
 - By `path`, for a fixture that runs along a line: a channel, a gutter, a barrier. `base` gives the height of its foot.
 
-A fixture's dimensions are `width`, across its front; `depth`, from front to back; and `height`. A round fixture has `diameter` in place of `width` and `depth`. A fixture on a path has `width` and `height`, and no `depth`; any other fixture with a `width` has a `depth`. Its bounds are that box or cylinder, standing on its foot.
+A fixture's dimensions are `width`, across its front; `depth`, from front to back; and `height`. A round fixture has `diameter` in place of `width` and `depth`. A fixture on a path has `width` and `height`, and no `depth`; any other fixture with a `width` has a `depth`. Its bounds are that box or cylinder, standing on its foot. For a fixture standing on a named roof without an explicit `base`, `height` is measured from the roof at the centre of the footprint, and the bounds extend below that point where the roof slopes down beneath the footprint.
 
 A fixture's footprint lies within the space that contains it, or within a recess of that space's walls. The footprint of a fixture on a roof lies within the roof's outline.
 
@@ -999,7 +999,7 @@ A vault's bounds are the space's clear interior from `springing` to `top`.
 
 ### Roof kinds
 
-- `pitched`, `flat`, `pyramid`, `cone`, `spire`, `dome`: see [Roofs](#roofs). Variants name the covering: `pitched.tile`, `flat.lead`. The covering lies on the roof's surface or within 0.5 m above it. Beyond the outline it lies only in a strip along an edge at the foot of a slope: within `overhang` of the edge, measured square to it, and between the lines square to the edge at its two ends. Where two such edges meet, their strips are mitred, each running to the line that bisects the corner between them. Timbers lie below the surface, within the outline, and no lower than the lowest eaves.
+- `pitched`, `flat`, `pyramid`, `cone`, `spire`, `dome`: see [Roofs](#roofs). Variants name the covering: `pitched.tile`, `flat.lead`. The covering lies on the roof's surface or within 0.5 m above it. Beyond the outline it lies only in the overhang strips along the eaves, with the mitre limit described in the [look interface](look.md#roofs). Timbers lie below the surface, within the outline, and no lower than the lowest eaves.
 - `dormer`: a dormer. `width`, `height`. Its bounds run back from its front to the roof's surface.
 - `parapet`: a parapet on a roof or a wall. `height`, `thickness`. Its bounds are a strip of its thickness inward from the face it is flush with, from its foot up by `height`.
 

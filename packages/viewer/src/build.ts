@@ -6,6 +6,7 @@ import {
   build,
   checkBuilding,
   formatFinding,
+  formatMissingKind,
   isError,
   type Look,
   type model as m,
@@ -61,6 +62,7 @@ export interface BuildOptions {
   label?: string;
   /** The look the building is made with. The default is the plain look. */
   look?: Look;
+  textureSize?: number;
 }
 
 /**
@@ -69,7 +71,7 @@ export interface BuildOptions {
  */
 export async function buildFile(
   path: string,
-  { label = basename(path), look = plainLook }: BuildOptions = {},
+  { label = basename(path), look = plainLook, textureSize }: BuildOptions = {},
 ): Promise<Outcome> {
   let text: string;
   try {
@@ -90,16 +92,14 @@ export async function buildFile(
     building = resolve(parsed.file).building;
     const model = build(building, look, "full");
     const derived = walls.deriveWalls(building).walls;
-    const glbs = new Map([["", await writeGltf(model)]]);
+    const glbs = new Map([["", await writeGltf(model, { textureSize })]]);
     const subjects = [subjectOf(building, null, derived)];
     const findings = new Set([
       ...checked.map(formatFinding),
-      ...model.missing.map(
-        ({ feature, kind }) => `Missing kind ${kind} (${feature})`,
-      ),
+      ...model.missing.map(formatMissingKind),
     ]);
     for (const id of building.buildings.keys()) {
-      const alone = await buildAlone(parsed.file, id, look);
+      const alone = await buildAlone(parsed.file, id, look, textureSize);
       if ("reason" in alone) {
         findings.add(
           `Showing ${id} from the whole precinct: it does not build alone (${alone.reason})`,
@@ -108,6 +108,7 @@ export async function buildFile(
         continue;
       }
       glbs.set(id, alone.glb);
+      for (const finding of alone.findings) findings.add(finding);
       subjects.push(alone.subject);
     }
     return {
@@ -166,7 +167,10 @@ export async function buildAlone(
   file: BuildingFile,
   id: string,
   look: Look,
-): Promise<{ glb: Uint8Array; subject: Subject } | { reason: string }> {
+  textureSize?: number,
+): Promise<
+  { glb: Uint8Array; subject: Subject; findings: string[] } | { reason: string }
+> {
   const text = JSON.stringify(aloneFile(file, id));
   // A file with no errors always parses.
   const [finding] = checkBuilding(text).filter(isError);
@@ -178,7 +182,8 @@ export async function buildAlone(
   try {
     const model = build(building, look, "full");
     return {
-      glb: await writeGltf(model),
+      glb: await writeGltf(model, { textureSize }),
+      findings: model.missing.map(formatMissingKind),
       subject: subjectOf(building, id, walls.deriveWalls(building).walls),
     };
   } catch (error) {

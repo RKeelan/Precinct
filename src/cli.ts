@@ -8,10 +8,10 @@ import { pathToFileURL } from "node:url";
 import { checkBuilding } from "./check.ts";
 import { type Finding, formatFinding, isError } from "./findings.ts";
 import { parseBuilding, parseScene } from "./format/parse.ts";
-import { writeGltf } from "./gltf/index.ts";
+import { isTextureSize, MAX_TEXTURE_SIZE, writeGltf } from "./gltf/write.ts";
 import type { BuildingModel } from "./model/types.ts";
 import { drawPlans } from "./plan/index.ts";
-import { build } from "./layout/build.ts";
+import { build, formatMissingKind } from "./layout/build.ts";
 import { UnbuiltError } from "./layout/index.ts";
 import type { Look } from "./look.ts";
 import plain from "./looks/plain/index.ts";
@@ -20,10 +20,10 @@ import * as scene from "./scene/index.ts";
 
 const usage = [
   "Usage: precinct validate <file>",
-  "       precinct build <file> --out <folder> [--look <module>]",
+  "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>]",
   "       precinct plan <file> --out <folder>",
-  "       precinct serve <file> [--host <address>] [--port <n>] [--look <module>]",
-  "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>]",
+  "       precinct serve <file> [--host <address>] [--port <n>] [--look <module>] [--texture-size <pixels>]",
+  "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>] [--texture-size <pixels>]",
 ];
 
 /** Runs the command with the given arguments and returns its exit code. */
@@ -41,7 +41,14 @@ export async function main(
     if (options !== undefined) {
       const look = await loadLook(options.look, err);
       if (look === null) return 1;
-      return buildFile(file, options.out, look ?? plain, out, err);
+      return buildFile(
+        file,
+        options.out,
+        look ?? plain,
+        options.textureSize,
+        out,
+        err,
+      );
     }
   }
   if (command === "plan" && file !== undefined) {
@@ -79,17 +86,28 @@ export async function main(
 
 function buildOptions(
   args: string[],
-): { out: string; look?: string } | undefined {
+): { out: string; look?: string; textureSize?: number } | undefined {
   let out: string | undefined;
   let look: string | undefined;
+  let textureSize: number | undefined;
   for (let i = 0; i < args.length; i += 2) {
     const [flag, value] = [args[i], args[i + 1]];
     if (!value || value.startsWith("--")) return undefined;
     if (flag === "--out" && out === undefined) out = value;
     else if (flag === "--look" && look === undefined) look = value;
+    else if (
+      flag === "--texture-size" &&
+      textureSize === undefined &&
+      validTextureSize(value)
+    )
+      textureSize = Number(value);
     else return undefined;
   }
-  return out === undefined ? undefined : { out, look };
+  return out === undefined ? undefined : { out, look, textureSize };
+}
+
+function validTextureSize(value: string): boolean {
+  return /^\d+$/.test(value) && isTextureSize(Number(value));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -206,6 +224,7 @@ async function buildFile(
   file: string,
   folder: string,
   look: Look,
+  textureSize: number | undefined,
   out: (line: string) => void,
   err: (line: string) => void,
 ): Promise<number> {
@@ -214,12 +233,13 @@ async function buildFile(
   let bytes: Uint8Array;
   try {
     const model = build(building, look, "full");
-    for (const { feature, kind } of model.missing) {
-      out(`Missing kind ${kind} (${feature})`);
+    for (const missing of model.missing) {
+      out(formatMissingKind(missing));
     }
-    bytes = await writeGltf(model);
+    bytes = await writeGltf(model, { textureSize });
   } catch (error) {
-    if (!(error instanceof UnbuiltError)) throw error;
+    if (!(error instanceof UnbuiltError || error instanceof RangeError))
+      throw error;
     err(error.message);
     return 1;
   }
@@ -261,6 +281,7 @@ interface ServeOptions {
   host?: string;
   port?: number;
   look?: string;
+  textureSize?: number;
 }
 
 /** The options of `precinct serve`, or undefined when they are not valid. */
@@ -275,6 +296,12 @@ function serveOptions(args: string[]): ServeOptions | undefined {
       const port = Number(value);
       if (!/^\d+$/.test(value) || port > 65535) return undefined;
       options.port = port;
+    } else if (
+      flag === "--texture-size" &&
+      options.textureSize === undefined &&
+      validTextureSize(value)
+    ) {
+      options.textureSize = Number(value);
     } else if (
       flag === "--look" &&
       options.look === undefined &&
@@ -295,6 +322,7 @@ interface RenderOptions {
   folder: string;
   width: number;
   height: number;
+  textureSize?: number;
 }
 
 /** The viewer's module, which the viewer commands load only when they run. */
@@ -350,7 +378,14 @@ async function renderFile(
     }
     if (
       flag === undefined ||
-      !["--out", "--browser", "--width", "--height", "--look"].includes(flag) ||
+      ![
+        "--out",
+        "--browser",
+        "--width",
+        "--height",
+        "--look",
+        "--texture-size",
+      ].includes(flag) ||
       options.has(flag) ||
       !value ||
       value.startsWith("--")
@@ -387,6 +422,13 @@ async function renderFile(
       return 2;
     }
   }
+  const textureSize = options.get("--texture-size");
+  if (textureSize !== undefined && !validTextureSize(textureSize)) {
+    err(
+      `--texture-size must be a power of two from 1 to ${MAX_TEXTURE_SIZE} pixels`,
+    );
+    return 2;
+  }
   const look = await loadLook(options.get("--look"), err);
   if (look === null) return 1;
   try {
@@ -398,6 +440,7 @@ async function renderFile(
       folder,
       width: Number(width),
       height: Number(height),
+      textureSize: textureSize === undefined ? undefined : Number(textureSize),
       look,
       log: out,
     }))

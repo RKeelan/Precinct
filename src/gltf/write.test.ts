@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import { inflateSync } from "node:zlib";
 import { validateBytes } from "gltf-validator";
 import packageJson from "../../package.json";
@@ -230,7 +230,9 @@ function hall(lod: Model["lod"] = "full"): Model {
       tile: freezeMesh(tile),
     },
     pieces,
-    missing: [{ feature: "hall-roof", kind: "pitched" }],
+    missing: [
+      { feature: "hall-roof", kind: "pitched", reason: { type: "absent" } },
+    ],
   };
 }
 
@@ -523,14 +525,103 @@ describe("writeGltf", () => {
     await expect(writeGltf(model, { textureSize: 2 })).rejects.toThrow(
       "the texture of tile is 4 bytes, not 16 for 2 pixels a side",
     );
-    for (const size of [0, 3, 100, 2.5]) {
+    for (const size of [0, 3, 100, 2.5, 16384]) {
       await expect(writeGltf(model, { textureSize: size })).rejects.toThrow(
-        `the texture size must be a power of two, not ${size}`,
+        `the texture size must be a power of two from 1 to 8192, got ${size}`,
       );
     }
   });
 
-  test("writes a texture's top row first, and opaque whatever its alpha, as a decoder reads it", async () => {
+  test("rejects a preferred texture size above 8192 before drawing, even with a cap", async () => {
+    const model = hall();
+    const draw = mock(() => new Uint8ClampedArray(0));
+    model.materials = {
+      ...model.materials,
+      tile: { colour: [1, 1, 1], texture: { metres: 1, size: 16384, draw } },
+    };
+    await expect(writeGltf(model, { textureSize: 256 })).rejects.toThrow(
+      "the texture size must be a power of two from 1 to 8192, got 16384",
+    );
+    expect(draw).not.toHaveBeenCalled();
+    await expect(writeGltf(model, { textureSize: 8192 })).rejects.toThrow(
+      "the texture size must be a power of two from 1 to 8192, got 16384",
+    );
+  });
+
+  test("uses the preferred size unless the build-wide size caps it", async () => {
+    const model = hall();
+    const texture = model.materials.tile?.texture;
+    if (texture === undefined) throw new Error("Expected a tile texture");
+    model.materials = {
+      ...model.materials,
+      tile: { colour: [1, 1, 1], texture: { ...texture, size: 512 } },
+    };
+    drawn.length = 0;
+    await writeGltf(model);
+    await writeGltf(model, { textureSize: 128 });
+    await writeGltf(model, { textureSize: 1024 });
+    expect(drawn).toEqual([512, 128, 512]);
+  });
+
+  test.each(["mask", "blend", "opaque"] as const)(
+    "writes %s alpha and emissive materials accepted by the Khronos validator",
+    async (alpha) => {
+      const model = hall();
+      model.materials = {
+        ...model.materials,
+        tile: {
+          colour: [1, 1, 1],
+          opacity: 0.8,
+          alpha,
+          cutoff: 0.25,
+          emissive: {
+            colour: [0.5, 0.25, 0],
+            strength: alpha === "mask" ? 3 : 0.5,
+          },
+          texture: {
+            metres: 1,
+            size: 2,
+            draw: () => new Uint8ClampedArray(16).fill(128),
+          },
+        },
+      };
+      const bytes = await writeGltf(model);
+      const { json, bin } = parseGlb(bytes);
+      const tile = json.materials.find(
+        (material: Json) => material.name === "tile",
+      );
+      expect(tile.alphaMode).toBe(
+        alpha === "opaque" ? undefined : alpha.toUpperCase(),
+      );
+      expect(tile.alphaCutoff).toBe(alpha === "mask" ? 0.25 : undefined);
+      expect(tile.pbrMetallicRoughness.baseColorFactor[3]).toBe(
+        alpha === "opaque" ? 1 : 0.8,
+      );
+      expect(tile.emissiveFactor).toEqual(
+        alpha === "mask" ? [0.5, 0.25, 0] : [0.25, 0.125, 0],
+      );
+      if (alpha === "mask") {
+        expect(json.extensionsUsed).toContain(
+          "KHR_materials_emissive_strength",
+        );
+        expect(tile.extensions.KHR_materials_emissive_strength).toEqual({
+          emissiveStrength: 3,
+        });
+      }
+      const view = json.bufferViews[json.images[0].bufferView];
+      const png = bin.slice(view.byteOffset, view.byteOffset + view.byteLength);
+      const image = decodePng(await new Bun.Image(png).png().bytes());
+      expect(image.pixels[3]).toBe(alpha === "opaque" ? 255 : 128);
+      const report = await validateBytes(bytes, {
+        format: "glb",
+        maxIssues: 0,
+      });
+      expect(report.issues.numErrors).toBe(0);
+      expect(report.issues.numWarnings).toBe(0);
+    },
+  );
+
+  test("writes a texture's top row first and ignores alpha when no mode is given", async () => {
     const model = hall();
     model.materials = {
       ...materials,
@@ -591,7 +682,9 @@ describe("writeGltf", () => {
     ]);
     expect(json.scenes[0].extras).toEqual({
       lod: "full",
-      missing: [{ feature: "hall-roof", kind: "pitched" }],
+      missing: [
+        { feature: "hall-roof", kind: "pitched", reason: { type: "absent" } },
+      ],
     });
   });
 

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { parseBuilding } from "../format/parse.ts";
 import type { Layout, Look, Piece, RailingPlacement, Vec3 } from "../look.ts";
+import plain from "../looks/plain/index.ts";
 import { checkMesh, checkPieces } from "../mesh/data.ts";
 import { resolve } from "../model/resolve.ts";
 import type { BuildingModel } from "../model/types.ts";
@@ -12,7 +13,13 @@ function modelOf(json: unknown): BuildingModel {
   const parsed = parseBuilding(json);
   if (!parsed.ok) throw new Error("the building does not parse");
   const resolved = resolve(parsed.file);
-  if (!resolved.ok) throw new Error("the building does not resolve");
+  if (!resolved.ok) {
+    throw new Error(
+      resolved.findings
+        .map(({ path, message }) => `${path}: ${message}`)
+        .join("\n"),
+    );
+  }
   return resolved.building;
 }
 
@@ -741,6 +748,58 @@ describe("a window splayed on the inside", () => {
     (p) => p.feature === "win" && p.part === "reveal",
   );
 
+  test.each([
+    ["segmental", 8e-10],
+    ["segmental", 0.2],
+    ["round", undefined],
+    ["round", 0.6],
+  ] as const)(
+    "aligns %s profile vertices at the front, filling and back with rise %s",
+    (head, rise) => {
+      const building = hallAndStore({});
+      Object.assign(building.buildings.b.openings.win, {
+        head,
+        ...(rise === undefined ? {} : { rise }),
+        inset: 0.5,
+        front: { width: 0.9, height: 1.5, drop: 0.2 },
+      });
+      const layout = layOut(modelOf(building), "full");
+      const opening = layout.placements.find((p) => p.feature === "win");
+      if (opening?.group !== "opening") throw new Error("Expected a window");
+      const { front, filling, back } = opening.hole;
+      if (back === undefined) throw new Error("Expected a through opening");
+      if (head === "round" && rise !== undefined) {
+        const radius = 0.3;
+        const start = Math.atan2(radius - rise, radius);
+        const samples = filling.slice(3, -1);
+        expect(samples.length).toBeGreaterThan(1);
+        samples.forEach(([x, z], i) => {
+          const angle =
+            start + ((Math.PI - 2 * start) * (i + 1)) / (samples.length + 1);
+          expect(x).toBeCloseTo(radius * Math.cos(angle), 8);
+          expect(z).toBeCloseTo(1.2 - radius + radius * Math.sin(angle), 8);
+        });
+      }
+      for (const [profile, width, sill] of [
+        [front, 0.9, -0.2],
+        [filling, 0.6, 0],
+        [back, 1.4, -0.3],
+      ] as const) {
+        expect(profile).toHaveLength(filling.length);
+        expect(profile.slice(0, 2)).toEqual([
+          [-width / 2, sill],
+          [width / 2, sill],
+        ]);
+        profile.forEach((p, i) => {
+          expect(p[0] / width).toBeCloseTo(
+            (filling[i]?.[0] as number) / 0.6,
+            8,
+          );
+        });
+      }
+    },
+  );
+
   test("gives each reveal the normal of its own face, leaning towards the hole's axis", () => {
     // The window is on the front wall: its axis runs along +y into the hall.
     const jambs = reveals.filter((f) => Math.abs(f.normal[2]) < 1e-3);
@@ -755,6 +814,169 @@ describe("a window splayed on the inside", () => {
       expect(Math.hypot(...normal)).toBeCloseTo(1, 5);
     }
   });
+});
+
+describe("a pitched roof with an overhang and chimneys", () => {
+  const building = hallAndStore({});
+  Object.assign(building.buildings.b.roofs.r, { overhang: 0.25 });
+  Object.assign(building.buildings.b, {
+    fixtures: {
+      stack: {
+        kind: "chimney",
+        roof: "r",
+        position: [4, 1.5],
+        rotation: 30,
+        width: 0.8,
+        depth: 0.6,
+        height: 2,
+      },
+      round: {
+        kind: "chimney",
+        roof: "r",
+        position: [6, 2.5],
+        diameter: 0.6,
+        height: 2,
+      },
+    },
+  });
+  const layout = layOut(modelOf(building), "full");
+  const model = buildLayout(layout, plain);
+
+  test("bounds every corner of every built roof face, including the overhang", () => {
+    const roof = layout.placements.find((p) => p.feature === "r");
+    if (roof?.group !== "roof") throw new Error("Expected a roof");
+    const roofFaces = faces(
+      model,
+      (piece) => piece.feature === "r" && piece.part === "roof",
+    );
+    expect(roofFaces.length).toBeGreaterThan(0);
+    expect(roof.bounds.min[2]).toBeCloseTo(5.75, 6);
+    for (const { corners } of roofFaces) {
+      for (const corner of corners) {
+        for (const axis of [0, 1, 2] as const) {
+          const local = corner[axis] - roof.frame.origin[axis];
+          expect(local).toBeGreaterThanOrEqual(roof.bounds.min[axis] - 1e-6);
+          expect(local).toBeLessThanOrEqual(roof.bounds.max[axis] + 1e-6);
+        }
+      }
+    }
+  });
+
+  test("bounds an acute eaves mitre at four times the overhang", () => {
+    const halfWidth = 0.875;
+    const layout = layOut(
+      modelOf({
+        version: 1,
+        id: "acute-eaves",
+        plot: {
+          ...plot(25),
+          roofs: {
+            r: {
+              kind: "pyramid",
+              outline: {
+                points: [
+                  [4, 8],
+                  [14, 8 - halfWidth],
+                  [14, 8 + halfWidth],
+                ],
+              },
+              eaves: 5,
+              rise: 1,
+              overhang: 1,
+            },
+          },
+        },
+      }),
+      "full",
+    );
+    const roof = layout.placements.find((p) => p.feature === "r");
+    if (roof?.group !== "roof") throw new Error("Expected a roof");
+    const points = faces(
+      buildLayout(layout, plain),
+      (p) => p.part === "roof" && p.feature === "r",
+    ).flatMap(({ corners }) => corners);
+    expect(roof.bounds.min[0]).toBeCloseTo(0, 6);
+    expect(Math.min(...points.map(([x]) => x))).toBeCloseTo(0, 6);
+    for (const point of points) {
+      for (const axis of [0, 1, 2] as const) {
+        expect(point[axis]).toBeGreaterThanOrEqual(
+          roof.bounds.min[axis] - 1e-6,
+        );
+        expect(point[axis]).toBeLessThanOrEqual(roof.bounds.max[axis] + 1e-6);
+      }
+    }
+  });
+
+  test("runs the sides of rectangular and round chimneys down to the supporting roof", () => {
+    for (const feature of ["stack", "round"]) {
+      const chimney = layout.placements.find((p) => p.feature === feature);
+      if (chimney?.group !== "fixture") throw new Error("Expected a chimney");
+      const points = faces(
+        model,
+        (piece) => piece.feature === feature && piece.part === "fixture",
+      ).flatMap(({ corners }) => corners);
+      expect(chimney.bounds.min[2]).toBeLessThan(-0.1);
+      expect(Math.min(...points.map((p) => p[2]))).toBeCloseTo(
+        chimney.frame.origin[2] + chimney.bounds.min[2],
+        5,
+      );
+      const feet = points.filter((p) => p[2] < chimney.frame.origin[2] + 1.9);
+      expect(feet.length).toBeGreaterThan(0);
+      for (const [, y, z] of feet)
+        expect(z).toBeCloseTo(6 + Math.min(y - 2, 7 - y), 5);
+    }
+  });
+});
+
+test("reports a chimney inside a round roof's authored rim that crosses a facet chord", () => {
+  const angle = Math.PI / 48;
+  const centreAt = (radius: number) => [
+    12 + Math.round(1000 * radius * Math.cos(angle)) / 1000,
+    12 + Math.round(1000 * radius * Math.sin(angle)) / 1000,
+  ];
+  const { layout, unbuilt } = layOutAsFarAsBuilt(
+    modelOf({
+      version: 1,
+      id: "round-roof",
+      plot: {
+        ...plot(25),
+        roofs: {
+          r: { kind: "flat", outline: { circle: [12, 12, 10] }, eaves: 5 },
+        },
+        fixtures: {
+          rim: {
+            kind: "chimney",
+            roof: "r",
+            position: centreAt(9.98),
+            width: 0.02,
+            depth: 0.02,
+            height: 1,
+          },
+          inset: {
+            kind: "chimney",
+            roof: "r",
+            position: centreAt(9.95),
+            width: 0.02,
+            depth: 0.02,
+            height: 1,
+          },
+        },
+      },
+    }),
+    "full",
+  );
+  expect(unbuilt).toEqual([
+    {
+      feature: "rim",
+      what: 'a fixture whose footprint crosses the faceted outline of roof "r"',
+    },
+  ]);
+  expect(layout.placements.some((p) => p.feature === "rim")).toBe(false);
+  const cap = faces(
+    buildLayout(layout, plain),
+    (p) => p.feature === "inset",
+  ).filter(({ normal }) => normal[2] > 0.99);
+  expect(total(cap)).toBeCloseTo(0.02 ** 2, 7);
 });
 
 describe("a jettied storey", () => {

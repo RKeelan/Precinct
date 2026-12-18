@@ -48,6 +48,7 @@ export function profile(
   rise: number,
   drop: number,
   lod: Lod,
+  curved = rise > 1e-9,
 ): Vec2[] {
   const n = segmentsOf(lod);
   const w = width / 2;
@@ -65,19 +66,28 @@ export function profile(
     [-w, sill],
     [w, sill],
   ];
-  if (head === "flat" || rise <= 1e-9) {
+  if (head === "flat" || !curved) {
     points.push([w, sill + height], [-w, sill + height]);
     return points;
   }
   points.push([w, springing]);
-  if (head === "round" || head === "segmental") {
-    const radius = head === "round" ? w : (w * w + rise * rise) / (2 * rise);
-    const cz = springing + rise - radius;
-    const start = Math.atan2(springing - cz, w);
+  if (head === "round") {
+    const cz = springing + rise - w;
+    const start = Math.atan2(w - rise, w);
     const end = Math.PI - start;
     for (let k = 1; k < n; k++) {
       const a = start + ((end - start) * k) / n;
-      points.push([radius * Math.cos(a), cz + radius * Math.sin(a)]);
+      points.push([w * Math.cos(a), cz + w * Math.sin(a)]);
+    }
+  } else if (head === "segmental") {
+    const halfAngle = 2 * Math.atan2(rise, w);
+    const radius = Math.hypot(w, rise) ** 2 / (2 * rise);
+    for (let k = 1; k < n; k++) {
+      const a = halfAngle * (1 - (2 * k) / n);
+      points.push([
+        radius * Math.sin(a),
+        springing + rise - 2 * radius * Math.sin(a / 2) ** 2,
+      ]);
     }
   } else {
     // Two arcs centred on the springing line, meeting at the crown.
@@ -112,14 +122,15 @@ function profileOf(
   lod: Lod,
 ): Vec2[] {
   const width = size?.width ?? hole.width;
-  const rise = ((hole.rise ?? 0) * width) / hole.width;
+  const rise = hole.rise ?? 0;
   return profile(
     hole.head,
     width,
     size?.height ?? hole.height,
-    rise,
+    rise * (width / hole.width),
     size?.drop ?? 0,
     lod,
+    rise > 1e-9,
   );
 }
 

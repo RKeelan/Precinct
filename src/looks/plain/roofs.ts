@@ -13,6 +13,7 @@ import type {
 } from "../../look.ts";
 import type { RoofBaseKind } from "../../format/building.ts";
 import { newell } from "../../mesh/vec3.ts";
+import { eavesOf, overhangEdge } from "../../layout/roof-geometry.ts";
 import {
   all,
   at,
@@ -22,7 +23,6 @@ import {
   left,
   loop,
   material,
-  mitre,
   plan,
   plane,
   type Sink,
@@ -55,10 +55,6 @@ const thickness = 0.08;
 /** The outward normal in plan of the edge from `a` to `b` of a polygon that runs anticlockwise. */
 function outward(a: Vec2, b: Vec2): Vec2 {
   return left([a[0] - b[0], a[1] - b[1]]);
-}
-
-function same(p: Vec2, q: Vec2): boolean {
-  return Math.hypot(p[0] - q[0], p[1] - q[1]) < tiny;
 }
 
 /** A face of a vertical edge of the covering, from `a` to `b` in plan, facing `facing`. */
@@ -131,20 +127,7 @@ function strip(
   edgeFace: EdgeFace,
 ): void {
   const normal = outward(a, b);
-  const before = eaves.find(([, end]) => same(end, a));
-  const after = eaves.find(([start]) => same(start, b));
-  const corner = (p: Vec2, m: Vec2): Vec2 => [
-    p[0] + m[0] * overhang,
-    p[1] + m[1] * overhang,
-  ];
-  const a2 = corner(
-    a,
-    before ? mitre(outward(before[0], before[1]), normal) : normal,
-  );
-  const b2 = corner(
-    b,
-    after ? mitre(normal, outward(after[0], after[1])) : normal,
-  );
+  const { a2, b2, before, after } = overhangEdge(a, b, eaves, overhang);
   outside([a, b, b2, a2].map(lift(thickness)), up);
   soffit([a, b, b2, a2].map(lift(0)), down);
   edgeFace(a2, b2, normal);
@@ -156,11 +139,7 @@ function strip(
 function covering(p: RoofPlacement, context: Context): void {
   const name = coverings[p.variant ?? ""] ?? byKind[p.kind];
   const overhang = p.dimensions.overhang ?? 0;
-  const eaves = p.facets.flatMap((facet) =>
-    facet.points
-      .map((q, i): [Vec2, Vec2] => [plan(q), plan(at(facet.points, i + 1))])
-      .filter((_, i) => facet.edges[i] === "eaves"),
-  );
+  const eaves = eavesOf(p.facets);
   for (const facet of p.facets) {
     cover(facet, eaves, overhang, name, context);
   }

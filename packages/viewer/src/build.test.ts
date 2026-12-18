@@ -86,7 +86,9 @@ describe("buildFile", () => {
       look,
     });
     expect(outcome.built).toBe(true);
-    expect(outcome.findings).toContain("Missing kind well (yard-well)");
+    expect(outcome.findings).toContain(
+      "Missing kind well (yard-well): the look has no such kind",
+    );
   });
 
   test("says when the builder fails", async () => {

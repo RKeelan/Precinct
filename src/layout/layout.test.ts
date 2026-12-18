@@ -654,10 +654,12 @@ describe("building with a look that lacks kinds and materials", () => {
     expect(model.missing).toContainEqual({
       feature: "front-door",
       kind: "door.plank",
+      reason: { type: "absent" },
     });
     expect(model.missing).toContainEqual({
       feature: "hall:0",
       kind: "masonry.brick",
+      reason: { type: "absent" },
     });
     const fallbacks = model.pieces.filter((p) => p.fallback);
     expect(fallbacks.some((p) => p.feature === "house-roof")).toBe(true);
@@ -679,9 +681,97 @@ describe("building with a look that lacks kinds and materials", () => {
   test("gives the shell masonry and earth where the look has no construction or surface", () => {
     expect(Object.keys(model.buffers).sort()).toEqual(["earth", "masonry"]);
   });
+
+  test("uses the preferred material for blocks and keeps the roof and shell fallbacks", () => {
+    const model = buildLayout(houseLayout, { ...bare, fallback: "earth" });
+    expect(
+      model.pieces
+        .filter((piece) => piece.fallback && piece.feature === "front-door")
+        .map((piece) => piece.material),
+    ).toEqual(["earth", "earth"]);
+    expect(
+      model.pieces.find((piece) => piece.feature === "house-roof")?.material,
+    ).toBe("masonry");
+    expect(
+      model.pieces.find(
+        (piece) => piece.feature === "hall:0" && piece.part === "wall",
+      )?.material,
+    ).toBe("masonry");
+  });
 });
 
 describe("a look's kind that fails", () => {
+  test("falls back when the thrown value cannot be converted to a string", () => {
+    const look: Look = {
+      ...plain,
+      kinds: {
+        ...plain.kinds,
+        fixture: {
+          ...plain.kinds.fixture,
+          well: {
+            make() {
+              throw Object.create(null);
+            },
+          },
+        },
+      },
+    };
+    const model = buildLayout(houseLayout, look);
+    expect(model.missing).toContainEqual({
+      feature: "yard-well",
+      kind: "well",
+      reason: { type: "threw", message: "could not read the thrown value" },
+    });
+    expect(
+      model.pieces.some((p) => p.feature === "yard-well" && p.fallback),
+    ).toBe(true);
+  });
+
+  test.each(["positions", "normals", "uvs", "colours"] as const)(
+    "falls back when %s would overflow float32",
+    (attribute) => {
+      const look: Look = {
+        ...plain,
+        kinds: {
+          ...plain.kinds,
+          fixture: {
+            ...plain.kinds.fixture,
+            table: {
+              make(_, __, buffers) {
+                const buffer = buffers.masonry;
+                if (buffer === undefined) throw new Error("Expected masonry");
+                buffer.poly(
+                  [
+                    [0, 0, 0],
+                    [1, 0, 0],
+                    [0, 1, 0],
+                  ],
+                  () => [0, 0],
+                  [1, 1, 1],
+                );
+                buffer[attribute][0] = 1e40;
+              },
+            },
+          },
+        },
+      };
+      const model = buildLayout(houseLayout, look);
+      expect(model.missing).toContainEqual({
+        feature: "kitchen-table",
+        kind: "table",
+        reason: {
+          type: "invalid",
+          message: expect.stringMatching(
+            new RegExp(`${attribute} .*outside float32 range`),
+          ),
+        },
+      });
+      expect(
+        model.pieces.some((p) => p.feature === "kitchen-table" && p.fallback),
+      ).toBe(true);
+    },
+  );
+
   test("is replaced by the fallback", () => {
     const look: Look = {
       ...plain,
@@ -704,8 +794,19 @@ describe("a look's kind that fails", () => {
     };
     const model = buildLayout(houseLayout, look);
     expect(model.missing).toEqual([
-      { feature: "yard-well", kind: "well" },
-      { feature: "kitchen-table", kind: "table" },
+      {
+        feature: "yard-well",
+        kind: "well",
+        reason: { type: "threw", message: "broken" },
+      },
+      {
+        feature: "kitchen-table",
+        kind: "table",
+        reason: {
+          type: "invalid",
+          message: expect.stringContaining("not the number of a vertex"),
+        },
+      },
     ]);
   });
 });

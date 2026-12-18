@@ -35,9 +35,10 @@ import {
   spotOf,
   thicknessAt,
 } from "../bodies/spots.ts";
-import { type Edge, stationAt } from "../model/edges.ts";
+import { type Edge, pathEdges, stationAt } from "../model/edges.ts";
 import {
   edgeToPlot,
+  frameFrom,
   heightIn,
   heightOut,
   normaliseDegrees,
@@ -46,7 +47,7 @@ import {
 } from "../model/frames.ts";
 import { baseKind } from "../model/holders.ts";
 import { allHolders } from "../model/queries.ts";
-import { distanceAlong, distanceTo } from "../model/region.ts";
+import { distanceAlong, distanceTo, within } from "../model/region.ts";
 import type {
   Ceiling,
   Course,
@@ -64,6 +65,7 @@ import {
   dot,
   left,
   normalise,
+  polar,
   type Point,
   scale,
   sub,
@@ -73,7 +75,7 @@ import type { PlanSpace } from "../walls/plan.ts";
 import { heightAt } from "../walls/profiles.ts";
 import { planeHeight, type RoofSurface } from "../walls/roofs.ts";
 import type { Side as StretchSide, Stretch } from "../walls/types.ts";
-import { inRing, type Ring, ringArea } from "./arrangement.ts";
+import { inRing, type Ring, ringArea, triangulate } from "./arrangement.ts";
 import {
   beyond,
   type Context,
@@ -87,6 +89,8 @@ import { outlinePoints, pathPoints } from "./facet.ts";
 import { cutsFloor, type PlanShaft } from "./floors.ts";
 import { type HoleFrame, profile } from "./holes.ts";
 import { between } from "./walls.ts";
+import { newell } from "../mesh/vec3.ts";
+import { eavesOf, overhangEdge } from "./roof-geometry.ts";
 
 /** The 32-bit FNV-1a hash of a string's UTF-8 bytes. */
 export function seedOf(text: string): number {
@@ -697,6 +701,7 @@ function fixturePlacement(
   let foot: number;
   let rotation: number;
   let side: Side;
+  let roofSurface: FixturePlacement["roofSurface"];
   if (placing.by === "position") {
     centre = pointOut(holder.frame, placing.position);
     rotation = holder.frame.rotation + placing.rotation + 90;
@@ -707,6 +712,47 @@ function fixturePlacement(
         (r) => r.id === placing.roof,
       );
       foot = surface?.heightAt(centre) ?? 0;
+      if (surface !== undefined) {
+        const roof = holderFor(context, surface.id).roofs.get(surface.id);
+        if (roof !== undefined) {
+          const sides = context.lod === "full" ? 16 : 6;
+          const footprint: Vec2[] = round
+            ? Array.from({ length: sides }, (_, i) =>
+                scale(polar((2 * Math.PI * i) / sides), width / 2),
+              )
+            : [
+                [-width / 2, -depth / 2],
+                [width / 2, -depth / 2],
+                [width / 2, depth / 2],
+                [-width / 2, depth / 2],
+              ];
+          const outline = outlinePoints(surface.outline, context.lod);
+          const frame = frameFrom(centre, rotation, foot);
+          if (
+            !within(
+              pathEdges(
+                footprint.map((p) => pointOut(frame, p)),
+                true,
+              ),
+              pathEdges(outline, true),
+            )
+          ) {
+            context.unbuilt(
+              fixture.id,
+              `a fixture whose footprint crosses the faceted outline of roof "${roof.id}"`,
+            );
+            return undefined;
+          }
+          roofSurface = fixtureRoof(
+            context,
+            roof,
+            surface,
+            outline,
+            footprint,
+            frame,
+          );
+        }
+      }
     } else foot = floorAt(context, centre, fixture.in);
     side =
       placing.roof !== undefined
@@ -750,6 +796,13 @@ function fixturePlacement(
             foot + 0.01,
           ) ?? "outside");
   }
+  const bounds = centred(width, depth, fixture.height);
+  if (roofSurface !== undefined) {
+    bounds.min[2] = Math.min(
+      0,
+      ...roofSurface.flatMap(({ points }) => points.map((p) => p[2])),
+    );
+  }
   return {
     ...common(
       "fixture",
@@ -757,12 +810,72 @@ function fixturePlacement(
       fixture.id,
       { origin: [centre[0], centre[1], foot], rotation },
       dimensions,
-      centred(width, depth, fixture.height),
+      bounds,
       side,
     ),
     kind,
     light: fixture.light,
+    ...(roofSurface === undefined ? {} : { roofSurface }),
   };
+}
+
+/** The polygons of the supporting roof clipped to the fixture's footprint. */
+function fixtureRoof(
+  context: Context,
+  roof: Roof,
+  surface: RoofSurface,
+  outline: Ring,
+  footprint: Vec2[],
+  frame: ReturnType<typeof frameFrom>,
+): NonNullable<FixturePlacement["roofSurface"]> {
+  const clips = footprint.map((p, i) => {
+    const q = footprint[(i + 1) % footprint.length] as Vec2;
+    const gradient = scale(left(normalise(sub(q, p))), -1);
+    return { gradient, constant: -dot(gradient, p) };
+  });
+  const result: NonNullable<FixturePlacement["roofSurface"]> = [];
+  for (const facet of facetsOf(context, roof, surface, outline)) {
+    const points = facet.points.map(([x, y, z]): Vec3 => [
+      ...pointIn(frame, [x, y]),
+      heightIn(frame, z),
+    ]);
+    const plane = facetPlane(points);
+    if (plane === undefined) continue;
+    const ring = points.map(([x, y]): Vec2 => [x, y]);
+    const triangles = triangulate(ring);
+    for (let i = 0; i < triangles.length; i += 3) {
+      const triangle = triangles
+        .slice(i, i + 3)
+        .map((index) => ring[index] as Vec2);
+      const clipped = clips.reduce(
+        (polygon, { gradient, constant }) =>
+          clipBelow(polygon, gradient, constant),
+        triangle,
+      );
+      if (clipped.length < 3 || Math.abs(ringArea(clipped)) <= 1e-12) continue;
+      if (ringArea(clipped) < 0) clipped.reverse();
+      result.push({
+        points: clipped.map((p): Vec3 => [...p, planeHeight(plane, p)]),
+        perimeter: clipped.map((p, j) => {
+          const q = clipped[(j + 1) % clipped.length] as Vec2;
+          return clips.some(
+            (clip) =>
+              Math.abs(planeHeight(clip, p)) < 1e-8 &&
+              Math.abs(planeHeight(clip, q)) < 1e-8,
+          );
+        }),
+      });
+    }
+  }
+  return result;
+}
+
+function facetPlane(points: Vec3[]) {
+  const [nx, ny, nz] = newell(points);
+  const [x, y, z] = points[0] as Vec3;
+  if (nz <= 0) return undefined;
+  const gradient: Point = [-nx / nz, -ny / nz];
+  return { gradient, constant: z - dot(gradient, [x, y]) };
 }
 
 // Stairs.
@@ -1239,12 +1352,6 @@ function roofPlacements(
     edges: f.edges,
     below: f.below,
   }));
-  const eaves = Math.min(
-    ...placedFacets.flatMap((f) => f.points.map((p) => p[2])),
-  );
-  const crown = Math.max(
-    ...placedFacets.flatMap((f) => f.points.map((p) => p[2])),
-  );
   const outlineHolder = outline.map((p) => inHolder(holder, p));
   const dimensions: Record<string, number> = { overhang: roof.overhang };
   if (roof.rise !== undefined) dimensions.rise = roof.rise;
@@ -1252,7 +1359,35 @@ function roofPlacements(
     dimensions.oculus = roof.oculus;
     context.unbuilt(roof.id, "the cut for an oculus");
   }
-  const reach = roof.overhang + 0.5;
+  const eaves = roof.overhang > 0 ? eavesOf(placedFacets) : [];
+  const surfacePoints = placedFacets.flatMap((facet) => {
+    const points = [...facet.points];
+    if (eaves.length === 0) return points;
+    const plane = facetPlane(facet.points);
+    if (plane === undefined) return points;
+    facet.edges.forEach((edge, i) => {
+      if (edge !== "eaves") return;
+      const [ax, ay] = facet.points[i] as Vec3;
+      const [bx, by] = facet.points[(i + 1) % facet.points.length] as Vec3;
+      const { a2, b2 } = overhangEdge([ax, ay], [bx, by], eaves, roof.overhang);
+      points.push(...[a2, b2].map((p): Vec3 => [...p, planeHeight(plane, p)]));
+    });
+    return points;
+  });
+  const cover = boxOf3(surfacePoints);
+  const low = surfacePoints.length === 0 ? roof.eaves : cover.min[2];
+  const high = surfacePoints.length === 0 ? roof.eaves : cover.max[2];
+  const box = boxOf3(
+    outlineHolder.flatMap((p): Vec3[] => [
+      [...p, low],
+      [...p, high + 0.5],
+    ]),
+    [roof.overhang + 0.5, roof.overhang + 0.5, 0],
+  );
+  for (const axis of [0, 1] as const) {
+    box.min[axis] = Math.min(box.min[axis], cover.min[axis]);
+    box.max[axis] = Math.max(box.max[axis], cover.max[axis]);
+  }
   const placement: RoofPlacement = {
     ...common(
       "roof",
@@ -1260,13 +1395,7 @@ function roofPlacements(
       roof.id,
       holderFrame(holder),
       dimensions,
-      boxOf3(
-        outlineHolder.flatMap((p): Vec3[] => [
-          [p[0], p[1], eaves],
-          [p[0], p[1], crown + 0.5],
-        ]),
-        [reach, reach, 0],
-      ),
+      box,
       "outside",
     ),
     kind: baseKind(roof.kind) as RoofPlacement["kind"],
