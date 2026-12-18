@@ -33,6 +33,7 @@ export interface Report {
 
 /** A scene's figures and cameras, placed in the model the server holds. */
 export interface SceneReport {
+  id: string;
   /** The scene's name, or its identifier where it has none. */
   label: string;
   figures: scene.Figure[];

@@ -167,7 +167,9 @@ The viewer serves a building file, or a scene file with the building file it nam
 
 The viewer's server builds the building file with the plain look when it starts and each time the file changes, once for the whole precinct and once for each building built without the rest of the precinct. It sends the page the findings and, for each of these subjects, its model and what the page needs of the building model to cut it and hide its walls: its levels, the walls a three-quarters view may hide, and the entrances a walk starts in front of. The page puts each new model in place of the last without reloading. When the file does not build, the page lists why and keeps the last model that did.
 
-The stills command renders each of a scene's saved cameras to an image file, so a scene can be read without opening the viewer.
+`precinct render <scene> --out <folder>` builds and checks the scene and its building as the viewer does. Warnings are printed and rendering continues. If there are errors, the command reports them and exits before opening a browser. A scene without saved cameras writes no files.
+
+The command opens the viewer page in a headless Chromium, Chrome or Edge. The browser's path is required, from `--browser <path>` or `PRECINCT_BROWSER`. The page takes up each saved camera, draws it with the viewer's controls hidden, and sends the PNG back to the server. The server writes one file per camera, named for the scene and the camera, as in `vespers.from-door.png`. The image defaults to 1600 by 1000 pixels, and `--width` and `--height` set its size. The browser and server stop when all stills are written or the render fails or times out.
 
 ## Plans
 
@@ -193,6 +195,6 @@ The core library holds parsing, validation, the builder, the look interface, the
 * It has no dependence on Three.js. The builder's output is plain buffers and records, and the glTF writer is Precinct's own.
 * It loads in a browser page and in a worker as well as under Bun, so it does not rely on a file system. Reading and writing files is the commands' work.
 
-The viewer uses Three.js and depends on the library. The library does not depend on the viewer. The viewer is a package of its own, which `precinct serve` loads by name when it runs, so the library's other commands work without it.
+The viewer uses Three.js and depends on the library. The library does not depend on the viewer. The viewer is a package of its own, which `precinct serve` and `precinct render` load by name when they run, so the library's other commands work without it.
 
 The bake command runs Blender as a separate program. Neither the library nor the viewer needs Blender; without a bake, the viewer uses the flat fill light.

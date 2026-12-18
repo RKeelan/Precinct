@@ -1,7 +1,8 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { inflateSync } from "node:zlib";
 import { addressesOf, checkerFor, main } from "./cli.ts";
 import { formatFinding } from "./findings.ts";
 
@@ -29,6 +30,231 @@ function scratchFile(name: string, text: string): string {
   const path = join(scratch, name);
   writeFileSync(path, text);
   return path;
+}
+
+describe("precinct render", () => {
+  test("requires an explicit browser path or PRECINCT_BROWSER", async () => {
+    const child = Bun.spawn(
+      ["bun", cli, "render", "examples/house.scene.json", "--out", scratch],
+      { stderr: "pipe", env: { ...process.env, PRECINCT_BROWSER: undefined } },
+    );
+    expect(await new Response(child.stderr).text()).toContain(
+      "Use --browser <path> or set PRECINCT_BROWSER",
+    );
+    expect(await child.exited).toBe(2);
+  });
+
+  test.each([
+    [[], "Use --out <folder>"],
+    [["--out"], "Invalid option: --out"],
+    [["--browser-arg"], "Invalid option: --browser-arg"],
+    [["--unknown", "1"], "Invalid option: --unknown"],
+    [
+      ["--out", scratch, "--browser", "browser", "--width", "0"],
+      "--width must be",
+    ],
+    [
+      ["--out", scratch, "--browser", "browser", "--height", "2.5"],
+      "--height must be",
+    ],
+    [
+      [
+        "--out",
+        scratch,
+        "--browser",
+        "browser",
+        "--height",
+        "9007199254740992",
+      ],
+      "--height must be",
+    ],
+  ] as const)("rejects invalid render arguments %j", async (args, message) => {
+    const errors: string[] = [];
+    expect(
+      await main(
+        ["render", "examples/house.scene.json", ...args],
+        () => {},
+        (line) => errors.push(line),
+      ),
+    ).toBe(2);
+    expect(errors.join("\n")).toContain(message);
+  });
+
+  test("requires a scene file", async () => {
+    const errors: string[] = [];
+    expect(
+      await main(
+        ["render", "house.building.json"],
+        () => {},
+        (line) => errors.push(line),
+      ),
+    ).toBe(2);
+    expect(errors).toEqual(["The file name must end in .scene.json"]);
+  });
+
+  test("forwards sizes, a browser path and ordered browser arguments to render", async () => {
+    const viewerPackage = "precinct-viewer";
+    const viewer = await import(viewerPackage);
+    const scene = join(root, "examples", "house.scene.json");
+    const folder = join(scratch, "forwarded-stills");
+    const browser = join(scratch, "browser");
+    const log = () => {};
+    const expectedOptions = {
+      browser,
+      browserArgs: ["--no-sandbox", "--disable-gpu-vsync"],
+      folder,
+      width: 320,
+      height: 200,
+      log,
+    };
+    const errors: string[] = [];
+    const render = viewer.render;
+    const renderSpy = spyOn(viewer, "render").mockImplementation(
+      (file: string, options: typeof expectedOptions) =>
+        render(file, options, () => {
+          throw new Error("Stubbed browser launch");
+        }),
+    );
+    try {
+      expect(
+        await main(
+          [
+            "render",
+            scene,
+            "--width",
+            "320",
+            "--height",
+            "200",
+            "--browser",
+            browser,
+            "--browser-arg",
+            "--no-sandbox",
+            "--browser-arg",
+            "--disable-gpu-vsync",
+            "--out",
+            folder,
+          ],
+          log,
+          (line) => errors.push(line),
+        ),
+      ).toBe(1);
+      expect(errors).toEqual(["Cannot render: Stubbed browser launch"]);
+      expect(renderSpy.mock.calls).toEqual([[scene, expectedOptions]]);
+    } finally {
+      renderSpy.mockRestore();
+    }
+  });
+
+  test.skipIf(!process.env.PRECINCT_BROWSER)(
+    "renders the house through a browser",
+    async () => {
+      const folder = join(scratch, "house-stills");
+      const width = 320;
+      const height = 200;
+      // PRECINCT_BROWSER_ARGS supplies whitespace-separated browser flags for this test.
+      const browserArgs = (
+        process.env.PRECINCT_BROWSER_ARGS?.match(/\S+/g) ?? []
+      ).flatMap((arg) => ["--browser-arg", arg]);
+      const { code, stderr } = await run(
+        "render",
+        "examples/house.scene.json",
+        "--out",
+        folder,
+        "--width",
+        String(width),
+        "--height",
+        String(height),
+        ...browserArgs,
+      );
+      expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+      const stills = new Map<string, Buffer>();
+      for (const camera of [
+        "from-door",
+        "ground-plan",
+        "ground-floor",
+        "kitchen",
+        "street",
+        "yard",
+      ]) {
+        const png = Buffer.from(
+          await Bun.file(
+            join(folder, `afternoon-call.${camera}.png`),
+          ).arrayBuffer(),
+        );
+        expect([...png.subarray(0, 8)]).toEqual([
+          137, 80, 78, 71, 13, 10, 26, 10,
+        ]);
+        expect(png.readUInt32BE(16)).toBe(width);
+        expect(png.readUInt32BE(20)).toBe(height);
+        const pixels = decodePixels(png, width, height);
+        expect(
+          pixels.every((value, index) => value === pixels[index % 4]),
+        ).toBe(false);
+        for (const [otherCamera, otherPixels] of stills) {
+          expect(
+            pixels.equals(otherPixels),
+            `Stills for ${camera} and ${otherCamera} have identical pixels`,
+          ).toBe(false);
+        }
+        stills.set(camera, pixels);
+      }
+    },
+    75_000,
+  );
+});
+
+/** Decodes Chromium's 8-bit RGB or RGBA canvas PNGs to RGBA pixels. */
+function decodePixels(png: Buffer, width: number, height: number) {
+  expect(png[24]).toBe(8);
+  expect([2, 6]).toContain(png.readUInt8(25));
+  expect(png[28]).toBe(0);
+  const channels = png[25] === 6 ? 4 : 3;
+  const data: Buffer[] = [];
+  for (let offset = 8; offset < png.length;) {
+    const length = png.readUInt32BE(offset);
+    if (png.toString("ascii", offset + 4, offset + 8) === "IDAT") {
+      data.push(png.subarray(offset + 8, offset + 8 + length));
+    }
+    offset += 12 + length;
+  }
+  const raw = inflateSync(Buffer.concat(data));
+  const stride = width * channels + 1;
+  expect(raw.length).toBe(height * stride);
+  const pixels = Buffer.alloc(width * height * 4, 255);
+  for (let y = 0; y < height; y++) {
+    const row = y * stride;
+    const filter = raw.readUInt8(row);
+    for (let x = 0; x < stride - 1; x++) {
+      const index = row + x + 1;
+      const left = x >= channels ? raw.readUInt8(index - channels) : 0;
+      const above = y > 0 ? raw.readUInt8(index - stride) : 0;
+      const diagonal =
+        y > 0 && x >= channels ? raw.readUInt8(index - stride - channels) : 0;
+      const prediction = [
+        0,
+        left,
+        above,
+        Math.floor((left + above) / 2),
+        paeth(left, above, diagonal),
+      ][filter];
+      if (prediction === undefined)
+        throw new Error(`Unknown PNG filter ${filter}`);
+      const value = (raw.readUInt8(index) + prediction) & 255;
+      raw[index] = value;
+      const pixel = y * width + Math.floor(x / channels);
+      pixels[pixel * 4 + (x % channels)] = value;
+    }
+  }
+  return pixels;
+}
+
+function paeth(left: number, above: number, diagonal: number) {
+  const estimate = left + above - diagonal;
+  const a = Math.abs(estimate - left);
+  const b = Math.abs(estimate - above);
+  const c = Math.abs(estimate - diagonal);
+  if (a <= b && a <= c) return left;
+  return b <= c ? above : diagonal;
 }
 
 describe("precinct validate", () => {
@@ -222,6 +448,7 @@ describe("precinct validate", () => {
       "       precinct build <file> --out <folder>",
       "       precinct plan <file> --out <folder>",
       "       precinct serve <file> [--host <address>] [--port <n>]",
+      "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>]",
     ]);
     expect(code).toBe(2);
   });
@@ -462,6 +689,7 @@ describe("main", () => {
       "       precinct build <file> --out <folder>",
       "       precinct plan <file> --out <folder>",
       "       precinct serve <file> [--host <address>] [--port <n>]",
+      "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>]",
     ]);
     expect(code).toBe(2);
   });
