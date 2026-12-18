@@ -42,7 +42,7 @@ const unitTolerance = 0.005;
 
 /**
  * Checks that a mesh's faces are valid: the four vertex arrays hold the same number of vertices,
- * every index names a vertex, every number is finite, every normal is a unit vector to within
+ * every index names a vertex, every component stays finite in float32, every normal is a unit vector to within
  * `unitTolerance`, and every triangle has an area greater than zero and runs anticlockwise seen
  * from the side its first corner's normal points to. Returns a description of each kind of fault
  * found, or nothing when the faces are valid.
@@ -75,6 +75,11 @@ export function checkMesh(mesh: MeshArrays): string[] {
   for (const [name] of attributes) {
     const fault = scan(mesh[name], (value) => !Number.isFinite(value));
     if (fault) problems.push(`${name} ${fault} not finite`);
+    const overflow = scan(
+      mesh[name],
+      (value) => Number.isFinite(value) && !Number.isFinite(Math.fround(value)),
+    );
+    if (overflow) problems.push(`${name} ${overflow} outside float32 range`);
   }
   const vertices = Math.min(...counts);
   const names = (index: number) =>

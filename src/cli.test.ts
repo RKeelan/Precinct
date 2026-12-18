@@ -108,6 +108,7 @@ describe("precinct render", () => {
       folder,
       width: 320,
       height: 200,
+      textureSize: 64,
       look: testLook,
       log,
     };
@@ -129,6 +130,8 @@ describe("precinct render", () => {
             "320",
             "--height",
             "200",
+            "--texture-size",
+            "64",
             "--browser",
             browser,
             "--browser-arg",
@@ -452,23 +455,45 @@ describe("precinct validate", () => {
     const { stderr, code } = await run(...args);
     expect(stderr.trim().split("\n")).toEqual([
       "Usage: precinct validate <file>",
-      "       precinct build <file> --out <folder> [--look <module>]",
+      "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>]",
       "       precinct plan <file> --out <folder>",
-      "       precinct serve <file> [--host <address>] [--port <n>] [--look <module>]",
-      "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>]",
+      "       precinct serve <file> [--host <address>] [--port <n>] [--look <module>] [--texture-size <pixels>]",
+      "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>] [--texture-size <pixels>]",
     ]);
     expect(code).toBe(2);
   });
 });
 
+test.each([
+  ["build", "missing.building.json", ["--out", "unused"]],
+  ["serve", "missing.building.json", []],
+  ["render", "missing.scene.json", ["--out", "unused", "--browser", "unused"]],
+] as const)(
+  "rejects an oversized texture size before running %s",
+  async (command, file, options) => {
+    const { code, stderr } = await run(
+      command,
+      file,
+      ...options,
+      "--texture-size",
+      "4294967296",
+    );
+    expect(code).toBe(2);
+    expect(stderr).toContain("--texture-size");
+    expect(stderr).not.toContain("Cannot read");
+  },
+);
+
 describe("precinct build", () => {
-  test("writes the selected look's material to the model", async () => {
+  test("writes the selected look's material and caps its texture size", async () => {
     const folder = join(scratch, "custom-look");
     const { stdout, stderr, code } = await run(
       "build",
       "examples/house.building.json",
       "--look",
       "src/test-fixtures/look.ts",
+      "--texture-size",
+      "64",
       "--out",
       folder,
     );
@@ -488,6 +513,10 @@ describe("precinct build", () => {
         }),
       }),
     );
+    const imageView = gltf.bufferViews[gltf.images[0].bufferView];
+    const png = 28 + bytes.readUInt32LE(12) + imageView.byteOffset;
+    expect(bytes.readUInt32BE(png + 16)).toBe(64);
+    expect(bytes.readUInt32BE(png + 20)).toBe(64);
   });
 
   test.each([
@@ -810,10 +839,10 @@ describe("main", () => {
     const { err, code } = await runMain("unknown");
     expect(err).toEqual([
       "Usage: precinct validate <file>",
-      "       precinct build <file> --out <folder> [--look <module>]",
+      "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>]",
       "       precinct plan <file> --out <folder>",
-      "       precinct serve <file> [--host <address>] [--port <n>] [--look <module>]",
-      "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>]",
+      "       precinct serve <file> [--host <address>] [--port <n>] [--look <module>] [--texture-size <pixels>]",
+      "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>] [--texture-size <pixels>]",
     ]);
     expect(code).toBe(2);
   });
@@ -881,14 +910,25 @@ describe("precinct serve", () => {
     const serveSpy = spyOn(viewer, "serve").mockImplementation(serve);
     try {
       const code = await main(
-        ["serve", file, "--look", lookPath, "--host", host, "--port", "0"],
+        [
+          "serve",
+          file,
+          "--look",
+          lookPath,
+          "--host",
+          host,
+          "--port",
+          "0",
+          "--texture-size",
+          "64",
+        ],
         log,
       );
       const running = await serveSpy.mock.results[0]?.value;
       try {
         expect(code).toBe(0);
         expect(serveSpy.mock.calls).toEqual([
-          [file, { host, port: 0, look: testLook, log }],
+          [file, { host, port: 0, look: testLook, textureSize: 64, log }],
         ]);
         const findings = running.report.findings;
         expect(findings).toContainEqual(

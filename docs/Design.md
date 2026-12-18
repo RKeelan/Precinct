@@ -123,13 +123,13 @@ The builder's first step turns the building model into a layout, and uses no loo
 * The shell: the geometry the builder makes itself, which is the walls cut round their openings and the flat floors and ceilings.
 * The placements: one for each kind the file places, giving the kind's name, its dimensions, its position and orientation, and the identifier of the feature it belongs to.
 
-A placement is data and holds no geometry. The builder's second step passes each placement to the look, which makes it. The layout is also an output in its own right, so a program can take the shell and the placements and make each kind by means of its own, without a look written for Precinct.
+A placement describes the kind's bounds and the surfaces it meets. The builder's second step passes each placement to the look, which makes the kind's faces. The layout is also an output in its own right, so a program can take the shell and the placements and make each kind by means of its own, without a look written for Precinct.
 
 ## The builder's output
 
 With a look, the builder produces two things.
 
-The first is the mesh buffers, one for each named material. Every face goes to a buffer, so every surface has a named material.
+The first is the mesh buffers, one for each named material that has faces. Every face goes to a buffer, so every surface has a named material.
 
 The second is the record of pieces. It says what each piece of geometry is (a wall, a door, a space) and which identified feature it belongs to. A feature's faces may be spread over several material buffers, so the builder keeps the association between faces and features across buffers. A program can then find one door's faces, hide one wall, or make walls solid and doors open.
 
@@ -180,6 +180,8 @@ A plan is drawn from the building model and the bodies of its walls, without the
 ## Light
 
 A room is lit mostly by light that has bounced off its walls and floor. Precinct works that light out ahead of time, by baking, and not as each frame is drawn. Baking suits a building because the building and its furniture never move.
+
+A look may paint shading intrinsic to a material, such as its joints, grain and weathering. The viewer and the bake supply light that depends on the scene or the placement, including cast shadows, sunlight and light from fixtures.
 
 * The bake is a stage after the builder. It takes the builder's output and the light sources, and its result is stored beside the geometry it was made from.
 * Blender does the baking. `precinct bake` writes the builder's output and the light sources for Blender, runs Blender without a window to bake each layer with its Cycles renderer, and stores the layers it returns.

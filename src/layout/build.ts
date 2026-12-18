@@ -11,6 +11,7 @@ import type {
   MeshBuffer,
   MeshBuffers,
   MeshData,
+  MissingKind,
   Model,
   Piece,
   Placement,
@@ -58,7 +59,7 @@ class Builder {
   readonly #look: Look;
   readonly #targets = new Map<string, GrowableMesh>();
   readonly #pieces: Piece[] = [];
-  readonly #missing: { feature: string; kind: string }[] = [];
+  readonly #missing: MissingKind[] = [];
   readonly #reported = new Set<string>();
 
   constructor(look: Look) {
@@ -66,11 +67,11 @@ class Builder {
   }
 
   /** Reports a kind as missing for a feature, once. */
-  #miss(feature: string, kind: string): void {
+  #miss(feature: string, kind: string, reason: MissingKind["reason"]): void {
     const key = `${feature}\u0000${kind}`;
     if (this.#reported.has(key)) return;
     this.#reported.add(key);
-    this.#missing.push({ feature, kind });
+    this.#missing.push({ feature, kind, reason });
   }
 
   #target(material: string): GrowableMesh {
@@ -103,7 +104,7 @@ class Builder {
     if (has(full)) return full;
     const base = table?.[baseKind(kind)];
     if (has(base)) return base;
-    this.#miss(feature, kind);
+    this.#miss(feature, kind, { type: "absent" });
     return fallback;
   }
 
@@ -132,8 +133,10 @@ class Builder {
       Record<string, Kind<Placement>> | undefined;
     const kind = group?.[full] ?? group?.[placement.kind];
     const made =
-      kind === undefined ? undefined : this.#make(kind, placement, lod);
-    if (made !== undefined) {
+      kind === undefined
+        ? ({ type: "absent" } as const)
+        : this.#make(kind, placement, lod);
+    if (Array.isArray(made)) {
       for (const [side, buffers] of made) {
         for (const [material, buffer] of Object.entries(buffers)) {
           if (buffer.indices.length === 0) continue;
@@ -155,14 +158,21 @@ class Builder {
       }
       return;
     }
-    this.#miss(placement.feature, full);
+    this.#miss(placement.feature, full, made);
+    const preferred = this.#look.fallback;
+    const material =
+      !isRoofSurface(placement) &&
+      preferred !== undefined &&
+      Object.hasOwn(this.#look.materials, preferred)
+        ? preferred
+        : "masonry";
     for (const [side, buffer] of fallback(
       placement,
-      this.#look.materials.masonry,
+      this.#look.materials[material],
     )) {
       if (buffer.indices.length === 0) continue;
       const { start, count } = appendMesh(
-        this.#target("masonry"),
+        this.#target(material),
         buffer,
         placement.frame,
       );
@@ -171,7 +181,7 @@ class Builder {
         part: placement.group,
         kind: full,
         fallback: true,
-        material: "masonry",
+        material,
         side,
         start,
         count,
@@ -179,12 +189,12 @@ class Builder {
     }
   }
 
-  /** The faces a look's kind makes, or nothing where it throws or its faces are not valid. */
+  /** The faces a look's kind makes, or the reason it failed. */
   #make(
     kind: Kind<Placement>,
     placement: Placement,
     lod: Lod,
-  ): [Side, MeshBuffers][] | undefined {
+  ): [Side, MeshBuffers][] | MissingKind["reason"] {
     const materials = Object.keys(this.#look.materials);
     const buffers = (): MeshBuffers =>
       Object.fromEntries(materials.map((m) => [m, createMeshBuffer()]));
@@ -196,18 +206,21 @@ class Builder {
         { lod, inside, outside },
         placement.side === "inside" ? inside : outside,
       );
-    } catch {
-      return undefined;
+    } catch (error) {
+      return { type: "threw", message: thrownMessage(error) };
     }
     const made: [Side, MeshBuffers][] = [
       ["inside", inside],
       ["outside", outside],
     ];
-    for (const [, set] of made) {
+    for (const [side, set] of made) {
       for (const [material, buffer] of Object.entries(set)) {
-        if (!materials.includes(material) && buffer.indices.length > 0)
-          return undefined;
-        if (checkMesh(buffer).length > 0) return undefined;
+        const message = bufferProblem(buffer, materials.includes(material));
+        if (message !== undefined)
+          return {
+            type: "invalid",
+            message: `${side} buffer ${material}: ${message}`,
+          };
       }
     }
     return made;
@@ -232,6 +245,57 @@ class Builder {
       missing: this.#missing,
     };
   }
+}
+
+function thrownMessage(error: unknown): string {
+  try {
+    return String(error instanceof Error ? error.message : error);
+  } catch {
+    return "could not read the thrown value";
+  }
+}
+
+function bufferProblem(
+  buffer: MeshBuffer,
+  knownMaterial: boolean,
+): string | undefined {
+  for (const field of [
+    "positions",
+    "normals",
+    "uvs",
+    "colours",
+    "indices",
+  ] as const) {
+    if (!Array.isArray(buffer?.[field])) return `${field} must be an array`;
+  }
+  if (!knownMaterial && buffer.indices.length > 0)
+    return "the material is not in the look";
+  return checkMesh(buffer)[0];
+}
+
+export function formatMissingKind({
+  feature,
+  kind,
+  reason,
+}: MissingKind): string {
+  const detail =
+    reason.type === "absent"
+      ? "the look has no such kind"
+      : `${reason.type === "threw" ? "make threw" : "invalid faces"}: ${reason.message}`;
+  return `Missing kind ${kind} (${feature}): ${detail}`.replace(
+    /\s*[\r\n\u2028\u2029]+\s*/g,
+    " ",
+  );
+}
+
+function isRoofSurface(
+  placement: Placement,
+): placement is Extract<Placement, { facets: unknown }> {
+  return (
+    placement.group === "roof" &&
+    placement.kind !== "dormer" &&
+    placement.kind !== "parapet"
+  );
 }
 
 /** The triangles from `start` to `start + count` of a mesh, with the vertices they use. */
@@ -267,15 +331,15 @@ function slice(source: MeshArrays, start: number, count: number): GrowableMesh {
 
 /**
  * The builder's fallback for a placement whose kind is missing, in the placement's frame and in the
- * material `masonry`: a block that fills the bounds; for a roof, its facets as flat faces; for a
+ * given material: a block that fills the bounds; for a roof, its facets as flat faces; for a
  * railing, a solid wall along its runs; and nothing for an arcade's dressing, a course or a variant
  * of a `flat` ceiling.
  */
 export function fallback(
   placement: Placement,
-  masonry: Material | undefined,
+  material: Material | undefined,
 ): [Side, MeshBuffer][] {
-  const metres = masonry?.texture?.metres ?? 1;
+  const metres = material?.texture?.metres ?? 1;
   const side = createMeshBuffer();
   const back = createMeshBuffer();
   const result: [Side, MeshBuffer][] = [[placement.side, side]];
@@ -291,11 +355,7 @@ export function fallback(
   if (placement.group === "arcade" || placement.group === "course")
     return result;
   if (placement.group === "ceiling" && placement.kind === "flat") return result;
-  if (
-    placement.group === "roof" &&
-    placement.kind !== "dormer" &&
-    placement.kind !== "parapet"
-  ) {
+  if (isRoofSurface(placement)) {
     for (const facet of placement.facets) {
       const triangles = triangulate(facet.points.map((p) => [p[0], p[1]]));
       const under = facet.below === null ? undefined : createMeshBuffer();

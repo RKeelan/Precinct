@@ -43,6 +43,8 @@ export interface Look {
   surfaces?: Record<string, string>;
   /** The material of flat ceilings and floor slabs. */
   ceiling?: string;
+  /** The material of fallback blocks. */
+  fallback?: string;
   kinds: {
     [G in Group]?: Record<string, Kind<Extract<Placement, { group: G }>>>;
   };
@@ -53,16 +55,18 @@ export interface Material {
   roughness?: number;
   metalness?: number;
   opacity?: number;
+  alpha?: "opaque" | "mask" | "blend";
+  cutoff?: number;
+  emissive?: { colour: Rgb; strength?: number };
   texture?: Texture;
 }
 
 export interface Texture {
   /** The length on a surface that one repeat covers. */
   metres: number;
-  /**
-   * Returns the image as a square of `size` pixels a side, in sRGB-encoded RGBA. The alpha channel
-   * is not used.
-   */
+  /** The preferred power-of-two image size in pixels per side, from 1 to 8192. */
+  size?: number;
+  /** Returns the image as a square of `size` pixels a side, in sRGB-encoded RGBA. */
   draw(size: number): Uint8ClampedArray | Promise<Uint8ClampedArray>;
 }
 
@@ -268,11 +272,14 @@ export interface FixturePlacement extends PlacementBase {
   kind: FixtureBaseKind;
   /** For a fixture on a path, the centreline at its foot. */
   path?: Vec3[];
+  /** The roof surface within the footprint, in the placement's frame. */
+  roofSurface?: { points: Vec3[]; perimeter: boolean[] }[];
   light: boolean;
 }
 
 /** The faces of one material, as indexed triangles. */
 export interface MeshBuffer {
+  vertexCount(): number;
   positions: number[];
   normals: number[];
   uvs: number[];
@@ -314,8 +321,14 @@ export interface Model {
   materials: Record<string, Material>;
   buffers: Record<string, MeshData>;
   pieces: Piece[];
-  /** The kinds the look did not have, each with the feature it was placed for. */
-  missing: { feature: string; kind: string }[];
+  /** The kinds for which the builder used a fallback. */
+  missing: MissingKind[];
+}
+
+export interface MissingKind {
+  feature: string;
+  kind: string;
+  reason: { type: "absent" } | { type: "threw" | "invalid"; message: string };
 }
 
 export interface MeshData {

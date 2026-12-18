@@ -31,9 +31,12 @@ describe("poly", () => {
 
   test("numbers its vertices after those the buffer already holds", () => {
     const buffer = createMeshBuffer();
+    expect(buffer.vertexCount()).toBe(0);
     buffer.poly(square, squareUvs, white);
+    expect(buffer.vertexCount()).toBe(4);
     buffer.poly(square.slice(0, 3), squareUvs.slice(0, 3), white);
     expect(buffer.indices.slice(6)).toEqual([4, 5, 6]);
+    expect(buffer.vertexCount()).toBe(7);
   });
 
   test("gives a triangle in the plane y = 0 the normal its points run anticlockwise from", () => {

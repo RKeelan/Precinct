@@ -12,8 +12,8 @@
  * hierarchy sees the same positions as a viewer does.
  *
  * Texture coordinates are written only for a material with a texture, and as (u, 1 − v), since
- * glTF's v runs down the image and Precinct's runs up it. A texture's image is written opaque,
- * since its alpha channel is not used: a material's opacity alone makes it transparent. Vertex
+ * glTF's v runs down the image and Precinct's runs up it. A texture's alpha is kept for materials
+ * with an explicit mask or blend mode. Vertex
  * colours are written only for a buffer whose colours are not all white, since white leaves the
  * material's colour as it is.
  *
@@ -31,8 +31,9 @@ import { concat, encodePng } from "./png.ts";
 
 export interface GltfOptions {
   /**
-   * The length of a side of each texture's image, in pixels: a power of two, since the image
-   * repeats and is mipmapped. The default is 256.
+   * The size in pixels per side for textures without a preference, and the upper limit for
+   * textures with one. Must be a power of two no greater than 8192. Without this option a texture
+   * uses its preferred size or 256.
    */
   textureSize?: number;
   /**
@@ -58,6 +59,27 @@ const defaultMaterial: Material = { colour: [1, 1, 1] };
 
 type Json = Record<string, unknown>;
 
+const emissiveStrength = "KHR_materials_emissive_strength";
+
+export const MAX_TEXTURE_SIZE = 8192;
+
+export function isTextureSize(size: number): boolean {
+  return (
+    Number.isSafeInteger(size) &&
+    size >= 1 &&
+    size <= MAX_TEXTURE_SIZE &&
+    2 ** Math.round(Math.log2(size)) === size
+  );
+}
+
+function checkTextureSize(size: number): void {
+  if (!isTextureSize(size)) {
+    throw new RangeError(
+      `the texture size must be a power of two from 1 to ${MAX_TEXTURE_SIZE}, got ${size}`,
+    );
+  }
+}
+
 /**
  * Writes a model as a binary glTF file. Throws a RangeError when the model's pieces do not divide
  * its buffers' triangles among them, as `checkPieces` finds.
@@ -66,12 +88,8 @@ export async function writeGltf(
   model: Model,
   options: GltfOptions = {},
 ): Promise<Uint8Array> {
-  const size = options.textureSize ?? 256;
-  if (!Number.isInteger(size) || size < 1 || (size & (size - 1)) !== 0) {
-    throw new RangeError(
-      `the texture size must be a power of two, not ${size}`,
-    );
-  }
+  const limit = options.textureSize;
+  if (limit !== undefined) checkTextureSize(limit);
   const [problem] = checkPieces(model);
   if (problem !== undefined) throw new RangeError(problem);
   const inside = options.inside ?? model.lod === "full";
@@ -94,15 +112,23 @@ export async function writeGltf(
     const material = model.materials[name] ?? defaultMaterial;
     const gltfMaterial = materialJson(name, material);
     if (material.texture) {
+      const preferred = material.texture.size;
+      if (preferred !== undefined) checkTextureSize(preferred);
+      const size =
+        preferred === undefined
+          ? (limit ?? 256)
+          : Math.min(preferred, limit ?? preferred);
       const pixels = await material.texture.draw(size);
       if (pixels.length !== size * size * 4) {
         throw new RangeError(
           `the texture of ${name} is ${pixels.length} bytes, not ${size * size * 4} for ${size} pixels a side`,
         );
       }
-      const opaque = Uint8Array.from(pixels);
-      for (let i = 3; i < opaque.length; i += 4) opaque[i] = 255;
-      const png = await encodePng(opaque, size, size);
+      const rgba = Uint8Array.from(pixels);
+      if (material.alpha !== "mask" && material.alpha !== "blend") {
+        for (let i = 3; i < rgba.length; i += 4) rgba[i] = 255;
+      }
+      const png = await encodePng(rgba, size, size);
       images.push({ bufferView: out.view(png), mimeType: "image/png" });
       textures.push({ sampler: 0, source: images.length - 1 });
       (gltfMaterial.pbrMetallicRoughness as Json).baseColorTexture = {
@@ -190,6 +216,9 @@ export async function writeGltf(
     ...nonEmpty({ meshes, materials, accessors }),
     ...nonEmpty({ bufferViews: out.views }),
     ...nonEmpty({ textures, images }),
+    ...(materials.some((material) => material.extensions !== undefined)
+      ? { extensionsUsed: [emissiveStrength] }
+      : {}),
     ...(textures.length > 0
       ? {
           samplers: [
@@ -218,7 +247,11 @@ function nonEmpty(
 
 function materialJson(name: string, material: Material): Json {
   const [r, g, b] = material.colour.map(clamp);
-  const opacity = clamp(material.opacity ?? 1);
+  const opacity =
+    material.alpha === "opaque" ? 1 : clamp(material.opacity ?? 1);
+  const alpha = material.alpha ?? (opacity < 1 ? "blend" : "opaque");
+  const emission = material.emissive;
+  const strength = emission?.strength ?? 1;
   return {
     name,
     pbrMetallicRoughness: {
@@ -226,7 +259,24 @@ function materialJson(name: string, material: Material): Json {
       metallicFactor: clamp(material.metalness ?? 0),
       roughnessFactor: clamp(material.roughness ?? 1),
     },
-    ...(opacity < 1 ? { alphaMode: "BLEND" } : {}),
+    ...(alpha !== "opaque" ? { alphaMode: alpha.toUpperCase() } : {}),
+    ...(alpha === "mask" && material.cutoff !== undefined
+      ? { alphaCutoff: clamp(material.cutoff) }
+      : {}),
+    ...(emission === undefined
+      ? {}
+      : {
+          emissiveFactor: emission.colour.map(
+            (channel) => clamp(channel) * clamp(strength),
+          ),
+          ...(strength > 1
+            ? {
+                extensions: {
+                  [emissiveStrength]: { emissiveStrength: strength },
+                },
+              }
+            : {}),
+        }),
   };
 }
 

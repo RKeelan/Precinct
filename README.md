@@ -20,6 +20,8 @@ See [docs/Design.md](docs/Design.md) for the design.
 
 These three commands default to the plain look. Pass `--look <module>` with an absolute path or a path relative to the current directory to use an ECMAScript module that exports a [look](docs/specs/look.md#the-look) as its default export.
 
+Use `--texture-size <pixels>` with `build`, `serve` or `render` to set the size for textures without a preference and cap textures that have one. The size is a power of two from 1 to 8192. A texture with no preference defaults to 256 pixels per side when the option is omitted.
+
 The library is the package at the root of the repository. The viewer, which draws a building with Three.js, is the package `precinct-viewer` in `packages/viewer`.
 
 See [docs/releasing.md](docs/releasing.md) for how to cut a release and how to depend on one.

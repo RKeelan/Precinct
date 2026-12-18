@@ -1,9 +1,10 @@
 /** The plain look's fixture kinds: boxes and cylinders that fill their bounds. */
 
 import type { FixtureBaseKind } from "../../format/building.ts";
-import type { FixturePlacement, Kind } from "../../look.ts";
+import type { FixturePlacement, Kind, Vec3 } from "../../look.ts";
 import {
   all,
+  at,
   box,
   into,
   loop,
@@ -13,6 +14,8 @@ import {
   regular,
   size,
   band,
+  up,
+  type Sink,
 } from "./geometry.ts";
 
 /** The material of each fixture kind. */
@@ -60,15 +63,49 @@ const flames = new Set<string>(["fire", "brazier", "lamp"]);
 /** Kinds that close nothing and are left out at reduced detail. */
 const small = new Set<string>([...flames, "finial"]);
 
+/** A stack with its foot following the roof and its top at the fixture's height. */
+function stack(
+  sink: Sink,
+  surface: NonNullable<FixturePlacement["roofSurface"]>,
+  height: number,
+): void {
+  const top = ([x, y]: Vec3): Vec3 => [x, y, height];
+  const foot = (a: Vec3, b: Vec3): Vec3 => {
+    if (a[2] <= height) return a;
+    const t = (height - a[2]) / (b[2] - a[2]);
+    return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), height];
+  };
+  for (const { points, perimeter } of surface) {
+    const cap: Vec3[] = [];
+    points.forEach((p, i) => {
+      const q = at(points, i + 1);
+      if (p[2] <= height) cap.push(top(p));
+      if (p[2] < height && q[2] > height) cap.push(foot(q, p));
+      if (p[2] > height && q[2] < height) cap.push(foot(p, q));
+      if (!perimeter[i]) return;
+      if (p[2] >= height && q[2] >= height) return;
+      const a = foot(p, q);
+      const b = foot(q, p);
+      sink([a, b, top(b), top(a)], [q[1] - p[1], p[0] - q[0], 0]);
+    });
+    if (cap.length >= 3) sink(cap, up);
+  }
+}
+
 /**
  * A fixture: a box, or a cylinder for one with a `diameter`, or a band for one on a path, filling
- * its bounds. Its foot is left out. A flame is a small box at the centre of its bounds.
+ * its bounds. Its foot is left out. A chimney follows the roof beneath it. A flame is a small
+ * box at the centre of its bounds.
  */
 const fixture: Kind<FixturePlacement> = {
   make(p, context, buffers) {
     if (context.lod === "reduced" && small.has(p.kind)) return;
     const sink = into(material(buffers, materials[p.kind]));
     const height = size(p, "height");
+    if (p.kind === "chimney" && p.roofSurface?.length) {
+      stack(sink, p.roofSurface, height);
+      return;
+    }
     if (flames.has(p.kind)) {
       const { min, max } = p.bounds;
       const corner = (sign: number, k: 0 | 1 | 2) =>

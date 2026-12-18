@@ -13,6 +13,7 @@ export interface RenderOptions {
   width: number;
   height: number;
   look?: Look;
+  textureSize?: number;
   log: (line: string) => void;
 }
 
@@ -82,6 +83,7 @@ export async function render(
     width,
     height,
     look,
+    textureSize,
     log,
   }: RenderOptions,
   launch = launchBrowser,
@@ -132,6 +134,7 @@ export async function render(
     host: "127.0.0.1",
     port: 0,
     look,
+    textureSize,
     stills,
   });
   let profile: string | undefined;
