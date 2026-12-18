@@ -11,7 +11,7 @@ interface Look {
   interface: 1;
   name: string;
   materials: Record<string, Material>;
-  constructions?: Record<string, string>;
+  constructions?: Record<string, string | Construction>;
   surfaces?: Record<string, string>;
   ceiling?: string;
   fallback?: string;
@@ -97,15 +97,46 @@ A material describes how a surface reflects or emits light. The diffuse reflecta
 
 ### Constructions and surfaces
 
-A construction or a surface is a kind with no bounds. The look supplies a material for it and makes no faces. `constructions` maps a construction kind's name to a material's name, and `surfaces` does the same for a surface kind.
+A construction or a surface is a kind with no bounds. The look supplies its materials, and the builder makes its faces. `surfaces` maps a surface kind's name to a material name. A construction can name a material or give a default material and overrides for particular wall parts.
 
-The builder looks up the full name, `masonry.rubble`, and then the base name, `masonry`. When neither is there, it uses the material `masonry` for a construction and `earth` for a surface, and reports the kind as missing.
+```ts
+interface Construction {
+  material: string;
+  parts?: Partial<Record<WallPart, string>>;
+}
+
+type WallPart =
+  | "reveal"
+  | "sill"
+  | "head"
+  | "recess-back"
+  | "end"
+  | "foot"
+  | "top"
+  | "soffit"
+  | "cap";
+```
+
+The builder looks up the full construction name, such as `masonry.rubble`, and then the base name, such as `masonry`. It takes the first object entry it finds as a whole. A variant inherits no parts from the base construction. A material name is shorthand for `{ material: name }` when it names a material of the look. Otherwise the lookup continues to the base name.
+
+For a surface the builder takes the first of the full name and the base name that maps to a material of the look. Where it finds no material for a construction or surface, it uses the material `masonry` or `earth` respectively, and reports the kind as missing.
+
+- `reveal` supplies the jambs and other sides of an opening.
+- `sill` supplies the bottom of the hole, including a sloping sill.
+- `head` supplies the flat or curved head from springing to springing, or the whole rim of a circular opening.
+- `recess-back` supplies the back of a recess.
+- `end` supplies an exposed cut across the wall's thickness, including at a thickness step or a cut-off junction fill.
+- `foot` and `top` supply the underside and upper surface of the wall.
+- `soffit` supplies the underside of an arcade's head where the builder makes that face.
+- `cap` supplies a reduced-detail cap across an unfilled opening where the builder makes that face.
+
+For each part the builder uses its override if it names a material of the look. Otherwise, for `sill`, `head`, `recess-back` and `soffit` it tries `reveal` next. For every part it tries `material` last. The ordinary faces of a wall, masses, podiums and solid shaft barriers use `material` alone.
 
 The construction `railing` is the exception. It is a kind, which the look makes, and the only kind in the `construction` group.
 
 The material of each face of the shell comes from the file's kinds:
 
-- A wall's faces, foot and top, the reveals of its holes, the soffits of its arcade and a cap take the wall's construction. An arcade with no wall takes `masonry`. The fill of a junction takes the construction the building format gives it.
+- A wall's faces and cuts take the construction at their height. The builder divides a part that crosses a change at the height of the change. A horizontal face at a change takes the construction of the solid it bounds. A sill or a wall's top takes the construction below it, and a head or a wall's foot the construction above it. An arcade with no wall takes `masonry`. Each height of a junction fill takes the construction the building format gives it.
 - A mass takes its construction, and a podium its level's.
 - A shaft's barrier takes its construction.
 - A floor takes its space's surface, and a floor area its own or its space's. The sides of a floor area, and a riser, take the surface of the higher floor.
@@ -168,7 +199,7 @@ A look makes each placed kind: its form and its materials, within its bounds.
 - An opening kind fills the hole it is given. A door or a shutter is made closed.
 - A roof kind covers every facet it is given, and a vault kind closes the volume it is given. Nothing else makes those faces.
 - A kind stops at the shell. It appends no face that lies in a face of the shell, and none that the shell hides.
-- `make` is synchronous. Its output depends only on its arguments, and the placement's `seed` is its only source of variation.
+- `make` is synchronous. Its output depends only on its arguments. It uses the placement's seeds for variation.
 
 The builder does not clip a look's faces. It may check them against the bounds and report what lies outside.
 
@@ -199,6 +230,8 @@ interface PlacementBase {
   variant?: string;
   feature: string;
   seed: number;
+  building: string;
+  buildingSeed: number;
   frame: { origin: Vec3; rotation: number };
   dimensions: Record<string, number>;
   bounds: { min: Vec3; max: Vec3 };
@@ -226,6 +259,8 @@ type Placement =
 - `group`, `kind`, `variant`: the group, the base name and the variant asked for.
 - `feature`: the identifier of the feature the kind is made for. A copy has its own, `aisle-window-2`, and a support of an arcade has its derived name, `nave:0:line-2`.
 - `seed`: a whole number from 0 to 2³² − 1: the 32-bit FNV-1a hash of `feature` in UTF-8. It is the same in every build.
+- `building`: the identifier of the building that holds the feature, including a feature of one of its wings. For a feature of the plot it is the file's `id`.
+- `buildingSeed`: the 32-bit FNV-1a hash of `building` in UTF-8. Every placement of the building and its wings has the same `buildingSeed`.
 - `frame`: where the placement's frame lies in the model's frame: its origin, and its rotation about the vertical axis, in degrees anticlockwise seen from above. A look needs it only to vary a kind by where it stands.
 - `dimensions`: the dimensions the kind takes, under the names the building format gives them: `width`, `depth`, `height`, `diameter`, `projection`, `span`, `leaves`, `lights`, `length`, `rise`, `overhang`, `oculus`. Lengths are in metres.
 - `bounds`: a box in the placement's frame that encloses the kind's bounds. The exact bounds are stated for each group below.
@@ -671,8 +706,12 @@ function build(building: Building, look: Look, lod: "full" | "reduced"): Model;
 interface Layout {
   lod: "full" | "reduced";
   buffers: Record<string, MeshData>;
-  pieces: Piece[];
+  pieces: LayoutPiece[];
   placements: Placement[];
+}
+
+interface LayoutPiece extends Piece {
+  wallPart?: WallPart;
 }
 
 interface Model {
@@ -745,4 +784,6 @@ The builder lays the shell's texture coordinates out in metres: along a wall's f
 
 ### The layout
 
-`layOut` uses no look. A layout's `buffers` and `pieces` are the shell, as in a model, with two differences: each buffer is named for what gives its faces their material, as `construction:masonry.rubble`, `surface:earth`, `ceiling` or `earth`, and its texture coordinates are in metres. `placements` holds every placement `build` would pass to a look.
+`layOut` uses no look. Each shell buffer is named for what gives its faces their material, as `construction:masonry.rubble`, `surface:earth`, `ceiling` or `earth`. Its texture coordinates are in metres. `placements` holds every placement `build` would pass to a look.
+
+A piece of a wall or its openings gives its `wallPart` where the construction can supply a material for that part. This leaves its `feature`, `part` and `side` unchanged. A sill, for example, has `wallPart` `sill` and `part` `reveal`, and belongs to the opening.

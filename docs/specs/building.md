@@ -327,6 +327,7 @@ A space belongs to one level. It is also found from every other level of its bui
     - `wall` (required): a wall type.
     - `base`: the height the wall starts from.
     - `top`: the height the wall stops at.
+    - `bands`: changes of construction at stated heights. See [Height](#height).
     - `party`: when `true`, the wall is a party wall: its far face is built against something outside the file, such as a neighbour or a town wall. The builder makes the far face as a part of its own, so that a program showing the building beside its neighbour can leave it out. No space of the file lies on the far side. An entry that names a wall type with `party` is a party wall, and states no `party` of its own.
 - an arcade or colonnade: `{ "arcade": { ... } }`. See [Arcades and colonnades](#arcades-and-colonnades).
 
@@ -441,7 +442,7 @@ At each height, what stands on a stretch comes from the entries of the spaces th
 
 * An `"open"` entry of a space that is not roofed counts as `null` where the space on the other side is roofed. A yard may therefore write `"open"` on the edge it shares with a house, and the house's wall stands.
 * If one states an entry, that entry stands.
-* If both state entries, the two are the same once resolved: the same kind of entry, the same construction and thickness, the same heights in plot coordinates, and the same arcade. Neither is a party wall. A tall space beside two storeys leaves its entry `null` and lets each storey state its own.
+* If both state entries, the two are the same once resolved: the same kind of entry, thickness, base and top in plot coordinates, and the same arcade where applicable. Their constructions agree throughout the heights they share, with changes compared in plot coordinates. Neither is a party wall. A tall space beside two storeys can leave its entry `null` and let each storey state its own.
 * If neither states an entry, the stretch is a wall of the `partition` default where both are roofed, a wall of the `wall` default where one is, and open otherwise. The defaults are those of the governing space, or of the one whose identifier sorts first where two govern.
 
 A point added to an outline along a straight edge divides the edge in two, so each part can state its own entry.
@@ -455,6 +456,23 @@ A wall stands on a stretch through the heights a space governs, wherever the ent
 An entry's `base` and `top` replace the foot and the top of the wall within the heights its space governs. A wall that stops short of the ceiling is a screen or a low wall. Where a space governs without limit, as round an open deck or a yard, its wall states `top`, and a wall with no top is a consistency error.
 
 A wall whose foot is above the ground, such as the front of a jettied storey, has nothing beneath it. A wall follows its roof: under an eaves it stops at the eaves, under a gable or the end of a lean-to it rises with the slope, and beside a lower roof it stands above that roof. No gable or wall head is written in the file.
+
+A wall entry can give `bands`, a list of changes of construction. Each has `from`, a height in the frame that holds the entry, and `construction`, a construction kind. The heights increase strictly.
+
+At any height the wall takes the construction of the last band whose `from` is at or below that height, or the wall type's construction where there is none. A plan takes the construction at the height of its section.
+
+Each change lies strictly above the foot and below the top of the wall somewhere along the edge. The builder cuts each band to the wall's foot and top wherever they run, so a band under the slopes of a gable can fill the triangle above the eaves. An entry lists each change once, however many stretches its edge runs over.
+
+The construction changes through the wall's full thickness, on both faces. The change makes no face within the wall. The wall keeps its thickness, centreline, identifier and `party` through every band. An opening can cross any number of changes. It remains one hole, and the builder places its filling, if any, once. A wall of construction `railing` takes no bands, and a band cannot name `railing`.
+
+```json
+{
+  "wall": { "construction": "masonry.rubble", "thickness": 0.3 },
+  "bands": [
+    { "from": { "level": "ground", "offset": 0.45 }, "construction": "timber-frame" }
+  ]
+}
+```
 
 ### Thickness and junctions
 
@@ -470,7 +488,7 @@ Where stretches meet at a point, the walls join by one rule:
 * A fill is cut off square to the line through the faces' crossing that bisects its corner, where that line is twice the greater thickness from the point, or, where that line comes no nearer the point than that, at the point.
 * Where faces that close cross ahead of both walls' square ends but beyond the end of either wall's run, the walls overlap other than at the junction; the divider ends where the other face crosses that wall's square end.
 * A straight wall's run continues through each point where a straight stretch carries it on in the same direction with a wall of the same thickness, whatever its construction, that stands at least as low and as high there. The end of a wall is the end of its run.
-* The fill is as high as the lower of its two walls. It takes the construction of the thicker; between equals, the construction whose name sorts first.
+* The fill is as high as the lower of its two walls. At each height it belongs to the thicker wall and takes its construction. Between equal thicknesses it belongs to the wall whose full construction name sorts first, and between equal constructions to the wall whose identifier sorts first.
 
 The rule is the same for a corner, a change of thickness, a wall that ends against the side of another, and any number of walls at one point, and it applies to free-standing walls as to derived ones. It is applied at each height to the walls that stand there.
 
@@ -483,6 +501,7 @@ A free-standing wall is authored, in `walls`: a precinct or churchyard wall, a c
 - `type`, or `construction` and `thickness` (required): the wall's type.
 - `base`: the height of the wall's foot. The default is the ground, or the floor of the space the path starts in.
 - `top`: the height of the wall's top.
+- `bands`: changes of construction, as for a wall entry. Each change lies strictly above the foot and below the top of the wall somewhere along the path.
 - `walk`: when `true`, the top of the wall is a walkway.
 - `parapet`: a parapet on the wall's top, with `kind`, `height`, `side`, which is `left`, `right` or `both`, and `thickness`, which defaults to 0.3 m. `side` is required. The parapet stands flush with the face its `side` names.
 
@@ -1098,6 +1117,9 @@ Spaces and walls:
 - A space whose top is not above its floor, or a vault whose `top` is not above its `springing`.
 - A floor area outside its space, or two areas that partly overlap.
 - Two entries on one stretch at one height that differ once resolved.
+- Construction bands whose `from` heights do not increase strictly.
+- A change of construction that lies nowhere strictly above the foot and below the top of the wall along its edge or path.
+- A wall of construction `railing` with `bands`, or a band whose construction is `railing`, including a variant of either.
 - A stretch that needs a default wall type where none is stated.
 - A stretch of wall whose top nothing sets, or whose top is not above its base.
 - A wall's parapet whose thickness, or twice it for `both`, is greater than the wall's thickness.

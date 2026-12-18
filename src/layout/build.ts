@@ -6,6 +6,7 @@
 import type {
   Kind,
   Layout,
+  LayoutPiece,
   Look,
   Material,
   MeshBuffer,
@@ -17,6 +18,7 @@ import type {
   Placement,
   Side,
   Vec3,
+  WallPart,
 } from "../look.ts";
 import { createMeshBuffer } from "../mesh/buffer.ts";
 import {
@@ -61,6 +63,7 @@ class Builder {
   readonly #pieces: Piece[] = [];
   readonly #missing: MissingKind[] = [];
   readonly #reported = new Set<string>();
+  #lastShellBuffer?: string;
 
   constructor(look: Look) {
     this.#look = look;
@@ -90,33 +93,71 @@ class Builder {
   }
 
   /** The look's material for a layout buffer's name, reporting a construction or surface it lacks. */
-  #materialFor(name: string, feature: string): string {
+  #materialFor(name: string, feature: string, wallPart?: WallPart): string {
     const look = this.#look;
     const has = (material: string | undefined): material is string =>
       material !== undefined && Object.hasOwn(look.materials, material);
     const [what, kind] = name.split(":") as [string, string | undefined];
     if (what === "ceiling") return has(look.ceiling) ? look.ceiling : "masonry";
     if (what === "earth") return "earth";
-    const table = what === "construction" ? look.constructions : look.surfaces;
     const fallback = what === "construction" ? "masonry" : "earth";
     if (kind === undefined) return fallback;
-    const full = table?.[kind];
-    if (has(full)) return full;
-    const base = table?.[baseKind(kind)];
-    if (has(base)) return base;
+    const base = baseKind(kind);
+    if (what === "construction") {
+      const full = look.constructions?.[kind];
+      const entry =
+        full === undefined || (typeof full === "string" && !has(full))
+          ? look.constructions?.[base]
+          : full;
+      if (typeof entry === "string") {
+        if (has(entry)) return entry;
+      } else if (entry != null) {
+        const part =
+          wallPart === undefined ? undefined : entry.parts?.[wallPart];
+        if (has(part)) return part;
+        if (
+          wallPart === "sill" ||
+          wallPart === "head" ||
+          wallPart === "recess-back" ||
+          wallPart === "soffit"
+        ) {
+          const reveal = entry.parts?.reveal;
+          if (has(reveal)) return reveal;
+        }
+        if (has(entry.material)) return entry.material;
+      }
+    } else {
+      const full = look.surfaces?.[kind];
+      if (has(full)) return full;
+      const surface = look.surfaces?.[base];
+      if (has(surface)) return surface;
+    }
     this.#miss(feature, kind, { type: "absent" });
     return fallback;
   }
 
   /** Copies a piece of the shell into its material's buffer, with its texture coordinates in repeats. */
-  shell(source: MeshData, piece: Piece): void {
-    const material = this.#materialFor(piece.material, piece.feature);
+  shell(source: MeshData, { wallPart, ...piece }: LayoutPiece): void {
+    const material = this.#materialFor(piece.material, piece.feature, wallPart);
     const metres = this.#look.materials[material]?.texture?.metres ?? 1;
     const part = slice(source, piece.start, piece.count);
     for (let i = 0; i < part.uvs.length; i++)
       part.uvs[i] = (part.uvs[i] as number) / metres;
     const { start, count } = appendMesh(this.#target(material), part);
-    this.#add({ ...piece, material, start, count });
+    const previous = this.#pieces.at(-1);
+    if (
+      previous?.material === material &&
+      previous.feature === piece.feature &&
+      previous.part === piece.part &&
+      previous.side === piece.side &&
+      previous.start + previous.count === start &&
+      this.#lastShellBuffer === piece.material
+    ) {
+      previous.count += count;
+    } else {
+      this.#add({ ...piece, material, start, count });
+    }
+    this.#lastShellBuffer = piece.material;
   }
 
   #add(piece: Piece): void {

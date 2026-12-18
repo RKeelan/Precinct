@@ -3,7 +3,15 @@
  * the piece they belong to, and written out at the end, so each piece is one run of triangles.
  */
 
-import type { MeshData, Piece, ShellPart, Side, Vec2, Vec3 } from "../look.ts";
+import type {
+  LayoutPiece,
+  MeshData,
+  ShellPart,
+  Side,
+  Vec2,
+  Vec3,
+  WallPart,
+} from "../look.ts";
 import { freezeMesh, type GrowableMesh } from "../mesh/data.ts";
 import { cross, dot, sub } from "../mesh/vec3.ts";
 
@@ -14,6 +22,7 @@ export interface Owner {
   feature: string;
   part: ShellPart;
   side: Side;
+  wallPart?: WallPart;
 }
 
 /** How a point on a face is given its texture coordinates, in metres. */
@@ -30,6 +39,7 @@ export const byPlan: Mapping = (p) => [p[0], p[1]];
 interface Group {
   owner: Owner;
   mesh: GrowableMesh;
+  runs: { start: number; wallPart: WallPart | undefined }[];
 }
 
 const white = [1, 1, 1];
@@ -37,7 +47,7 @@ const white = [1, 1, 1];
 export class Shell {
   private readonly groups = new Map<string, Group>();
 
-  private group(owner: Owner): GrowableMesh {
+  private group(owner: Owner): Group {
     const key = [owner.buffer, owner.feature, owner.part, owner.side].join(
       "\u0000",
     );
@@ -46,10 +56,11 @@ export class Shell {
       group = {
         owner: { ...owner },
         mesh: { positions: [], normals: [], uvs: [], colours: [], indices: [] },
+        runs: [],
       };
       this.groups.set(key, group);
     }
-    return group.mesh;
+    return group;
   }
 
   /**
@@ -69,11 +80,15 @@ export class Shell {
       normal[1] / length,
       normal[2] / length,
     ];
-    const mesh = this.group(owner);
+    const { mesh, runs } = this.group(owner);
     for (const [a, b, c] of triangles) {
       const area = cross(sub(b, a), sub(c, a));
       const facing = dot(area, n);
       if (!(Math.abs(facing) > 1e-12)) continue;
+      const last = runs.at(-1);
+      if (last === undefined || last.wallPart !== owner.wallPart) {
+        runs.push({ start: mesh.indices.length, wallPart: owner.wallPart });
+      }
       const corners = facing > 0 ? [a, b, c] : [a, c, b];
       const base = mesh.positions.length / 3;
       for (const p of corners) {
@@ -106,13 +121,13 @@ export class Shell {
   }
 
   /** The buffers and pieces, each piece one run of triangles in its buffer. */
-  finish(): { buffers: Record<string, MeshData>; pieces: Piece[] } {
+  finish(): { buffers: Record<string, MeshData>; pieces: LayoutPiece[] } {
     const merged = new Map<string, GrowableMesh>();
-    const pieces: Piece[] = [];
+    const pieces: LayoutPiece[] = [];
     const ordered = [...this.groups.values()].sort((a, b) =>
       compare(a.owner, b.owner),
     );
-    for (const { owner, mesh } of ordered) {
+    for (const { owner, mesh, runs } of ordered) {
       if (mesh.indices.length === 0) continue;
       let target = merged.get(owner.buffer);
       if (target === undefined) {
@@ -131,14 +146,17 @@ export class Shell {
         for (const value of mesh[key]) target[key].push(value);
       }
       for (const i of mesh.indices) target.indices.push(base + i);
-      pieces.push({
-        feature: owner.feature,
-        part: owner.part,
-        material: owner.buffer,
-        side: owner.side,
-        start,
-        count: mesh.indices.length,
-      });
+      for (const [i, run] of runs.entries()) {
+        pieces.push({
+          feature: owner.feature,
+          part: owner.part,
+          material: owner.buffer,
+          side: owner.side,
+          start: start + run.start,
+          count: (runs[i + 1]?.start ?? mesh.indices.length) - run.start,
+          ...(run.wallPart === undefined ? {} : { wallPart: run.wallPart }),
+        });
+      }
     }
     const buffers: Record<string, MeshData> = {};
     for (const [name, mesh] of merged) buffers[name] = freezeMesh(mesh);

@@ -7,6 +7,7 @@ import type * as File from "../format/building.ts";
 import { type HolderContext, Scope } from "./context.ts";
 import { crossing, fitPattern, round } from "./divisions.ts";
 import { type Edge, extentAlong } from "./edges.ts";
+import { heightOut } from "./frames.ts";
 import { baseKind } from "./holders.ts";
 import { isCircle, resolveOutline, resolvePath } from "./outlines.ts";
 import { pointer } from "./pointer.ts";
@@ -16,6 +17,7 @@ import type {
   Arcade,
   Area,
   Ceiling,
+  ConstructionBand,
   Division,
   EdgeDivision,
   EdgeEntry,
@@ -258,6 +260,14 @@ function edgeEntryOf(
     const top = scope.optionalHeight(entry.top, pointer(at, "top"));
     if (baseHeight !== undefined) resolved.base = baseHeight;
     if (top !== undefined) resolved.top = top;
+    if (entry.bands !== undefined) {
+      resolved.bands = resolveConstructionBands(
+        scope,
+        entry.bands,
+        at,
+        wall.construction,
+      );
+    }
     return resolved;
   }
   const arcade = resolveArcade(
@@ -456,6 +466,37 @@ function resolveSpan(
   return { start: value, end: value };
 }
 
+function resolveConstructionBands(
+  scope: Scope,
+  bands: File.ConstructionBand[],
+  at: string,
+  construction: File.ConstructionKind,
+): ConstructionBand[] {
+  const path = pointer(at, "bands");
+  if (baseKind(construction) === "railing") {
+    scope.report(path, "a railing cannot take construction bands");
+  }
+  let previous = Number.NEGATIVE_INFINITY;
+  return bands.map((band, index) => {
+    const item = pointer(path, index);
+    const height = pointer(item, "from");
+    const from = heightOut(
+      scope.context.holder.frame,
+      scope.height(band.from, height),
+    );
+    if (from - previous <= 1e-9)
+      scope.report(height, "construction band heights must increase strictly");
+    previous = from;
+    if (baseKind(band.construction) === "railing") {
+      scope.report(
+        pointer(item, "construction"),
+        "a construction band cannot be a railing",
+      );
+    }
+    return { from, construction: band.construction };
+  });
+}
+
 function resolveFreeWall(
   scope: Scope,
   wall: File.FreeWall,
@@ -490,6 +531,14 @@ function resolveFreeWall(
   const top = resolveSpan(scope, wall.top, "/top");
   if (baseSpan !== undefined) resolved.base = baseSpan;
   if (top !== undefined) resolved.top = top;
+  if (wall.bands !== undefined) {
+    resolved.bands = resolveConstructionBands(
+      scope,
+      wall.bands,
+      "",
+      type.construction,
+    );
+  }
   if (wall.parapet !== undefined) {
     const parapet = {
       ...wall.parapet,

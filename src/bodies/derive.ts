@@ -73,7 +73,9 @@ export function deriveBodies(
     walls,
     bodies: {
       bodies,
-      fills: fills.map(({ stretches: _, ...fill }) => fill),
+      fills: fills.map(
+        ({ stretches: _, faces: _faces, finishes: _finishes, ...fill }) => fill,
+      ),
       interiors,
       arcades,
       openings: placed.map(cutOf),

@@ -64,23 +64,27 @@ export function lowerTop(a?: Profile, b?: Profile): Profile | undefined {
 }
 
 /** Whether a range holds any heights, anywhere along the stretch. */
-export function holdsHeights(range: Range): boolean {
+export function holdsHeights(range: Range, clearance = TOLERANCE): boolean {
   if (range.base === undefined || range.top === undefined) return true;
-  return somewhereAbove(range.top, range.base);
+  return somewhereAbove(range.top, range.base, clearance);
 }
 
 /**
  * The heights two ranges share, or `undefined` where they share none. Where the shared range
  * holds heights along part of the stretch only, its top is raised to its base elsewhere.
  */
-export function intersect(a: Range, b: Range): Range | undefined {
+export function intersect(
+  a: Range,
+  b: Range,
+  clearance = TOLERANCE,
+): Range | undefined {
   const base = higherBase(a.base, b.base);
   const top = lowerTop(a.top, b.top);
   const range: Range = {};
   if (base !== undefined) range.base = base;
   if (top !== undefined)
     range.top = base === undefined ? top : upper(top, base);
-  return holdsHeights({ base, top }) ? range : undefined;
+  return holdsHeights({ base, top }, clearance) ? range : undefined;
 }
 
 /** The parts of `range` below, within and above `within`. */

@@ -68,7 +68,7 @@ export function highest(profile: Profile): number {
 }
 
 /** The distances of the knots of both profiles, in order, each once. */
-function knotsOfBoth(a: Profile, b: Profile): number[] {
+export function knotsOfBoth(a: Profile, b: Profile): number[] {
   const all = [...a, ...b].map((k) => k.at).sort((x, y) => x - y);
   const ats: number[] = [];
   for (const at of all) {
@@ -132,9 +132,13 @@ export function upperOf(profiles: Profile[]): Profile | undefined {
 }
 
 /** Whether `a` is above `b` by more than the tolerance anywhere along the stretch. */
-export function somewhereAbove(a: Profile, b: Profile): boolean {
+export function somewhereAbove(
+  a: Profile,
+  b: Profile,
+  clearance = TOLERANCE,
+): boolean {
   return knotsOfBoth(a, b).some(
-    (at) => heightAt(a, at) - heightAt(b, at) > TOLERANCE,
+    (at) => heightAt(a, at) - heightAt(b, at) > clearance,
   );
 }
 

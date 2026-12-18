@@ -22,6 +22,7 @@ import { distanceTo } from "../model/region.ts";
 import { coincide, TOLERANCE } from "../model/tolerance.ts";
 import { add, cross, dot, type Point, scale, sub } from "../model/vector.ts";
 import { thicknessOf } from "../walls/extensions.ts";
+import { constructionAt } from "../walls/construction.ts";
 import { heightAt } from "../walls/profiles.ts";
 import type { Band, NodeEnd, Stretch, Walls } from "../walls/types.ts";
 import { type EndFaces, type FaceCut, type Join, join } from "./join.ts";
@@ -93,6 +94,9 @@ export function bodiesOf(walls: Walls): Body[] {
         start: [],
         end: [],
       };
+      if (band.stands.is === "wall" && band.stands.bands !== undefined) {
+        body.bands = band.stands.bands;
+      }
       if (band.top !== undefined) body.top = band.top;
       bodies.push(body);
     }
@@ -562,7 +566,13 @@ function areaOf(points: Point[]): number {
   return area / 2;
 }
 /** A fill, with the stretches of the two walls it joins. */
-export type JoinedFill = Fill & { stretches: [number, number] };
+export type JoinedFill = Fill & {
+  stretches: [number, number];
+  /** The two incident faces continued along the outside of the junction. */
+  faces: [Edge, Edge];
+  /** Changes of construction and ownership within this physical fill. */
+  finishes: { from: number; construction: string; name: string }[];
+};
 
 /** The fills of a node's slice. */
 function fillsOf(slice: NodeSlice, bodies: Body[]): JoinedFill[] {
@@ -570,16 +580,39 @@ function fillsOf(slice: NodeSlice, bodies: Body[]): JoinedFill[] {
   const n = slice.reaches.length;
   for (const [k, j] of slice.joins.entries()) {
     if (j.fill === undefined) continue;
-    const a = bodies[slice.reaches[k]?.body ?? -1] as Body;
-    const b = bodies[slice.reaches[(k + 1) % n]?.body ?? -1] as Body;
-    const owner = ownerOf(a, b);
+    const i = slice.reaches[k] as Reach;
+    const jNext = slice.reaches[(k + 1) % n] as Reach;
+    const a = bodies[i.body] as Body;
+    const b = bodies[jNext.body] as Body;
+    const changes = [...(a.bands ?? []), ...(b.bands ?? [])]
+      .map((band) => band.from)
+      .filter((z) => slice.base < z && z < slice.top);
+    const finishAt = (from: number) => {
+      const ca = constructionAt(a.construction, a.bands, from);
+      const cb = constructionAt(b.construction, b.bands, from);
+      const owner = ownerOf(a, b, ca, cb);
+      return { from, construction: owner === a ? ca : cb, name: owner.name };
+    };
+    const { construction, name } = finishAt(slice.base);
+    const finishes: JoinedFill["finishes"] = [];
+    for (const z of [...new Set(changes)].sort((x, y) => x - y)) {
+      const finish = finishAt(z);
+      const previous = finishes.at(-1) ?? { construction, name };
+      if (
+        finish.construction !== previous.construction ||
+        finish.name !== previous.name
+      )
+        finishes.push(finish);
+    }
     const fill: JoinedFill = {
       stretches: [a.stretch, b.stretch],
+      faces: [i.faces.left, jNext.faces.right],
       node: slice.node,
       base: slice.base,
       outline: j.fill,
-      construction: owner.construction,
-      name: owner.name,
+      construction,
+      name,
+      finishes,
       walls: [a.name, b.name],
       derived: a.derived && b.derived,
     };
@@ -593,13 +626,11 @@ function fillsOf(slice: NodeSlice, bodies: Body[]): JoinedFill[] {
  * The wall whose construction a fill takes: the thicker, or between equals the one whose
  * construction sorts first, and between those the one whose name sorts first.
  */
-function ownerOf(a: Body, b: Body): Body {
+function ownerOf(a: Body, b: Body, ca: string, cb: string): Body {
   if (Math.abs(a.thickness - b.thickness) > TOLERANCE) {
     return a.thickness > b.thickness ? a : b;
   }
-  if (a.construction !== b.construction) {
-    return a.construction < b.construction ? a : b;
-  }
+  if (ca !== cb) return ca < cb ? a : b;
   return a.name <= b.name ? a : b;
 }
 

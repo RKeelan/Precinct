@@ -4,7 +4,7 @@
  */
 
 import type { Edge } from "../model/edges.ts";
-import type { Arcade, Id, WallType } from "../model/types.ts";
+import type { Arcade, ConstructionBand, Id, WallType } from "../model/types.ts";
 import type { Point } from "../model/vector.ts";
 import type { Profile } from "./profiles.ts";
 
@@ -145,6 +145,7 @@ export interface WallStanding {
   /** The derived wall's name, such as `nave:0`, or the free-standing wall's identifier. */
   name: string;
   wall: WallType;
+  bands?: ConstructionBand[];
   /** For a party wall, the side of the stretch its far face is on, where the builder makes none. */
   party?: Side;
   source: Source;
