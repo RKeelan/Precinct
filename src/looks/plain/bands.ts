@@ -1,3 +1,4 @@
+import { copyPlacement } from "./placement.ts";
 /** The plain look's kinds along walls: courses, railings, and the dressings of arcades. */
 
 import type {
@@ -43,7 +44,8 @@ const courses: Record<CourseBaseKind, { projection: number; height: number }> =
  * is left out.
  */
 export const course: Kind<CoursePlacement> = {
-  make(p, context, buffers) {
+  make(input, context, buffers) {
+    const p = copyPlacement(input);
     if (context.lod === "reduced") return;
     const { projection, height } = courses[p.kind];
     const sink = all(into(material(buffers, "dressed-stone")));
@@ -68,7 +70,8 @@ export const course: Kind<CoursePlacement> = {
  * about every 1.2 m between, or at its points alone at reduced detail.
  */
 export const railing: Kind<RailingPlacement> = {
-  make(p, context) {
+  make(input, context) {
+    const p = copyPlacement(input);
     const name = "iron";
     const route = {
       lo: into(material(context[p.back ?? p.side], name)),
@@ -142,7 +145,8 @@ function posts(
  * little from each face of the wall. At reduced detail it is left out.
  */
 export const dressing: Kind<ArcadePlacement> = {
-  make(p, context) {
+  make(input, context) {
+    const p = copyPlacement(input);
     if (context.lod === "reduced") return;
     const y = p.thickness / 2 - Math.min(0.02, p.thickness / 4);
     const outer = p.profile;

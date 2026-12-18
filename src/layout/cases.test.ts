@@ -12,12 +12,22 @@ import type {
 } from "../look.ts";
 import plain from "../looks/plain/index.ts";
 import { checkMesh, checkPieces } from "../mesh/data.ts";
-import { resolve } from "../model/resolve.ts";
+import { resolve } from "./test-order.ts";
 import type { BuildingModel } from "../model/types.ts";
 import { deriveWalls } from "../walls/derive.ts";
 import { fileWith } from "../walls/test-walls.ts";
 import { buildLayout } from "./build.ts";
-import { layOut, layOutAsFarAsBuilt, UnbuiltError } from "./index.ts";
+import { UnbuiltError } from "./index.ts";
+import {
+  layOut as checkedLayout,
+  layOutAsFarAsBuilt as checkedPartialLayout,
+} from "./test-wall-faces.ts";
+import type { Lod } from "./facet.ts";
+
+const layOut = (model: BuildingModel, lod: Lod) =>
+  checkedLayout(model, lod, true);
+const layOutAsFarAsBuilt = (model: BuildingModel, lod: Lod) =>
+  checkedPartialLayout(model, lod, true);
 import { seedOf } from "./placements.ts";
 import { shellGaps, trianglesOf } from "./test-closure.ts";
 
@@ -2262,23 +2272,26 @@ describe("a round room over a round cellar", () => {
         room: { outline: { circle: [3, 3, 3] } },
       }),
     );
+  const inside = round([3, 3]);
+  const tangent = round([0, 3]);
 
-  test("is closed at both levels of detail, inside the plot and tangent to its edge", () => {
-    for (const origin of [
-      [3, 3],
-      [0, 3],
-    ] as [number, number][]) {
-      for (const lod of ["full", "reduced"] as const) {
-        // The door is a hole in a curved wall, which is not built; the wall stands whole. Nor are
-        // the caps of the reduced level of detail.
-        const { layout, unbuilt } = layOutAsFarAsBuilt(round(origin), lod);
-        expect(unbuilt.map((u) => u.feature)).toEqual(
-          lod === "full" ? ["d"] : ["over-cellar", "d"],
-        );
-        expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
-      }
-    }
-  });
+  test.each([
+    ["inside the plot", "full", inside],
+    ["inside the plot", "reduced", inside],
+    ["tangent to the plot edge", "full", tangent],
+    ["tangent to the plot edge", "reduced", tangent],
+  ] as const)(
+    "is closed %s at %s detail",
+    (_, lod, model) => {
+      // The door in the curved wall is unbuilt, as are the caps at reduced detail.
+      const { layout, unbuilt } = layOutAsFarAsBuilt(model, lod);
+      expect(unbuilt.map((u) => u.feature)).toEqual(
+        lod === "full" ? ["d"] : ["over-cellar", "d"],
+      );
+      expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
+    },
+    3000,
+  );
 
   test("is closed at its seam when small and thick-walled", () => {
     const tight = { outline: { circle: [2, 2, 1] }, edges: ["thick"] };
@@ -2295,7 +2308,7 @@ describe("a round room over a round cellar", () => {
   });
 
   test("has the outer faces of its curved walls", () => {
-    const { layout } = layOutAsFarAsBuilt(round([3, 3]), "full");
+    const { layout } = layOutAsFarAsBuilt(inside, "full");
     // Each facet of the room's wall faces away from the centre, at (6, 6) in the plot.
     const outer = faces(
       layout,

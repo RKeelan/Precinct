@@ -108,11 +108,6 @@ export function checkMesh(mesh: MeshArrays): string[] {
   }
 
   const { positions } = mesh;
-  const vector = (array: ArrayLike<number>, v: number): Vec3 => [
-    array[3 * v] as number,
-    array[3 * v + 1] as number,
-    array[3 * v + 2] as number,
-  ];
   const flat = { count: 0, first: -1 };
   const clockwise = { count: 0, first: -1 };
   const tally = (fault: { count: number; first: number }, at: number) => {
@@ -122,12 +117,7 @@ export function checkMesh(mesh: MeshArrays): string[] {
   for (let i = 0; i + 2 < indices.length; i += 3) {
     const corners = [indices[i], indices[i + 1], indices[i + 2]] as number[];
     if (!corners.every(names)) continue;
-    const [a, b, c] = corners.map((v) => vector(positions, v)) as [
-      Vec3,
-      Vec3,
-      Vec3,
-    ];
-    const geometric = cross(sub(b, a), sub(c, a));
+    const geometric = triangleNormal(positions, corners);
     if (!(Math.hypot(...geometric) > 0)) {
       tally(flat, i);
       continue;
@@ -148,6 +138,23 @@ export function checkMesh(mesh: MeshArrays): string[] {
     );
   }
   return problems;
+}
+
+function vector(array: ArrayLike<number>, v: number): Vec3 {
+  return [
+    array[3 * v] as number,
+    array[3 * v + 1] as number,
+    array[3 * v + 2] as number,
+  ];
+}
+
+function triangleNormal(positions: ArrayLike<number>, corners: number[]): Vec3 {
+  const [a, b, c] = corners.map((v) => vector(positions, v)) as [
+    Vec3,
+    Vec3,
+    Vec3,
+  ];
+  return cross(sub(b, a), sub(c, a));
 }
 
 /**
@@ -308,7 +315,7 @@ export function appendMesh(
  * The cosine and sine of a turn of `degrees`. A whole number of quarter turns gives exact values,
  * without the rounding of `Math.cos` and `Math.sin`.
  */
-function turn(degrees: number): [number, number] {
+export function turn(degrees: number): [number, number] {
   const angle = ((degrees % 360) + 360) % 360;
   if (angle === 0) return [1, 0];
   if (angle === 90) return [0, 1];

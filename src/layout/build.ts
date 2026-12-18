@@ -18,6 +18,7 @@ import type {
   Placement,
   Side,
   Vec3,
+  WallFace,
   WallPart,
 } from "../look.ts";
 import { createMeshBuffer } from "../mesh/buffer.ts";
@@ -33,8 +34,18 @@ import type { BuildingModel } from "../model/types.ts";
 import { triangulate } from "./arrangement.ts";
 import type { Lod } from "./facet.ts";
 import { layOut } from "./index.ts";
+import { lookInput, thrownMessage } from "./look-input.ts";
+import {
+  type Dressing,
+  makeDressings,
+  validateDressing,
+} from "./wall-dressing.ts";
 
 const white: [number, number, number] = [1, 1, 1];
+
+/** Emitting face of each dressed piece, kept with the in-memory piece identity. */
+export const dressingSources: Readonly<WeakMap<Piece, WallFace>> =
+  new WeakMap();
 
 /**
  * Builds a building model with a look at a level of detail: lays it out, gives each face of the
@@ -48,10 +59,7 @@ export function build(building: BuildingModel, look: Look, lod: Lod): Model {
 /** Builds a model from a layout with a look. */
 export function buildLayout(layout: Layout, look: Look): Model {
   const builder = new Builder(look);
-  for (const piece of layout.pieces) {
-    const source = layout.buffers[piece.material];
-    if (source !== undefined) builder.shell(source, piece);
-  }
+  builder.copyShell(layout);
   for (const placement of layout.placements)
     builder.place(placement, layout.lod);
   return builder.finish(layout.lod);
@@ -92,6 +100,89 @@ class Builder {
     return target;
   }
 
+  copyShell(layout: Layout): void {
+    const dressings: Dressing[] = [];
+    for (const record of layout.wallFaces ?? []) {
+      const { face } = record;
+      const entry = this.#construction(face.construction);
+      if (
+        typeof entry !== "object" ||
+        entry === null ||
+        entry.dress === undefined
+      )
+        continue;
+      let finish: ReturnType<NonNullable<typeof entry.dress>>;
+      try {
+        finish = entry.dress(lookInput(face));
+      } catch (error) {
+        this.#miss(face.feature, face.construction, {
+          type: "threw",
+          message: thrownMessage(error),
+        });
+        continue;
+      }
+      if (finish === undefined) continue;
+      try {
+        validateDressing(finish, face.projection, this.#look);
+        dressings.push({ record, finish });
+      } catch (error) {
+        this.#miss(face.feature, face.construction, {
+          type: "invalid",
+          message: thrownMessage(error),
+        });
+      }
+    }
+    const made = makeDressings(
+      layout,
+      dressings,
+      this.#look,
+      ({ record: { face } }, reason) =>
+        this.#miss(face.feature, face.construction, reason),
+    );
+    const replaced = new Set<number>();
+    const starts = new Map<number, () => void>();
+    for (const [record, buffers] of made) {
+      const first = record.pieces[0];
+      if (first === undefined) continue;
+      for (const index of record.pieces) replaced.add(index);
+      starts.set(first, () => {
+        const piece = layout.pieces[first] as LayoutPiece;
+        for (const [material, buffer] of buffers) {
+          const range = appendMesh(
+            this.#target(material),
+            buffer,
+            record.face.frame,
+          );
+          const replacement = {
+            feature: piece.feature,
+            part: piece.part,
+            side: piece.side,
+            material,
+            ...range,
+          };
+          dressingSources.set(replacement, record.face);
+          this.#add(replacement);
+        }
+        this.#lastShellBuffer = undefined;
+      });
+    }
+    for (const [index, piece] of layout.pieces.entries()) {
+      starts.get(index)?.();
+      if (replaced.has(index)) continue;
+      const source = layout.buffers[piece.material];
+      if (source !== undefined) this.shell(source, piece);
+    }
+  }
+
+  #construction(kind: string) {
+    const { constructions, materials } = this.#look;
+    const full = constructions?.[kind];
+    return full === undefined ||
+      (typeof full === "string" && !Object.hasOwn(materials, full))
+      ? constructions?.[baseKind(kind)]
+      : full;
+  }
+
   /** The look's material for a layout buffer's name, reporting a construction or surface it lacks. */
   #materialFor(name: string, feature: string, wallPart?: WallPart): string {
     const look = this.#look;
@@ -104,11 +195,7 @@ class Builder {
     if (kind === undefined) return fallback;
     const base = baseKind(kind);
     if (what === "construction") {
-      const full = look.constructions?.[kind];
-      const entry =
-        full === undefined || (typeof full === "string" && !has(full))
-          ? look.constructions?.[base]
-          : full;
+      const entry = this.#construction(kind);
       if (typeof entry === "string") {
         if (has(entry)) return entry;
       } else if (entry != null) {
@@ -243,7 +330,7 @@ class Builder {
     const outside = buffers();
     try {
       kind.make(
-        placement,
+        lookInput(placement),
         { lod, inside, outside },
         placement.side === "inside" ? inside : outside,
       );
@@ -285,14 +372,6 @@ class Builder {
       pieces: this.#pieces,
       missing: this.#missing,
     };
-  }
-}
-
-function thrownMessage(error: unknown): string {
-  try {
-    return String(error instanceof Error ? error.message : error);
-  } catch {
-    return "could not read the thrown value";
   }
 }
 

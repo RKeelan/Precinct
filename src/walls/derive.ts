@@ -323,6 +323,7 @@ function deriveStretch(
     end: stretch.end,
     edge: stretch.edge,
     edges,
+    slabs: new Map(spaces.map(({ space, base }) => [space.id, base])),
     roofs: around.roofs
       .map(({ roof, on, surface }) => ({ roof: roof.id, on, surface }))
       .sort((a, b) => (a.roof < b.roof ? -1 : a.roof > b.roof ? 1 : 0)),

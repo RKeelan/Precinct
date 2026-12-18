@@ -1,6 +1,6 @@
 # Look interface
 
-A look supplies materials and kinds by name. The builder lays a building out, makes the shell itself, and calls the look once for each placement. The look appends faces to mesh buffers, one for each of its materials. The terms of the [building format](building.md) are used here as they are defined there.
+A look supplies materials and kinds by name. The builder lays a building out and makes the shell. A construction can dress the faces of a wall. For each placement the builder calls the look to append faces to mesh buffers, one for each of its materials. The terms of the [building format](building.md) are used here as they are defined there.
 
 ## The look
 
@@ -36,7 +36,8 @@ type Group =
 - `interface`: the version of this interface, `1`. A look of another version is not used.
 - `name`: a name for display.
 - `materials`: the look's materials, keyed by name.
-- `constructions`, `surfaces`: the material of each construction and surface kind.
+- `constructions`: the materials and optional wall dressings of the construction kinds.
+- `surfaces`: the material of each surface kind.
 - `ceiling`: the material of flat ceilings and floor slabs. The default is `masonry`.
 - `fallback`: the material of fallback blocks and solid railings. The default is `masonry`.
 - `kinds`: the kinds the look makes, by group and then by kind name.
@@ -97,12 +98,13 @@ A material describes how a surface reflects or emits light. The diffuse reflecta
 
 ### Constructions and surfaces
 
-A construction or a surface is a kind with no bounds. The look supplies its materials, and the builder makes its faces. `surfaces` maps a surface kind's name to a material name. A construction can name a material or give a default material and overrides for particular wall parts.
+A construction or a surface is a kind with no bounds. The builder makes its faces. `surfaces` maps a surface kind's name to a material name. A construction can name a material or provide a default material, overrides for particular wall parts, and a function that dresses its wall faces.
 
 ```ts
 interface Construction {
   material: string;
   parts?: Partial<Record<WallPart, string>>;
+  dress?(face: WallFace): WallDressing | undefined;
 }
 
 type WallPart =
@@ -144,6 +146,171 @@ The material of each face of the shell comes from the file's kinds:
 - The earth's sides and bottom take the look's `earth`, whatever the plot's surface.
 - A flat ceiling, the underside and edge of a floor slab, and the faces cut through a slab for a shaft or an oculus take the look's `ceiling`.
 
+### Dressing a wall face
+
+The builder calls `dress` synchronously for each connected planar region of a wall's visible side with one owner, construction, thickness and pair of marks. A change of either mark divides the face. The result of `dress` depends only on its argument.
+
+A side of a junction fill that continues the plane of a wall is eligible for dressing. Where the owner, construction, thickness and marks agree, it is part of the same face. Otherwise it has a face of its own. The fill keeps the owner and construction the junction rule gives it. An exposed cut across the fill takes `end`.
+
+The builder makes the wall body and cuts its openings once. The two sides can take different dressings independently.
+
+```ts
+interface WallFace {
+  feature: string;
+  building: string;
+  buildingSeed: number;
+  construction: string;
+  frame: { origin: Vec3; rotation: number };
+  thickness: number;
+  outline: Vec2[];
+  holes: WallHole[];
+  cuts: Vec2[][];
+  side: Side;
+  back: Side;
+  face: "inside" | "outside" | "left" | "right";
+  party: boolean;
+  run: WallRun;
+  storeys: WallStorey[];
+  boundaries: WallBoundary[];
+  junctions: WallJunction[];
+  lod: "full" | "reduced";
+  seed: number;
+  projection: number;
+  flat: Vec2[][];
+}
+
+interface WallHole {
+  feature: string;
+  kind?: string;
+  head: OpeningPlacement["hole"]["head"];
+  through: boolean;
+  front: boolean;
+  profile: Vec2[];
+  filling: Vec2[];
+  opposite?: Vec2[];
+  inset: number;
+  depth: number;
+}
+
+interface WallRun {
+  id: string;
+  seed: number;
+  length: number;
+  start: number;
+  direction: 1 | -1;
+  scale: number;
+}
+
+interface WallStorey {
+  space: string;
+  side: "near" | "far";
+  from: number;
+  to: number;
+  floor: number;
+  underside: Vec2[];
+  ceiling?: Vec2[];
+  springing?: number;
+}
+
+interface WallBoundary {
+  kind: "foot" | "top" | "roof" | "storey" | "jetty" | "band" | "end" | "step" | "seam";
+  points: Vec2[];
+  neighbour?: string;
+  construction?: string;
+  offset?: number;
+}
+
+interface WallJunction {
+  id: string;
+  seed: number;
+  x: number;
+  bottom: number;
+  top: number;
+  kind: "corner" | "tee" | "cross" | "continuation" | "end";
+  walls: AdjoiningWall[];
+}
+
+interface AdjoiningWall {
+  feature: string;
+  construction: string;
+  thickness: number;
+  direction: Vec2;
+  party: boolean;
+}
+```
+
+#### Frame, sides and openings
+
+- The frame is that of a kind with a front. Its origin is at the start of the face's horizontal extent, at the height of its lowest point. Seen from the face, x runs right, z runs up and y runs into the wall. The face lies at y = 0, with outward normal `[0, -1, 0]`.
+- A point of an outline, polygon or profile is `[x, z]` in this frame, in metres. A polygon omits its repeated closing point. `outline` follows the actual foot, top and ends of the face, including slopes, steps and junctions. It runs anticlockwise. `cuts` are its inner rings, which run clockwise. A cut reaching the edge is already a notch in `outline`. The area to dress is `outline` less `cuts`.
+- `feature` is the identifier or derived name of the wall that owns the face. `construction` is the full construction name, including its variant. `thickness` is the thickness of the wall body in metres.
+- `face` names the geometric side. On an edge, `inside` faces the space whose edge states the wall and `outside` faces away from it. On a path, `left` and `right` are taken looking along the path.
+- `side` and `back` are the enclosure marks of this face and the other face under [Inside and outside](#inside-and-outside). A partition can have two `inside` marks and a garden wall two `outside` marks. `party` is true on the far face of a party wall, including its corners.
+- `holes` gives the openings that meet the face, including those that make notches in its outline. Each record gives the whole opening, even where only part of it meets the face. A hole crossing a construction boundary has the same `feature` on both sides of the boundary. Holes are ordered by their least x coordinate, then by identifier.
+- `kind` is the full name of the filling kind, including its variant. An unfilled hole has no `kind`. `head` gives the shape of the head. `through` is false for a recess, which appears only on the face it cuts.
+- `front` is true when this is the opening's front. `profile` gives the hole at this face, `filling` at the filling's reference plane and `opposite` at the other face. A recess has no `opposite`. All three profiles are in this face's frame. Corresponding vertices have the same index. Their order is anticlockwise seen from the opening's front.
+- `inset` is the distance from this face to the filling's reference plane. `depth` is the wall's thickness at a through hole or the depth of a recess.
+
+#### Runs, storeys and junctions
+
+- On a straight wall, `run` gives a common horizontal measurement for joined collinear stretches carrying walls of the same thickness. It continues through a tee and across changes of construction, ownership and storey. The walls need not have the same foot and top.
+- The positive direction follows the first owning edge in identifier order. `length` is the distance between the ends of the run along its centreline. `start` is the position of the face's origin along it. On a straight wall, `scale` is 1 and the position of a point is `run.start + run.direction * x`. The face can extend beyond the ends of the centreline.
+- Both sides, aligned storeys and construction bands on the same straight run share its identifier, length and seed. The identifier depends on the edges, centreline endpoints and thickness.
+- A curved wall has a planar face for each facet. Both sides and all facets of the curved edge or path segment share the run's identifier, seed and centreline arc length. The run follows the authored direction. The position of a point is `run.start + run.direction * run.scale * x`. The scale is the centreline arc length spanned by the facet divided by the length of its chord on this side. Corresponding facet ends on the two sides have the same run positions, measured from the start of the arc.
+- `seed` is the hash of `feature`. The seeds of a run and a junction are the hashes of their respective identifiers. All use the 32-bit FNV-1a rule under [The placement](#the-placement).
+- `building` and `buildingSeed` have the same meanings as on a placement. All faces and placements of a building and its wings share the building seed.
+- `storeys` gives the spaces along the run on both sides, over the horizontal extent of the face, including spaces above and below it. `space` is the space's identifier. `near` is on the viewer's side and `far` on the other. `from` and `to` are the limits in local x.
+- `floor` is the height of the floor. `underside` gives the underside of its slab along the wall. `ceiling` gives the ceiling's `top` or the roof profile for a space open to its roof. A space open to the sky has no `ceiling`. A vault also gives its `springing`.
+- Heights are relative to the face's origin. A height profile is a line of `[x, z]` points in order of increasing x.
+
+`boundaries` gives lines of `[x, z]` points in the face's frame. Several boundaries can coincide. A storey line can cross the interior of the face.
+
+- `foot` and `top` follow the lower and upper edges of the wall. `roof` is an upper edge that follows a roof.
+- `band` is a change of construction by height. `construction` names the construction across the boundary.
+- `storey` gives a floor, the underside of its slab where that differs from the floor, or the top of a ceiling on the near side. `neighbour` names the space. The corresponding `WallStorey` gives the heights and profiles.
+- `step` is a change of wall thickness. `jetty` is a displacement between parallel faces of successive storeys. `neighbour` names the adjoining wall and `construction` its construction. `offset` is the horizontal distance from this face to the adjoining face, positive outwards.
+- `end` is a vertical limit of the face. The junction gives the disposition of the walls there. A `seam` continues the same plane or joins successive facets of a curve. It calls for no end post.
+
+- A junction gives the meeting of the centrelines. `x` is its position in the face's frame and can lie beyond the outline. `bottom` and `top` are heights relative to the face's origin. The builder divides the junction wherever an incident wall starts, stops or changes construction.
+- An `end` has one incident wall. Two walls form a `continuation` where they run on in a straight line and a `corner` otherwise. Three form a `tee` and four or more a `cross`.
+- `walls` lists the incident walls, including this one, in angular order. Each gives its feature, full construction name and thickness. `direction` is a unit vector pointing away from the junction in the face's x and y axes. Here `party` says whether the incident wall is a party wall.
+- The junction's identifier depends on the node, incident walls and height range. All incident faces share the identifier and seed for that range.
+
+#### Covering and relief
+
+```ts
+interface WallDressing {
+  field: WallFinish;
+  panels: WallPanel[];
+}
+
+interface WallFinish {
+  material: string;
+  uv?: (point: Vec3, normal: Vec3) => Vec2;
+  colour?: Rgb | ((point: Vec3) => Rgb);
+}
+
+interface WallPanel extends WallFinish {
+  outline: Vec2[];
+  projection?: number;
+  edge?: WallFinish;
+}
+```
+
+The field covers the face at y = 0. Each panel is a simple polygon in x and z. The builder divides the face along the panels' outlines, within `outline` and outside `cuts`. A panel can extend beyond the wall or across an opening. Where panels overlap, the last in the list supplies the finish and projection. Each region has one covering. There is no field beneath a panel.
+
+- Projection is finite and outward, measured from the wall face in metres. The surface of a panel lies at y = −`projection`. The default is zero and the upper limit is `face.projection`, at most 0.06 m at full detail and zero at reduced detail and on the far face of a party wall.
+- The builder keeps the finish and sets the projection to zero inside the polygons in `flat`. These reserve space for supports, courses, wall fixtures, roof overhangs, storey lines, steps and ledges, and keep adjoining relief clear. The builder can use conservative reservations based on placement bounds and the maximum sweep of adjacent faces.
+- Where regions of unequal projection meet, the builder makes one return from the greater projection to the lesser. It uses the further-projecting panel's `edge`, or the panel's own finish when `edge` is absent. This rule applies across adjoining coplanar faces, including changes of owner and construction. At an edge with the ordinary shell the return goes to zero.
+- A dressing leaves the wall's thickness, clear interior, opening depths and filling planes unchanged. A change of construction makes no horizontal face through the body. Only a difference of projection makes a return there.
+- At a corner each face can show its share of a post up to the actual corner. The post lies flush where the faces meet, and the shared junction seed lets the look match its finish. At a re-entrant corner the builder reserves enough of both faces to keep the relief clear. At a tee a wall that continues through the junction still has one run. A panel belongs to one face.
+
+  At a junction of different constructions each dresses its own area. A framed wall can end in a post against a masonry wall. A continuing wall at a tee needs no end post merely because another wall meets it.
+- Each finish names an opaque material of the look. The builder supplies normals and winding. It calls `uv` and a `colour` function at the final vertices in the face's frame, including vertices on returns. UVs are in repeats. The defaults are the ordinary shell mapping for the selected material and white.
+- If `dress` is absent or returns `undefined`, the ordinary face uses the construction's `material`. If it throws, supplies an invalid polygon, projection or finish, or produces invalid mesh data, the builder retains the ordinary face and reports the construction as missing for that wall feature. It checks the replacement before removing any ordinary triangles.
+
+The dressed surfaces and their returns keep the feature, mark and part of the original wall face. Reveals still belong to the opening and take their materials from the construction through which they pass. Each filling is placed once.
+
 ## Kinds
 
 ```ts
@@ -169,7 +336,7 @@ A build does not fail for a missing kind.
 
 ### What the builder makes
 
-The builder makes the shell, and takes from the look only the material of each face:
+The builder makes the following parts of the shell, using the materials and wall dressings the look supplies.
 
 - the two faces of every wall, its foot and its top, and the fill of every junction;
 - the barrier of a shaft, where its construction is not `railing`;
@@ -201,7 +368,7 @@ A look makes each placed kind: its form and its materials, within its bounds.
 - A kind stops at the shell. It appends no face that lies in a face of the shell, and none that the shell hides.
 - `make` is synchronous. Its output depends only on its arguments. It uses the placement's seeds for variation.
 
-The builder does not clip a look's faces. It may check them against the bounds and report what lies outside.
+The builder does not clip the faces that a placed kind makes. It may check them against the bounds and report what lies outside. Wall dressings give the builder polygons to clip and subdivide.
 
 ## Making a kind
 
@@ -477,7 +644,7 @@ interface ArcadePlacement extends PlacementBase {
 }
 ```
 
-An arcade's dressing is placed once for each bay. Its feature is the bay, `nave:0:bay-1`.
+An arcade's dressing is placed once for each bay. Its feature is the bay, `nave:0:bay-1`. Where a bay meets a wall face, its `holes` record takes the bay's identifier and the arcade's kind. The builder leaves arcade shells unbuilt.
 
 An omitted sill takes the space's floor height. An omitted head is flat for a colonnade and round otherwise. Where the head fixes the rise, the builder derives it from the widest bay's span.
 
@@ -695,6 +862,8 @@ At `reduced`, a kind:
 
 A look makes its `inside` faces at both levels.
 
+A wall dressing takes its level of detail from `face.lod`. At `reduced` every panel is flush. The look can keep the subdivision it uses at `full` or combine regions to use fewer faces. It uses only materials it uses at `full`.
+
 At `reduced`, the builder caps every hole, shaft and oculus that has no filling and leads from an `outside` side into an enclosed space. A cap is one flat face towards the outside: across a hole at its filling's plane, and across a shaft or an oculus at the surface of the floor or roof it opens through. With the caps and the closed fillings, the `outside` faces alone show no way into the building.
 
 ## The builder's output
@@ -708,6 +877,12 @@ interface Layout {
   buffers: Record<string, MeshData>;
   pieces: LayoutPiece[];
   placements: Placement[];
+  wallFaces: LayoutWallFace[];
+}
+
+interface LayoutWallFace {
+  face: WallFace;
+  pieces: number[];
 }
 
 interface LayoutPiece extends Piece {
@@ -750,18 +925,18 @@ interface Piece {
 }
 ```
 
-`Building` is the building model that parsing and validation produce. `build` lays the building out and then has the look make each placement.
+`Building` is the building model that parsing and validation produce. `build` lays the building out, applies the look's materials and wall dressings to the shell, and has the look make each placement.
 
 `buffers` holds one buffer for each material that has faces, with the layout of a `MeshBuffer`. Positions and normals are in the model's frame: the plot's frame, or the building's when one building is built alone. `materials` holds the materials that have faces, under the same names.
 
-`missing` gives the kind and feature whenever the builder falls back. `absent` means the look has no matching kind or material mapping. `threw` carries the error message from `make`, and `invalid` identifies the buffer and the first failed mesh check.
+`missing` gives the kind and feature once for each pair for which the builder falls back. `absent` means the look has no matching kind or material mapping. `threw` carries the error message from `make` or `dress`. `invalid` describes the failure in the faces or dressing supplied by the look, including a failure in a finish's `uv` or `colour` function. A failed dressing leaves the ordinary wall face in place.
 
 A piece is a run of triangles in one material's buffer: `count` indices starting at `start` in `indices`. Every triangle is in exactly one piece.
 
 - `feature`: the identifier of the feature the piece belongs to. One feature may have several pieces, in several buffers.
 - `part`: what the piece is. For a kind the look made, it is the placement's group. For the shell, it is one of the parts listed below.
 - `kind`: for a made kind, its full name.
-- `fallback`: present when the builder made the piece in place of a missing kind.
+- `fallback`: present on a piece the builder makes in place of a missing placement kind. An ordinary shell face retained after a failed dressing keeps its ordinary attribution.
 - `side`: the piece's mark.
 
 The shell's parts belong to these features:
@@ -780,10 +955,12 @@ The shell's parts belong to these features:
 - `ground`: the file.
 - `earth`: the file, for the earth's sides and bottom and the faces of the earth across open edges.
 
-The builder lays the shell's texture coordinates out in metres: along a wall's face or a side of the earth and up it from height 0, and by plan position on a floor, a ceiling, the ground and the earth's bottom. For a material with a texture it divides them by `texture.metres`. The shell's vertex colours are `[1, 1, 1]`.
+The builder lays the ordinary shell's texture coordinates out in metres: along a wall's face or a side of the earth and up it from height 0, and by plan position on a floor, a ceiling, the ground and the earth's bottom. For a material with a texture it divides them by `texture.metres`. The ordinary shell's vertex colours are `[1, 1, 1]`. A wall dressing can supply its own texture coordinates and vertex colours for each finish.
 
 ### The layout
 
 `layOut` uses no look. Each shell buffer is named for what gives its faces their material, as `construction:masonry.rubble`, `surface:earth`, `ceiling` or `earth`. Its texture coordinates are in metres. `placements` holds every placement `build` would pass to a look.
+
+`wallFaces` describes the surfaces eligible for dressing. Each record's `pieces` are indices into `Layout.pieces`. The layout includes the ordinary shell in full, including the triangles indexed by those records.
 
 A piece of a wall or its openings gives its `wallPart` where the construction can supply a material for that part. This leaves its `feature`, `part` and `side` unchanged. A sill, for example, has `wallPart` `sill` and `part` `reveal`, and belongs to the opening.

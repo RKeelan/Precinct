@@ -12,6 +12,19 @@ import { highest, level, type Profile, upper } from "./profiles.ts";
 import { lies, type Surroundings } from "./surroundings.ts";
 import type { Side } from "./types.ts";
 
+/** Whether the space can supply a ceiling or interrupt a lower ceiling's bearing. */
+export function affectsSlabBearing(
+  space: PlanSpace,
+  other: PlanSpace,
+): boolean {
+  return (
+    !other.ofPlot &&
+    other.floor < space.floor - TOLERANCE &&
+    (other.ceilingTop === undefined ||
+      other.ceilingTop <= space.floor + TOLERANCE)
+  );
+}
+
 /**
  * The height a space's slab reaches down to over a ceiling or a mass, from the spaces and masses
  * that lie at a point, or `undefined` where neither lies beneath. The space beneath is the
@@ -27,15 +40,9 @@ export function ceilingBeneath(
   let top = space.podium ? space.floor : Number.NEGATIVE_INFINITY;
   let open = Number.NEGATIVE_INFINITY;
   for (const other of spaces) {
-    if (
-      other === space ||
-      other.ofPlot ||
-      other.floor >= space.floor - TOLERANCE
-    ) {
-      continue;
-    }
+    if (!affectsSlabBearing(space, other)) continue;
     if (other.ceilingTop === undefined) open = Math.max(open, other.floor);
-    else if (other.ceilingTop <= space.floor + TOLERANCE) {
+    else {
       top = Math.max(top, other.ceilingTop);
     }
   }
@@ -43,6 +50,10 @@ export function ceilingBeneath(
     if (mass.top <= space.floor + TOLERANCE) top = Math.max(top, mass.top);
   }
   return top > Number.NEGATIVE_INFINITY && top >= open ? top : undefined;
+}
+
+export function unsupportedUnderside(space: PlanSpace): number {
+  return space.floor - space.holder.defaults.floor;
 }
 
 /** The underside of a space's slab along a stretch, on the side of it that `side` names. */
@@ -61,10 +72,7 @@ export function slabUnderside(
     .map((m) => m.mass);
   const top = ceilingBeneath(space, spaces, masses);
   if (top !== undefined) return level(around.length, top);
-  let underside = level(
-    around.length,
-    space.floor - space.holder.defaults.floor,
-  );
+  let underside = level(around.length, unsupportedUnderside(space));
   for (const roof of around.roofs) {
     if (
       lies(roof.on, side) &&

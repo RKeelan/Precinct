@@ -15,13 +15,19 @@
 import type { Layout } from "../look.ts";
 import { standingAt } from "../bodies/spots.ts";
 import type { BuildingModel } from "../model/types.ts";
-import { type Context, contextOf, type Unbuilt } from "./context.ts";
+import {
+  type Context,
+  contextOf,
+  setSlabRoofs,
+  type Unbuilt,
+} from "./context.ts";
 import type { Lod } from "./facet.ts";
 import { makeFloors, makeGround, planShafts } from "./floors.ts";
 import { type HoleFrame, holeFrame, onStraight } from "./holes.ts";
 import { makePlacements } from "./placements.ts";
 import { Shell } from "./shell.ts";
 import { makeWalls } from "./walls.ts";
+import { reserveWallFaces } from "./wall-faces.ts";
 
 /** Thrown where a file uses something the layout does not build yet. */
 export class UnbuiltError extends Error {
@@ -66,13 +72,20 @@ export function layOutAsFarAsBuilt(
   const shell = new Shell();
   const frames = context.placed.map((p) => holeFrame(context, p));
   const shafts = planShafts(context);
-  makeWalls(context, shell, cutFrames(context, frames));
+  const placements = makePlacements(context, frames, shafts);
+  setSlabRoofs(context, placements);
+  const faces = makeWalls(context, shell, cutFrames(context, frames));
   makeFloors(context, shell, shafts);
   makeGround(context, shell, shafts);
-  const placements = makePlacements(context, frames, shafts);
-  const { buffers, pieces } = shell.finish();
+  const finished = shell.finish();
+  reserveWallFaces(context, faces, placements, finished);
+  const { buffers, pieces, facePieces } = finished;
+  const wallFaces = faces.flatMap((face, i) => {
+    const pieces = facePieces.get(i);
+    return pieces === undefined ? [] : [{ face, pieces }];
+  });
   return {
-    layout: { lod, buffers, pieces, placements },
+    layout: { lod, buffers, pieces, placements, wallFaces },
     unbuilt: context.unbuilts,
   };
 }

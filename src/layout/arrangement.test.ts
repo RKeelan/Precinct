@@ -7,6 +7,7 @@ import {
   ringSegments,
   triangulate,
 } from "./arrangement.ts";
+import { checkCoverage, randomOf } from "./test-coverage.ts";
 
 function square(x: number, y: number, size: number): Point[] {
   return [
@@ -62,6 +63,60 @@ describe("triangulate", () => {
 });
 
 describe("arrange", () => {
+  test("covers nested, bridged and shared regions in seeded simple polygons", () => {
+    for (let seed = 1; seed <= 80; seed++) {
+      const random = randomOf(seed * 7919);
+      const width = 8 + random() * 4;
+      const gap = (3 + random() * 5) * 1e-6;
+      const outer: Point[] = [
+        [0, 0],
+        [width, 0],
+        [width, 8],
+        [width / 2, 6 + random()],
+        [0, 8],
+      ];
+      const inner = square(gap, gap, 4);
+      const island = square(1 + random(), 1 + random(), 1);
+      const adjacent = square(width, 0, 3);
+      const segments = ringSegments([outer, inner, island, adjacent]);
+      if (seed % 3 !== 0)
+        segments.push(
+          [
+            [0, 0],
+            [gap, gap],
+          ],
+          [inner[2] as Point, island[2] as Point],
+        );
+      if (seed % 2 === 0) segments.reverse();
+      const regions = [
+        { outer, holes: [inner] },
+        { outer: inner, holes: [island] },
+        { outer: island, holes: [] },
+        { outer: adjacent, holes: [] },
+      ];
+      const verify = (cells: ReturnType<typeof arrange>) => {
+        expect(cells).toHaveLength(regions.length);
+        for (const region of regions) {
+          const matches = cells.filter(({ sample }) => inFace(sample, region));
+          expect(matches).toHaveLength(1);
+          const cell = matches[0] as (typeof cells)[number];
+          expect(inFace(cell.sample, cell)).toBe(true);
+          checkCoverage(region, cell.triangles, `seed ${seed}`, 4e-8);
+        }
+      };
+      verify(arrange(segments));
+      if (seed === 1) {
+        const union: Point[] = [
+          [0, 0],
+          [width + 3, 0],
+          [width + 3, 3],
+          [width, 3],
+          ...outer.slice(2),
+        ];
+        expect(() => verify(arrange(ringSegments([union])))).toThrow();
+      }
+    }
+  });
   test("divides overlapping squares into the faces they bound", () => {
     const faces = arrange(ringSegments([square(0, 0, 2), square(1, 1, 2)]));
     expect(faces).toHaveLength(3);

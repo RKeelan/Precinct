@@ -1,3 +1,4 @@
+import { copyPlacement } from "./placement.ts";
 /** The plain look's ceiling kinds: faceted vaults, and beams under a flat ceiling. */
 
 import type {
@@ -489,7 +490,8 @@ function frame(
 }
 
 export const ceiling: Kind<FlatCeilingPlacement | VaultPlacement> = {
-  make(p, context, buffers) {
+  make(input, context, buffers) {
+    const p = copyPlacement(input);
     if (p.kind === "flat") beams(p, context, buffers);
     else vault(p, context, buffers);
   },

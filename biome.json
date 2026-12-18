@@ -1,5 +1,6 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+  "plugins": ["./scripts/no-raw-golden-hash.grit"],
   "vcs": {
     "enabled": true,
     "clientKind": "git",

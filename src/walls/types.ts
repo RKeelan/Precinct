@@ -70,6 +70,8 @@ export interface Stretch {
   edge: Edge;
   /** The edges of spaces that lie along the stretch. */
   edges: StretchEdge[];
+  /** The slab profiles used to set the bases of the spaces' walls. */
+  slabs: Map<Id, Profile>;
   /** The free-standing wall that runs along the stretch, which is then the stretch's wall. */
   freeWall?: StretchWall;
   /** The roofs over the stretch, or over one side of it, in order of their identifiers. */

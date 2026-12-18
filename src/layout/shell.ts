@@ -23,6 +23,7 @@ export interface Owner {
   part: ShellPart;
   side: Side;
   wallPart?: WallPart;
+  wallFace?: number;
 }
 
 /** How a point on a face is given its texture coordinates, in metres. */
@@ -39,7 +40,11 @@ export const byPlan: Mapping = (p) => [p[0], p[1]];
 interface Group {
   owner: Owner;
   mesh: GrowableMesh;
-  runs: { start: number; wallPart: WallPart | undefined }[];
+  runs: {
+    start: number;
+    wallPart: WallPart | undefined;
+    wallFace: number | undefined;
+  }[];
 }
 
 const white = [1, 1, 1];
@@ -86,8 +91,16 @@ export class Shell {
       const facing = dot(area, n);
       if (!(Math.abs(facing) > 1e-12)) continue;
       const last = runs.at(-1);
-      if (last === undefined || last.wallPart !== owner.wallPart) {
-        runs.push({ start: mesh.indices.length, wallPart: owner.wallPart });
+      if (
+        last === undefined ||
+        last.wallPart !== owner.wallPart ||
+        last.wallFace !== owner.wallFace
+      ) {
+        runs.push({
+          start: mesh.indices.length,
+          wallPart: owner.wallPart,
+          wallFace: owner.wallFace,
+        });
       }
       const corners = facing > 0 ? [a, b, c] : [a, c, b];
       const base = mesh.positions.length / 3;
@@ -121,9 +134,14 @@ export class Shell {
   }
 
   /** The buffers and pieces, each piece one run of triangles in its buffer. */
-  finish(): { buffers: Record<string, MeshData>; pieces: LayoutPiece[] } {
+  finish(): {
+    buffers: Record<string, MeshData>;
+    pieces: LayoutPiece[];
+    facePieces: Map<number, number[]>;
+  } {
     const merged = new Map<string, GrowableMesh>();
     const pieces: LayoutPiece[] = [];
+    const facePieces = new Map<number, number[]>();
     const ordered = [...this.groups.values()].sort((a, b) =>
       compare(a.owner, b.owner),
     );
@@ -147,6 +165,11 @@ export class Shell {
       }
       for (const i of mesh.indices) target.indices.push(base + i);
       for (const [i, run] of runs.entries()) {
+        if (run.wallFace !== undefined) {
+          const indices = facePieces.get(run.wallFace) ?? [];
+          indices.push(pieces.length);
+          facePieces.set(run.wallFace, indices);
+        }
         pieces.push({
           feature: owner.feature,
           part: owner.part,
@@ -160,7 +183,7 @@ export class Shell {
     }
     const buffers: Record<string, MeshData> = {};
     for (const [name, mesh] of merged) buffers[name] = freezeMesh(mesh);
-    return { buffers, pieces };
+    return { buffers, pieces, facePieces };
   }
 }
 

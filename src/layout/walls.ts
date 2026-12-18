@@ -12,11 +12,11 @@
  * lies in it or that passes through it.
  */
 
-import type { Side, Vec3, WallPart } from "../look.ts";
+import type { Side, Vec3, WallFace, WallPart } from "../look.ts";
 import { newell } from "../mesh/vec3.ts";
 import type { Body } from "../bodies/types.ts";
 import { type Edge, type Segment, stationAt } from "../model/edges.ts";
-import { distanceAlong } from "../model/region.ts";
+import { distanceAlong, distanceTo, overlap, within } from "../model/region.ts";
 import { heightAt, highest, lowest, type Profile } from "../walls/profiles.ts";
 import type { Walls } from "../walls/types.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
@@ -24,6 +24,7 @@ import type { ConstructionBand, Id } from "../model/types.ts";
 import {
   add,
   cross,
+  distance,
   dot,
   left,
   normalise,
@@ -32,20 +33,35 @@ import {
   scale,
   sub,
 } from "../model/vector.ts";
-import { arrange, inRing, type Ring, triangulate } from "./arrangement.ts";
+import {
+  pointBeside,
+  arrange,
+  inRing,
+  type Ring,
+  triangulate,
+} from "./arrangement.ts";
+import {
+  type CurvedFacet,
+  describeFaces,
+  type VisibleFace,
+} from "./wall-faces.ts";
 import {
   areasIn,
-  beyond,
+  beyondVertical,
   type Context,
   heightsOfChange,
+  regionRings,
+  beyondBoundary,
+  markBeyondBoundary,
   holdsAt,
   inEarth,
-  markBeyond,
+  markBeyondVertical,
 } from "./context.ts";
 import { edgePoints, outlinePoints } from "./facet.ts";
 import { type HoleFrame, holePoint } from "./holes.ts";
 import type { Mapping, Owner, Shell } from "./shell.ts";
 import { constructionAt } from "../walls/construction.ts";
+import { unsupportedUnderside } from "../walls/slabs.ts";
 
 /** Texture coordinates by the two axes that lie most nearly in a face. */
 export function mappingFor(normal: Vec3): Mapping {
@@ -60,6 +76,8 @@ export function mappingFor(normal: Vec3): Mapping {
 
 /** What a face of a solid belongs to, before its mark is known. */
 interface Maker {
+  body?: Body;
+  facet?: CurvedFacet;
   buffer: string;
   bands?: ConstructionBand[];
   wallPart?: WallPart;
@@ -85,6 +103,47 @@ function alongFace(a: Point, b: Point, face: Edge): boolean {
   return (onCircle(a) && onCircle(b)) || onTangent(0) || onTangent(face.length);
 }
 
+/** The source facet's stations, carried by the chord that survives the junction. */
+function curvedFacet(
+  edge: Edge | undefined,
+  side: Edge,
+  a: Point,
+  b: Point,
+  lod: Context["lod"],
+): CurvedFacet | undefined {
+  if (edge?.shape !== "arc" || side.shape !== "arc") return undefined;
+  const middle = scale(add(a, b), 0.5);
+  if (distanceTo(side, a) > 1e-6 || distanceTo(side, b) > 1e-6) {
+    // A junction can extend the face along the tangent beyond the square end.
+    const at =
+      distance(middle, side.start) < distance(middle, side.end)
+        ? 0
+        : side.length;
+    const { point, tangent } = stationAt(side, at);
+    const station = (p: Point) =>
+      ((at + dot(sub(p, point), tangent)) * edge.radius) / side.radius;
+    return { a, b, from: station(a), to: station(b) };
+  }
+  const forward =
+    cross(sub(a, edge.centre), sub(b, edge.centre)) * edge.sweep >= 0;
+  const at = distanceAlong(edge, middle);
+  const points = edgePoints(edge, lod);
+  let start = 0;
+  for (let i = 1; i < points.length; i++) {
+    const end =
+      i === points.length - 1
+        ? edge.length
+        : distanceAlong(edge, points[i] as Point);
+    if (at <= end) {
+      return forward
+        ? { a, b, from: start, to: end }
+        : { a, b, from: end, to: start };
+    }
+    start = end;
+  }
+  return undefined;
+}
+
 /** Clips a planar polygon to one side of a construction change. */
 function clipHeight(points: Vec3[], z: number, above: boolean): Vec3[] {
   const clipped: Vec3[] = [];
@@ -108,23 +167,35 @@ function writeConstruction(
   triangles: [Vec3, Vec3, Vec3][],
   normal: Vec3,
   below = false,
+  faceAt?: (buffer: string, points: Vec3[]) => number | undefined,
 ): void {
   const mapping = mappingFor(normal);
   if (bands === undefined || bands.length === 0) {
-    shell.triangles(owner, triangles, normal, mapping);
+    const first = triangles[0];
+    shell.triangles(
+      first === undefined
+        ? owner
+        : { ...owner, wallFace: faceAt?.(owner.buffer, first) },
+      triangles,
+      normal,
+      mapping,
+    );
     return;
   }
   const construction = owner.buffer.slice("construction:".length);
-  const write = (points: Vec3[], z: number) =>
+  const write = (points: Vec3[], z: number) => {
+    const buffer = `construction:${constructionAt(construction, bands, z, below)}`;
     shell.polygon(
       {
         ...owner,
-        buffer: `construction:${constructionAt(construction, bands, z, below)}`,
+        buffer,
+        wallFace: faceAt?.(buffer, points),
       },
       points,
       normal,
       mapping,
     );
+  };
   for (const triangle of triangles) {
     let low = Math.min(...triangle.map((p) => p[2]));
     const high = Math.max(...triangle.map((p) => p[2]));
@@ -152,7 +223,7 @@ interface Plane {
   direction: Point;
   offset: number;
   faces: PlaneFace[];
-  holes: { ring: Ring; facing: 1 | -1 }[];
+  holes: { ring: Ring; facing: 1 | -1; frame: HoleFrame }[];
 }
 
 /** The vertical planes of a set of faces, each found from any segment that lies in it. */
@@ -509,7 +580,7 @@ function cap(
           (t0[0] + t1[0] + t2[0]) / 3,
           (t0[1] + t1[1] + t2[1]) / 3,
         ];
-        side = markBeyond(context, p, z(p) - 0.005) ?? "outside";
+        side = markBeyondVertical(context, p, z(p), -1) ?? "outside";
       }
     }
     writeConstruction(
@@ -567,7 +638,7 @@ export function makeWalls(
   context: Context,
   shell: Shell,
   holes: HoleFrame[],
-): void {
+): WallFace[] {
   const { bodies } = context;
   const gathered = new Gathered();
   const built = builtBodies(context);
@@ -646,6 +717,7 @@ export function makeWalls(
     const stretch = bodies.walls.stretches[body.stretch];
     if (stretch === undefined || body.top === undefined) continue;
     const maker: Maker = {
+      body,
       buffer: `construction:${body.construction}`,
       feature: body.name,
     };
@@ -662,12 +734,18 @@ export function makeWalls(
       for (let k = 0; k < ring.length; k++) {
         const a = ring[k] as Point;
         const b = ring[(k + 1) % ring.length] as Point;
+        const side = [body.left, body.right].find((face) =>
+          alongFace(a, b, face),
+        );
         gathered.side(
           a,
           b,
           heights,
-          alongFace(a, b, body.left) || alongFace(a, b, body.right)
-            ? maker
+          side !== undefined
+            ? {
+                ...maker,
+                facet: curvedFacet(stretch.edge, side, a, b, context.lod),
+              }
             : { ...maker, wallPart: "end" },
         );
       }
@@ -718,12 +796,32 @@ export function makeWalls(
       for (let k = 0; k < ring.length; k++) {
         const a = ring[k] as Point;
         const b = ring[(k + 1) % ring.length] as Point;
+        const [adjoining] = built.flatMap(({ body }) => {
+          if (!fill.walls.includes(body.name)) return [];
+          const side = [body.left, body.right].find((face) =>
+            alongFace(a, b, face),
+          );
+          return side === undefined ? [] : [{ body, side }];
+        });
         gathered.side(
           a,
           b,
           constant(finish.from, to),
           fill.faces.some((face) => alongFace(a, b, face))
-            ? maker
+            ? {
+                ...maker,
+                body: adjoining?.body,
+                facet:
+                  adjoining === undefined
+                    ? undefined
+                    : curvedFacet(
+                        bodies.walls.stretches[adjoining.body.stretch]?.edge,
+                        adjoining.side,
+                        a,
+                        b,
+                        context.lod,
+                      ),
+              }
             : { ...maker, wallPart: "end" },
         );
       }
@@ -754,10 +852,13 @@ export function makeWalls(
     const plan = openToSky(frame);
     if (plan !== undefined) gathered.level(wallTopAt(frame)).open.push(plan);
   }
-  for (const plane of gathered.planes.all) writePlane(context, shell, plane);
+  const wallFaces: WallFace[] = [];
+  for (const plane of gathered.planes.all)
+    writePlane(context, shell, plane, wallFaces);
   for (const level of gathered.levels.values())
     writeLevel(context, shell, level);
   for (const frame of holes) makeReveals(shell, frame);
+  return wallFaces;
 }
 
 /** A corner at one end of a party wall: how far its far face runs on there, through some heights. */
@@ -878,6 +979,7 @@ function addHole(gathered: Gathered, frame: HoleFrame): void {
     const found = gathered.planes.of(a, [a[0] + along[0], a[1] + along[1]]);
     if (found === undefined) return;
     found.plane.holes.push({
+      frame,
       ring: points.map((p): Point => [uOf(found.plane, [p[0], p[1]]), p[2]]),
       facing: found.facing,
     });
@@ -890,7 +992,12 @@ function addHole(gathered: Gathered, frame: HoleFrame): void {
 }
 
 /** Divides a plane's faces and writes what shows. */
-function writePlane(context: Context, shell: Shell, plane: Plane): void {
+function writePlane(
+  context: Context,
+  shell: Shell,
+  plane: Plane,
+  wallFaces: WallFace[],
+): void {
   if (plane.faces.length === 0) return;
   const rings = [
     ...plane.faces.map((f) => f.ring),
@@ -988,6 +1095,8 @@ function writePlane(context: Context, shell: Shell, plane: Plane): void {
       if (divide(outlinePoints(fill.outline, context.lod))) across(fill.base);
     }
   }
+  const visible: VisibleFace[] = [];
+  const writes: ((faceAt: ReturnType<typeof describeFaces>) => void)[] = [];
   for (const face of arrange(segments)) {
     const [, z] = face.sample;
     // What lies beyond is probed from the middle of the face across, at the sample's height: a
@@ -1019,30 +1128,60 @@ function writePlane(context: Context, shell: Shell, plane: Plane): void {
       writeEarth(context, shell, first.maker, at, normal, z, triangles);
       continue;
     }
-    const mark = markBeyond(
-      context,
-      [at[0] + normal[0] * 0.005, at[1] + normal[1] * 0.005],
-      z,
-      at,
-    );
+    const mark = markBeyondBoundary(context, at, normal, z, at);
     if (mark === undefined) continue;
     const n3: Vec3 = [normal[0], normal[1], 0];
-    writeConstruction(
-      shell,
-      {
-        buffer: first.maker.buffer,
-        feature: first.maker.feature,
-        part: first.maker.part ?? "wall",
-        side: mark,
-        ...(first.maker.wallPart === undefined
-          ? {}
-          : { wallPart: first.maker.wallPart }),
-      },
-      first.maker.bands,
-      triangles,
-      n3,
+    const owner: Owner = {
+      buffer: first.maker.buffer,
+      feature: first.maker.feature,
+      part: first.maker.part ?? "wall",
+      side: mark,
+      ...(first.maker.wallPart === undefined
+        ? {}
+        : { wallPart: first.maker.wallPart }),
+    };
+    const body = first.maker.body;
+    let region: VisibleFace | undefined;
+    if (body !== undefined && owner.wallPart === undefined) {
+      region = {
+        face,
+        body,
+        owner,
+        facing: first.facing,
+        bands: first.maker.bands,
+        facet: first.maker.facet,
+      };
+      visible.push(region);
+    }
+    const eligible = region;
+    writes.push((faceAt) =>
+      writeConstruction(
+        shell,
+        owner,
+        first.maker.bands,
+        triangles,
+        n3,
+        false,
+        eligible === undefined
+          ? undefined
+          : (buffer, points) =>
+              faceAt(
+                eligible,
+                buffer,
+                points.map((p): Point => [uOf(plane, [p[0], p[1]]), p[2]]),
+              ),
+      ),
     );
   }
+  const faceAt = describeFaces(
+    context,
+    plane.direction,
+    plane.offset,
+    plane.holes,
+    visible,
+    wallFaces,
+  );
+  for (const write of writes) write(faceAt);
 }
 
 /**
@@ -1059,7 +1198,8 @@ function writeEarth(
   z: number,
   triangles: [Vec3, Vec3, Vec3][],
 ): void {
-  const inner: Point = [at[0] - normal[0] * 0.005, at[1] - normal[1] * 0.005];
+  const inward: Point = [-normal[0], -normal[1]];
+  const inner = pointBeside(at, inward, regionRings(context, z));
   const owner = (side: Side): Owner => ({
     buffer: maker.buffer,
     feature: maker.feature,
@@ -1072,7 +1212,7 @@ function writeEarth(
     return;
   }
   if (!(z < 0)) return;
-  const found = beyond(context, inner, z);
+  const found = beyondBoundary(context, at, inward, z);
   if (found.is !== "space" || found.space.ofPlot) return;
   shell.triangles(owner("outside"), triangles, out, mappingFor(out));
   const back: Vec3 = [-normal[0], -normal[1], 0];
@@ -1084,6 +1224,24 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
   const { z } = level;
   const rings = [...level.up, ...level.down].map((f) => f.ring);
   rings.push(...level.open);
+  const { plan } = context.bodies;
+  // Where a slab steps at a support, a wall cap can be exposed on just one side.
+  if (level.up.length > 0) {
+    for (const lower of plan.spaces) {
+      if (Math.abs((lower.ceilingTop ?? Infinity) - z) > 1e-6) continue;
+      if (
+        plan.spaces.some(
+          (upper) =>
+            !upper.ofPlot &&
+            upper.floor > z &&
+            unsupportedUnderside(upper) > z + 1e-6 &&
+            !within(upper.outline, lower.outline) &&
+            overlap(upper.outline, lower.outline),
+        )
+      )
+        rings.push(outlinePoints(lower.outline, context.lod));
+    }
+  }
   // At and below the ground, a foot divides at the plot's outline, where the earth gives way to the
   // open air.
   if (z <= 1e-6) rings.push(context.plot);
@@ -1099,7 +1257,6 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
       segments.push([ring[i] as Point, ring[(i + 1) % ring.length] as Point]);
     }
   }
-  const { plan } = context.bodies;
   for (const face of arrange(segments)) {
     const p = face.sample;
     const up = level.up.find((f) => inRing(p, f.ring));
@@ -1109,7 +1266,7 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
     let side: Side;
     let maker: Maker;
     if (up !== undefined) {
-      if (beyond(context, p, z + 0.005).is === "hidden") continue;
+      if (beyondVertical(context, p, z, 1).is === "hidden") continue;
       side = "outside";
       maker = up.maker;
     } else {
@@ -1125,7 +1282,7 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
           (m) => Math.abs(m.top - z) <= 1e-6 && holdsAt(context, m.outline, p),
         );
       if (resting) continue;
-      const mark = markBeyond(context, p, z - 0.005);
+      const mark = markBeyondVertical(context, p, z, -1);
       if (mark === undefined) continue;
       side = mark;
     }
@@ -1272,11 +1429,21 @@ function makeReveals(shell: Shell, frame: HoleFrame): void {
 
 /** The top of the wall a hole is cut through, at the hole. */
 function wallTopAt(frame: HoleFrame): number {
-  const { spot } = frame.placed;
-  const band = wallAtSill(frame);
-  return band?.top === undefined
-    ? Number.POSITIVE_INFINITY
-    : heightAt(band.top, spot.at);
+  const { stretch, spot } = frame.placed;
+  const first = wallAtSill(frame);
+  if (first?.top === undefined || first.stands.is !== "wall") return Infinity;
+  let top = heightAt(first.top, spot.at);
+  for (const band of stretch.bands.slice(stretch.bands.indexOf(first) + 1)) {
+    if (
+      band.stands.is !== "wall" ||
+      band.stands.wall.thickness !== first.stands.wall.thickness ||
+      Math.abs(heightAt(band.base, spot.at) - top) > 1e-6
+    )
+      break;
+    if (band.top === undefined) return Infinity;
+    top = heightAt(band.top, spot.at);
+  }
+  return top;
 }
 
 /** The physical wall at the hole's sill, independent of its construction changes. */

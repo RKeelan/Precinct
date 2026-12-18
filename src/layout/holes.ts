@@ -9,7 +9,7 @@ import type { Placed } from "../bodies/opening-checks.ts";
 import { across } from "../bodies/spots.ts";
 import type { Hole } from "../model/types.ts";
 import { add, degreesOf, type Point, scale } from "../model/vector.ts";
-import { type Context, markBeyond } from "./context.ts";
+import { type Context, markBeyondBoundary } from "./context.ts";
 import type { Lod } from "./facet.ts";
 
 export interface HoleFrame {
@@ -152,7 +152,8 @@ export function holeFrame(context: Context, placed: Placed): HoleFrame {
           : thickness / 2));
   const face = add(centre, scale(outward, thickness / 2));
   const middle = placed.sill + opening.height / 2;
-  const look = (p: Point) => markBeyond(context, p, middle) ?? "outside";
+  const look = (p: Point, axis: Point) =>
+    markBeyondBoundary(context, p, axis, middle) ?? "outside";
   const frame: HoleFrame = {
     placed,
     origin: [face[0], face[1], placed.sill],
@@ -164,8 +165,8 @@ export function holeFrame(context: Context, placed: Placed): HoleFrame {
     inset,
     depth,
     through: !recess,
-    frontMark: look(add(face, scale(outward, 0.01))),
-    backMark: look(add(centre, scale(outward, -thickness / 2 - 0.01))),
+    frontMark: look(face, outward),
+    backMark: look(add(centre, scale(y, thickness / 2)), y),
   };
   if (!recess) frame.back = profileOf(opening, opening.back, context.lod);
   return frame;

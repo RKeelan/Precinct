@@ -4,7 +4,7 @@
  * marks of the spaces and a way to tell what lies beyond a face.
  */
 
-import type { Side } from "../look.ts";
+import type { Placement, Side, Vec3 } from "../look.ts";
 import { layoutOf } from "../bodies/derive.ts";
 import { type Layout as Bodies, sliceAt } from "../bodies/layout.ts";
 import { type Placed, placeAll } from "../bodies/opening-checks.ts";
@@ -15,14 +15,36 @@ import { TOLERANCE } from "../model/tolerance.ts";
 import { type Edge, stationAt } from "../model/edges.ts";
 import { edgeToPlot } from "../model/frames.ts";
 import { holderById } from "../model/queries.ts";
-import type { BuildingModel, Holder, Id } from "../model/types.ts";
-import { add, left, type Point, scale } from "../model/vector.ts";
+import type { BuildingModel, Holder, Id, Wing } from "../model/types.ts";
+import {
+  add,
+  left,
+  normalise,
+  type Point,
+  scale,
+  sub,
+} from "../model/vector.ts";
 import { boxesMeet } from "../walls/box.ts";
 import { deriveWalls } from "../walls/derive.ts";
 import type { PlanSpace } from "../walls/plan.ts";
-import { ceilingBeneath } from "../walls/slabs.ts";
+import {
+  affectsSlabBearing,
+  ceilingBeneath,
+  unsupportedUnderside,
+} from "../walls/slabs.ts";
+import { type Plane, highestAt, planeHeight } from "../walls/roofs.ts";
 import { type Lod, outlinePoints } from "./facet.ts";
-import { inRing, type Ring, ringArea } from "./arrangement.ts";
+import {
+  pointBeside,
+  adjacentStation,
+  boundaryStations,
+  inRing,
+  type Ring,
+  type RegionSample,
+  ringArea,
+  SNAP,
+} from "./arrangement.ts";
+import { clipCover, facetPlane, roofPointToPlot } from "./roof-geometry.ts";
 
 /** Something the file uses that this layout does not build yet. */
 export interface Unbuilt {
@@ -49,8 +71,9 @@ export interface Context {
   openSpans: OpenSpan[];
   /** The height of the earth's bottom. */
   bottom: number;
-  /** The underside of each space's floor slab, in the plot's z. A space of the plot has none. */
+  /** A representative slab underside for each building space, used to bound shell cuts. */
   undersides: Map<Id, number>;
+  slabRoofs: Map<PlanSpace, { ring: Ring; plane: Plane }[]>;
   /** The spaces that are enclosed: roofed, with no chain of joined spaces to the open air. */
   enclosed: Set<Id>;
   /** Notes something the file uses that is not built, once for each feature and description. */
@@ -91,6 +114,7 @@ export function contextOf(model: BuildingModel, lod: Lod): Context {
     openSpans: [],
     bottom: 0,
     undersides: undersidesOf(bodies),
+    slabRoofs: new Map(),
     enclosed: new Set(),
     unbuilt(feature, what) {
       const key = `${feature}\u0000${what}`;
@@ -111,6 +135,176 @@ export function contextOf(model: BuildingModel, lod: Lod): Context {
   context.openSpans = openSpansOf(context);
   context.enclosed = enclosedSpaces(context);
   return context;
+}
+
+/** The roof facets clipped to the heights at which they can carry each slab. */
+export function setSlabRoofs(context: Context, placements: Placement[]): void {
+  const facets = placements.flatMap((p) =>
+    p.group === "roof" && "facets" in p
+      ? p.facets.map(({ points }) => points.map(roofPointToPlot(p)))
+      : [],
+  );
+  for (const space of context.bodies.plan.spaces) {
+    if (space.ofPlot) continue;
+    const fallback = unsupportedUnderside(space);
+    const roofs = facets.flatMap((points: Vec3[]) => {
+      if (
+        !points.some(([, , z]) => z > fallback + 1e-6) ||
+        !points.some(([, , z]) => z <= space.floor + 1e-6)
+      )
+        return [];
+      const plane = facetPlane(points);
+      if (plane === undefined) return [];
+      const band = clipCover(
+        clipCover(points, 2, fallback, 1),
+        2,
+        space.floor,
+        -1,
+      );
+      const ring = band.map(([x, y]): Point => [x, y]);
+      return Math.abs(ringArea(ring)) > 1e-12 ? [{ ring, plane }] : [];
+    });
+    context.slabRoofs.set(space, roofs);
+  }
+}
+
+/** The surface carrying the slab around the given point. */
+export function slabBearing(
+  context: Context,
+  space: PlanSpace,
+  p: RegionSample,
+): number | Plane {
+  return bearingAt(context, space, p);
+}
+
+function bearingAt(
+  context: Context,
+  space: PlanSpace,
+  p: Point,
+): number | Plane {
+  if (space.ofPlot) return space.floor;
+  const support = slabSupportAt(context, space, p);
+  if (support !== undefined) return support;
+  let height = unsupportedUnderside(space);
+  let bearing: number | Plane = height;
+  for (const roof of context.slabRoofs.get(space) ?? []) {
+    if (!inRing(p, roof.ring)) continue;
+    const z = planeHeight(roof.plane, p);
+    if (z <= height) continue;
+    height = z;
+    bearing = roof.plane;
+  }
+  return bearing;
+}
+
+/** Bearing on each interval of a slab section split at its support boundaries. */
+export function slabBearingAlong(
+  context: Context,
+  space: PlanSpace,
+  origin: Point,
+  axis: Point,
+  from: number,
+  to: number,
+  breaks: readonly number[],
+): { from: number; to: number; bearing: number | Plane }[] {
+  const boundaries = boundaryStations(
+    origin,
+    axis,
+    slabSupportRings(context, space),
+  );
+  const stations = [...new Set([...boundaries, ...breaks])]
+    .filter((x) => x > from + SNAP && x < to - SNAP)
+    .sort((a, b) => a - b);
+  const cuts = [from, ...stations, to];
+  return cuts.slice(1).flatMap((end, i) => {
+    const start = cuts[i] as number;
+    if (end - start <= SNAP) return [];
+    const point = add(origin, scale(axis, (start + end) / 2));
+    return [
+      { from: start, to: end, bearing: bearingAt(context, space, point) },
+    ];
+  });
+}
+
+/** Plan boundaries that can change which support carries a slab. */
+export function slabSupportRings(context: Context, space: PlanSpace): Ring[] {
+  const { spaces, masses } = context.bodies.plan;
+  return [
+    ...spaces
+      .filter((other) => affectsSlabBearing(space, other))
+      .map((other) => facetedOutline(context, other.outline).ring),
+    ...masses
+      .filter((mass) => mass.top <= space.floor + TOLERANCE)
+      .map((mass) => facetedOutline(context, mass.outline).ring),
+    ...(context.slabRoofs.get(space) ?? []).map(({ ring }) => ring),
+  ];
+}
+
+/** Plan boundaries of the regions that can be found beside a shell edge. */
+export function regionRings(context: Context, z: number): Ring[] {
+  const { plan, pieces, fills, interiors } = context.bodies;
+  const rings = [context.plot];
+  const include = (outline: readonly Edge[]) =>
+    rings.push(facetedOutline(context, outline).ring);
+  for (const space of plan.spaces) {
+    include(space.outline);
+    const interior = interiors.get(space.id);
+    const slice = sliceAt(interior, z) ?? sliceAt(interior, space.floor + 1e-4);
+    if (slice !== undefined) include(slice.outline);
+    for (const { ring } of areasIn(space, context.lod)) rings.push(ring);
+  }
+  for (const piece of pieces.flat())
+    if (piece.base <= z && z <= piece.top) include(piece.outline);
+  for (const fill of fills)
+    if (fill.base <= z && z <= (fill.top ?? Infinity)) include(fill.outline);
+  for (const mass of plan.masses)
+    if (mass.bottom <= z && z <= mass.top) include(mass.outline);
+  return rings;
+}
+
+declare const verticalRegion: unique symbol;
+type VerticalSample = {
+  readonly point: Point;
+  readonly height: number;
+  readonly [verticalRegion]: true;
+};
+type RegionQuery = [VerticalSample] | [RegionSample, number, Point?];
+
+/** The height of a point in the first region above or below a shell surface. */
+export function heightBeside(
+  context: Context,
+  p: Point,
+  z: number,
+  direction: 1 | -1,
+): number {
+  const { plan } = context.bodies;
+  const boundaries = [0, ...solidAtPoint(context, p).flat()];
+  for (const space of plan.spaces) {
+    if (!holdsAt(context, space.outline, p)) continue;
+    boundaries.push(
+      space.floor,
+      floorAt(context, space, p),
+      undersideAt(context, space, p),
+      topAt(plan, space, p),
+    );
+  }
+  return (
+    z +
+    direction *
+      adjacentStation(boundaries.map((height) => direction * (height - z)))
+  );
+}
+
+function verticalSample(
+  context: Context,
+  point: Point,
+  z: number,
+  direction: 1 | -1,
+): VerticalSample {
+  return {
+    point,
+    height: heightBeside(context, point, z, direction),
+  } as VerticalSample;
 }
 
 /**
@@ -199,11 +393,36 @@ function undersidesOf(bodies: Bodies): Map<Id, number> {
     );
     undersides.set(
       space.id,
-      ceilingBeneath(space, beneath, under) ??
-        space.floor - space.holder.defaults.floor,
+      ceilingBeneath(space, beneath, under) ?? unsupportedUnderside(space),
     );
   }
   return undersides;
+}
+
+/** The local underside of a slab at a point within its outline. */
+function undersideAt(context: Context, space: PlanSpace, p: Point): number {
+  if (space.ofPlot) return space.floor;
+  return (
+    slabSupportAt(context, space, p) ??
+    Math.max(
+      unsupportedUnderside(space),
+      highestAt(context.bodies.plan.roofs, p, space.floor) ?? -Infinity,
+    )
+  );
+}
+
+/** The ceiling or mass bearing a slab at a point within its outline. */
+function slabSupportAt(
+  context: Context,
+  space: PlanSpace,
+  p: Point,
+): number | undefined {
+  const { spaces, masses } = context.bodies.plan;
+  return ceilingBeneath(
+    space,
+    spaces.filter((s) => holdsAt(context, s.outline, p)),
+    masses.filter((m) => holdsAt(context, m.outline, p)),
+  );
 }
 
 /** The holder of a feature. */
@@ -212,6 +431,12 @@ export function holderFor(context: Context, id: Id): Holder {
   const holder =
     entry === undefined ? undefined : holderById(context.model, entry.holder);
   return holder ?? context.model.plot;
+}
+
+/** The building that owns a feature, including derived features and those in wings. */
+export function buildingFor(context: Context, feature: Id): Id {
+  const holder = holderFor(context, feature.split(":")[0] ?? feature);
+  return holder.sort === "wing" ? (holder as Wing).building : holder.id;
 }
 
 /** The mark of a space: `inside` where it is enclosed. */
@@ -269,8 +494,9 @@ function enclosedSpaces(context: Context): Set<Id> {
         stretch.edge,
         stretch.edge.length / 2,
       );
-      const away = scale(left(tangent), l === undefined ? 0.01 : -0.01);
-      const found = beyond(context, add(point, away), base + 0.01, point);
+      const away = scale(left(tangent), l === undefined ? 1 : -1);
+      const z = heightBeside(context, point, base, 1);
+      const found = beyondBoundary(context, point, away, z, point);
       if (found.is === "hidden") continue;
       join(one, found.is === "space" ? found.space.id : air);
     }
@@ -289,19 +515,52 @@ function enclosedSpaces(context: Context): Set<Id> {
  * the ground, which a vertical face meets where `from`, the point on the face that `p` is probed
  * from, lies on the edge.
  */
-export function beyond(
+export function beyond(context: Context, ...sample: RegionQuery): Beyond {
+  if (sample.length === 1)
+    return classifyRegion(context, sample[0].point, sample[0].height);
+  return classifyRegion(context, ...sample);
+}
+
+/** What lies in the first region above or below a shell surface. */
+export function beyondVertical(
+  context: Context,
+  point: Point,
+  z: number,
+  direction: 1 | -1,
+): Beyond {
+  return beyond(context, verticalSample(context, point, z, direction));
+}
+
+/** What lies beside a shell edge, in the first region along its outward ray. */
+export function beyondBoundary(
+  context: Context,
+  origin: Point,
+  axis: Point,
+  z: number,
+  from?: Point,
+  boundaryHeight = z,
+  extra: Ring[] = [],
+): Beyond {
+  const rings = [...extra, ...regionRings(context, boundaryHeight)];
+  return classifyRegion(context, pointBeside(origin, axis, rings), z, from);
+}
+
+function classifyRegion(
   context: Context,
   p: Point,
   z: number,
   from?: Point,
 ): Beyond {
   const { plan, interiors } = context.bodies;
-  for (const range of masonryAt(context, p)) {
+  // A side sample lies in the adjoining cell. Expanding masonry by the plan tolerance can
+  // let the wall occupy that cell when another boundary lies close to its face.
+  for (const range of masonryAtPoint(context, p, from !== undefined)) {
     if (range[0] < z - 1e-6 && z < range[1] - 1e-6) return { is: "hidden" };
   }
   /** What lies at the point in a space that holds it, if anything. */
   const inSpace = (space: PlanSpace): Beyond | undefined => {
-    const underside = context.undersides.get(space.id) ?? space.floor;
+    const underside =
+      z < space.floor ? undersideAt(context, space, p) : space.floor;
     const floor = floorAt(context, space, p);
     const lowest = Math.min(space.floor, floor);
     if (z >= Math.min(underside, lowest) - 1e-6 && z < floor) {
@@ -389,17 +648,20 @@ function acrossOpenSpan(
       return false;
     }
     // The earth closes the edge only where it is open: not across the walls at its ends.
-    const inward: Point = [
-      a[0] + (d[0] * t) / length - (d[1] / length) * 0.005,
-      a[1] + (d[1] * t) / length + (d[0] / length) * 0.005,
-    ];
+    const inward = pointBeside(
+      from,
+      left(normalise(sub(b, a))),
+      regionRings(context, z),
+    );
     return !inSolid(context, inward, z);
   });
 }
 
 /** Whether a point lies in masonry: the body of a wall, the fill of a junction or a mass. */
 function inSolid(context: Context, p: Point, z: number): boolean {
-  return solidAt(context, p).some(([a, b]) => a <= z + 1e-6 && z <= b + 1e-6);
+  return solidAtPoint(context, p).some(
+    ([a, b]) => a <= z + 1e-6 && z <= b + 1e-6,
+  );
 }
 
 /** An outline as the shell facets it, with its bounding box. */
@@ -414,16 +676,7 @@ const faceted: Record<Lod, WeakMap<readonly Edge[], Faceted>> = {
   reduced: new WeakMap(),
 };
 
-/**
- * Whether an outline holds a point, inside it or within the tolerance of its edge, as the shell
- * facets it at the context's level of detail. The faces of a curved wall are its facets, so what
- * lies beyond one is found against the facets, not the true curve, which lies outside them.
- */
-export function holdsAt(
-  context: Context,
-  outline: readonly Edge[],
-  p: Point,
-): boolean {
+function facetedOutline(context: Context, outline: readonly Edge[]): Faceted {
   const cache = faceted[context.lod];
   let found = cache.get(outline);
   if (found === undefined) {
@@ -437,7 +690,20 @@ export function holdsAt(
     };
     cache.set(outline, found);
   }
-  const { ring, min, max } = found;
+  return found;
+}
+
+/**
+ * Whether an outline holds a point, inside it or within the tolerance of its edge, as the shell
+ * facets it at the context's level of detail. The faces of a curved wall are its facets, so what
+ * lies beyond one is found against the facets, not the true curve, which lies outside them.
+ */
+export function holdsAt(
+  context: Context,
+  outline: readonly Edge[],
+  p: Point,
+): boolean {
+  const { ring, min, max } = facetedOutline(context, outline);
   if (
     p[0] < min[0] - TOLERANCE ||
     p[0] > max[0] + TOLERANCE ||
@@ -476,23 +742,39 @@ function onRing(ring: Ring, p: Point): boolean {
  * and masses, without the fills of junctions.
  */
 export function masonryAt(context: Context, p: Point): [number, number][] {
+  return masonryAtPoint(context, p);
+}
+
+function masonryAtPoint(
+  context: Context,
+  p: Point,
+  oneSided = false,
+): [number, number][] {
   const ranges: [number, number][] = [];
+  const holds = (outline: readonly Edge[]) =>
+    oneSided
+      ? inRing(p, facetedOutline(context, outline).ring)
+      : holdsAt(context, outline, p);
   for (const pieces of context.bodies.pieces) {
     for (const piece of pieces) {
-      if (holdsAt(context, piece.outline, p)) {
+      if (holds(piece.outline)) {
         ranges.push([piece.base, piece.top]);
       }
     }
   }
   for (const mass of context.bodies.plan.masses) {
-    if (holdsAt(context, mass.outline, p)) ranges.push([mass.bottom, mass.top]);
+    if (holds(mass.outline)) ranges.push([mass.bottom, mass.top]);
   }
   return ranges;
 }
 
 /** The heights through which masonry stands at a point: the bodies of walls, junction fills and masses. */
 export function solidAt(context: Context, p: Point): [number, number][] {
-  const ranges = masonryAt(context, p);
+  return solidAtPoint(context, p);
+}
+
+function solidAtPoint(context: Context, p: Point): [number, number][] {
+  const ranges = masonryAtPoint(context, p);
   for (const fill of context.bodies.fills) {
     if (holdsAt(context, fill.outline, p)) {
       ranges.push([fill.base, fill.top ?? Number.POSITIVE_INFINITY]);
@@ -513,7 +795,9 @@ export function hasFloor(space: PlanSpace): boolean {
  */
 export function inEarth(context: Context, p: Point, z: number): boolean {
   if (!(z < -1e-6) || !inRing(p, context.plot)) return false;
-  return !inSolid(context, p, z) && beyond(context, p, z).is === "hidden";
+  return (
+    !inSolid(context, p, z) && classifyRegion(context, p, z).is === "hidden"
+  );
 }
 
 /** How far the earth's bottom lies below the lowest thing the buildings put below the ground. */
@@ -594,11 +878,34 @@ export function floorAt(context: Context, space: PlanSpace, p: Point): number {
 /** The mark a face takes from what lies beyond it, or `undefined` where it is hidden. */
 export function markBeyond(
   context: Context,
-  p: Point,
+  ...sample: RegionQuery
+): Side | undefined {
+  return markOfRegion(beyond(context, ...sample));
+}
+
+/** The mark of the first region above or below a shell surface. */
+export function markBeyondVertical(
+  context: Context,
+  point: Point,
+  z: number,
+  direction: 1 | -1,
+): Side | undefined {
+  return markBeyond(context, verticalSample(context, point, z, direction));
+}
+
+/** The mark of the first region beside a shell edge. */
+export function markBeyondBoundary(
+  context: Context,
+  origin: Point,
+  axis: Point,
   z: number,
   from?: Point,
+  extra?: Ring[],
 ): Side | undefined {
-  const found = beyond(context, p, z, from);
+  return markOfRegion(beyondBoundary(context, origin, axis, z, from, z, extra));
+}
+
+function markOfRegion(found: Beyond): Side | undefined {
   if (found.is === "hidden") return undefined;
   return found.is === "space" ? found.side : "outside";
 }

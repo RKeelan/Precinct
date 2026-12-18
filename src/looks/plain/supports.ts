@@ -1,3 +1,4 @@
+import { copyPlacement } from "./placement.ts";
 /** The plain look's support kinds: prisms and boxes, with profiles for corbels and buttresses. */
 
 import type { Kind, SupportPlacement, Vec2 } from "../../look.ts";
@@ -28,7 +29,8 @@ function support(
   make: (p: SupportPlacement, sink: Sink, sides: number) => void,
 ): Kind<SupportPlacement> {
   return {
-    make(p, context, buffers) {
+    make(input, context, buffers) {
+      const p = copyPlacement(input);
       make(
         p,
         into(material(buffers, "dressed-stone")),

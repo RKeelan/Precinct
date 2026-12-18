@@ -57,7 +57,6 @@ import type {
   Roof,
   Space,
   Support,
-  Wing,
 } from "../model/types.ts";
 import {
   add,
@@ -76,22 +75,37 @@ import type { PlanSpace } from "../walls/plan.ts";
 import { heightAt } from "../walls/profiles.ts";
 import { planeHeight, type RoofSurface } from "../walls/roofs.ts";
 import type { Side as StretchSide, Stretch } from "../walls/types.ts";
-import { inRing, type Ring, ringArea, triangulate } from "./arrangement.ts";
 import {
-  beyond,
+  pointBeside,
+  boundaryStations,
+  inRing,
+  type Ring,
+  ringArea,
+  SNAP,
+  triangulate,
+} from "./arrangement.ts";
+import {
+  beyondVertical,
   type Context,
+  buildingFor,
   holderFor,
-  markBeyond,
   markOf,
   masonryAt,
+  heightBeside,
+  regionRings,
+  markBeyondBoundary,
 } from "./context.ts";
 import { stepsOf, windingOf } from "../model/newel.ts";
 import { outlinePoints, pathPoints } from "./facet.ts";
 import { cutsFloor, type PlanShaft } from "./floors.ts";
 import { type HoleFrame, profile } from "./holes.ts";
 import { between } from "./walls.ts";
-import { newell } from "../mesh/vec3.ts";
-import { eavesOf, overhangEdge } from "./roof-geometry.ts";
+import {
+  eavesOf,
+  facetPlane,
+  overhangEdge,
+  ROOF_COVER_HEIGHT,
+} from "./roof-geometry.ts";
 
 /** The 32-bit FNV-1a hash of a string's UTF-8 bytes. */
 export function seedOf(text: string): number {
@@ -123,9 +137,7 @@ function common<G extends Group>(
   side: Side,
   back?: Side,
 ): Omit<PlacementBase, "group"> & { group: G; kind: string } {
-  const holder = holderFor(context, feature.split(":")[0] ?? feature);
-  const building =
-    holder.sort === "wing" ? (holder as Wing).building : holder.id;
+  const building = buildingFor(context, feature);
   const base: Omit<PlacementBase, "group"> & { group: G; kind: string } = {
     group,
     ...named(kind),
@@ -197,8 +209,13 @@ function inHolder(holder: Holder, p: Point): Point {
 }
 
 /** The mark of whatever space holds a point at a height, or `outside` where none does. */
-function markAt(context: Context, p: Point, z: number): Side {
-  const found = beyond(context, p, z);
+function markAt(
+  context: Context,
+  point: Point,
+  height: number,
+  direction: 1 | -1,
+): Side {
+  const found = beyondVertical(context, point, height, direction);
   return found.is === "space" ? found.side : "outside";
 }
 
@@ -560,7 +577,7 @@ function supportPlacement(
         centred(width, depth, support.height),
         support.in !== undefined
           ? markOf(context, support.in)
-          : markAt(context, centre, foot + 0.01),
+          : markAt(context, centre, foot, 1),
       ),
       kind,
     };
@@ -599,9 +616,10 @@ function supportPlacement(
         min: [-support.width / 2, -projection, 0],
         max: [support.width / 2, 0, support.height],
       },
-      markBeyond(
+      markBeyondBoundary(
         context,
-        add(place.face, scale(place.outward, 0.01)),
+        place.face,
+        place.outward,
         foot + support.height / 2,
       ) ?? "outside",
     ),
@@ -707,7 +725,7 @@ function fixturePlacement(
         ),
         fixture.in !== undefined
           ? markOf(context, fixture.in)
-          : markAt(context, plotStart, heightOut(holder.frame, base) + 0.01),
+          : markAt(context, plotStart, heightOut(holder.frame, base), 1),
       ),
       kind,
       path,
@@ -776,7 +794,7 @@ function fixturePlacement(
         ? "outside"
         : fixture.in !== undefined
           ? markOf(context, fixture.in)
-          : markAt(context, centre, foot + 0.01);
+          : markAt(context, centre, foot, 1);
   } else {
     const { bodies } = context;
     const spot = spotOf(bodies, placing.on, placing.edge, placing.at);
@@ -804,14 +822,12 @@ function fixturePlacement(
     centre = add(point, scale(out, back + depth / 2));
     const y = scale(out, -1);
     rotation = degreesOf([y[1], -y[0]]);
+    const face = add(point, scale(out, half));
+    const z = heightBeside(context, face, foot, 1);
     side =
       fixture.in !== undefined
         ? markOf(context, fixture.in)
-        : (markBeyond(
-            context,
-            add(point, scale(out, half + 0.01)),
-            foot + 0.01,
-          ) ?? "outside");
+        : (markBeyondBoundary(context, face, out, z) ?? "outside");
   }
   const bounds = centred(width, depth, fixture.height);
   if (roofSurface !== undefined) {
@@ -888,14 +904,6 @@ function fixtureRoof(
   return result;
 }
 
-function facetPlane(points: Vec3[]) {
-  const [nx, ny, nz] = newell(points);
-  const [x, y, z] = points[0] as Vec3;
-  if (nz <= 0) return undefined;
-  const gradient: Point = [-nx / nz, -ny / nz];
-  return { gradient, constant: z - dot(gradient, [x, y]) };
-}
-
 // Stairs.
 
 function stairPlacement(
@@ -926,7 +934,7 @@ function stairPlacement(
         { min: [-r, -r, 0], max: [r, r, top] },
         newel.in !== undefined
           ? markOf(context, newel.in)
-          : markAt(context, centre, plotFloor + 0.01),
+          : markAt(context, centre, plotFloor, 1),
       ),
       kind: "newel",
       stops: newel.serves.map((height, i) => ({
@@ -974,7 +982,7 @@ function stairPlacement(
       ),
       flight.in !== undefined
         ? markOf(context, flight.in)
-        : markAt(context, start, plotFloor + 0.01),
+        : markAt(context, start, plotFloor, 1),
     ),
     kind: baseKind(flight.kind) as FlightPlacement["kind"],
     path,
@@ -1018,21 +1026,15 @@ function coursePlacement(
     const outward = across(stretch, spot.at, side);
     const half = thicknessAt(stretch, spot.at, z) / 2;
     const shift = scale(outward, half);
+    const face = add(stationAt(edge, edge.length / 2).point, shift);
+    const above = heightBeside(context, face, z, 1);
     if (cross(sub(edge.end, edge.start), outward) > 0) againstEdges = true;
     const [a, b] = [edge.start, edge.end];
     const line: Line = {
       edge: n,
       a: add(a, shift),
       b: add(b, shift),
-      side:
-        markBeyond(
-          context,
-          add(
-            stationAt(edge, edge.length / 2).point,
-            scale(outward, half + 0.01),
-          ),
-          z + 0.01,
-        ) ?? "outside",
+      side: markBeyondBoundary(context, face, outward, above) ?? "outside",
       cuts: [],
       foot: Math.max(footOf(stretch, spot.at), groundOn(bodies, stretch, side)),
     };
@@ -1222,12 +1224,14 @@ function ceilingPlacement(
     const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
     if (length <= 1e-9) return;
     const outward: Point = [(b[1] - a[1]) / length, -(b[0] - a[0]) / length];
-    const probe = add(scale(add(a, b), 0.5), scale(outward, 0.01));
-    const masonry = masonryAt(context, probe);
+    const z = (springing + top) / 2;
+    const middle = scale(add(a, b), 0.5);
+    const sample = pointBeside(middle, outward, regionRings(context, z));
+    const masonry = masonryAt(context, sample);
     if (covers(masonry, springing, top)) return;
     open.push({
       edge: i,
-      side: markBeyond(context, probe, (springing + top) / 2) ?? "outside",
+      side: markBeyondBoundary(context, middle, outward, z) ?? "outside",
     });
   });
   const kind = baseKind(ceiling.kind) as VaultPlacement["kind"];
@@ -1403,7 +1407,7 @@ function roofPlacements(
   const box = boxOf3(
     outlineHolder.flatMap((p): Vec3[] => [
       [...p, low],
-      [...p, high + 0.5],
+      [...p, high + ROOF_COVER_HEIGHT],
     ]),
     [roof.overhang + 0.5, roof.overhang + 0.5, 0],
   );
@@ -1543,7 +1547,7 @@ function belowAt(context: Context, p: Point, z: number): Side | null {
     if (space.floor > z) continue;
     covered = true;
     if (space.space.ceiling === "roof") {
-      const found = beyond(context, p, z - 0.01);
+      const found = beyondVertical(context, p, z, -1);
       if (found.is === "space" && found.space === space) return found.side;
     }
   }
@@ -1793,7 +1797,7 @@ function shaftPlacements(context: Context, shaft: PlanShaft): Placement[] {
         : (context.undersides.get(closes.id) ?? shaft.to);
     const centre = centroidOf(shaft.ring);
     const above = closes === undefined ? "outside" : markOf(context, closes.id);
-    const below = markAt(context, centre, underside - 0.01);
+    const below = markAt(context, centre, underside, -1);
     const outline = shaft.ring.map((p) => inHolder(holder, p));
     const placement: ShaftPlacement = {
       ...common(
@@ -1895,10 +1899,11 @@ function barrierRuns(
       const on = add(a, scale(dir, t));
       // The barrier stands where the floor is under the whole of its thickness, so that it keeps
       // clear of a wall's face that the outline runs close to.
-      const across = add(on, scale(outward, Math.max(thickness, 0.01)));
       return (
-        inRing(add(on, scale(outward, 0.01)), floor) &&
-        inRing(across, floor) &&
+        inRing(on, floor) &&
+        !boundaryStations(on, outward, [floor]).some(
+          (at) => at > SNAP && at <= thickness,
+        ) &&
         distanceToRing(on, floor) > 1e-6 &&
         !arrivals.some(([s, e]) => onSegmentNear(on, s, e))
       );

@@ -111,9 +111,7 @@ function reachOf(
   outgoing: boolean,
 ): Omit<Reach, "length" | "run"> {
   const at = outgoing ? 0 : stretch.edge.length;
-  const base = heightAt(body.base, at);
-  const top =
-    body.top === undefined ? Number.POSITIVE_INFINITY : heightAt(body.top, at);
+  const { base, top } = bodyHeightsAt(body, at);
   const { point, tangent } = stationAt(stretch.edge, at);
   const faces: EndFaces = outgoing
     ? {
@@ -131,6 +129,20 @@ function reachOf(
         right: reversed(body.left),
       };
   return { body: -1, outgoing, base, top, faces };
+}
+
+/** The vertical span of a wall body at a centreline station. */
+export function bodyHeightsAt(
+  body: Body,
+  at: number,
+): { base: number; top: number } {
+  return {
+    base: heightAt(body.base, at),
+    top:
+      body.top === undefined
+        ? Number.POSITIVE_INFINITY
+        : heightAt(body.top, at),
+  };
 }
 
 /** A body that a straight wall's run continues into, and how far from the node its stretch starts. */
@@ -162,11 +174,7 @@ function runFrom(
   const seen = new Set([body.stretch]);
   for (;;) {
     const at = forward ? stretch.edge.length : 0;
-    const base = heightAt(body.base, at);
-    const top =
-      body.top === undefined
-        ? Number.POSITIVE_INFINITY
-        : heightAt(body.top, at);
+    const { base, top } = bodyHeightsAt(body, at);
     const far = forward ? stretch.end : stretch.start;
     let found: { index: number; end: NodeEnd } | undefined;
     for (const end of walls.adjacency[far] ?? []) {
@@ -176,14 +184,11 @@ function runFrom(
       const on = end.outgoing ? 0 : next.edge.length;
       const match = (byStretch.get(end.stretch) ?? []).find((k) => {
         const other = bodies[k] as Body;
-        const otherTop =
-          other.top === undefined
-            ? Number.POSITIVE_INFINITY
-            : heightAt(other.top, on);
+        const span = bodyHeightsAt(other, on);
         return (
           Math.abs(other.thickness - body.thickness) <= TOLERANCE &&
-          heightAt(other.base, on) <= base + TOLERANCE &&
-          otherTop >= top - TOLERANCE
+          span.base <= base + TOLERANCE &&
+          span.top >= top - TOLERANCE
         );
       });
       if (match !== undefined) {

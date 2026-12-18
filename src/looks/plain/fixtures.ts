@@ -1,3 +1,4 @@
+import { copyPlacement } from "./placement.ts";
 /** The plain look's fixture kinds: boxes and cylinders that fill their bounds. */
 
 import type { FixtureBaseKind } from "../../format/building.ts";
@@ -98,7 +99,8 @@ function stack(
  * box at the centre of its bounds.
  */
 const fixture: Kind<FixturePlacement> = {
-  make(p, context, buffers) {
+  make(input, context, buffers) {
+    const p = copyPlacement(input);
     if (context.lod === "reduced" && small.has(p.kind)) return;
     const sink = into(material(buffers, materials[p.kind]));
     const height = size(p, "height");

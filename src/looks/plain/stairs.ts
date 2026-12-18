@@ -1,3 +1,4 @@
+import { copyPlacement } from "./placement.ts";
 /** The plain look's stair kinds: flights of steps, ladders, and newel stairs. */
 
 import type {
@@ -344,7 +345,8 @@ function newel(
 }
 
 export const stair: Kind<FlightPlacement | NewelPlacement> = {
-  make(p, context, buffers) {
+  make(input, context, buffers) {
+    const p = copyPlacement(input);
     if (p.kind === "newel") newel(p, context, buffers);
     else if (p.kind === "ladder") ladder(p, context, buffers);
     else flight(p, context, buffers);
