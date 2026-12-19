@@ -344,10 +344,10 @@ export function hiddenBy(
 }
 
 /**
- * The parts whose faces a hidden stretch's region cuts away: the walls' own faces. A party wall's
+ * A hidden stretch's region cuts away faces of walls and masses. A party wall's
  * far face is left, since it closes the shell at the plot's edge, where the earth has no side.
  */
-const WALL_PARTS = new Set(["wall", "reveal"]);
+const WALL_PARTS = new Set(["wall", "reveal", "mass"]);
 
 /** Whether a hidden stretch's region cuts away the faces of a piece within it. */
 export function cutByRegions(piece: { part: string; kind?: string }): boolean {

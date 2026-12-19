@@ -27,6 +27,7 @@ import {
 import { boxesMeet } from "../walls/box.ts";
 import { deriveWalls } from "../walls/derive.ts";
 import {
+  compareMasses,
   cutsMass,
   type Plan,
   type PlanMass,
@@ -689,12 +690,45 @@ export function massAt(
   z: number,
   heightPoint = p,
 ): PlanMass | undefined {
-  return context.bodies.plan.masses.find(
-    (mass) =>
-      mass.bottom < z &&
-      z < mass.top &&
-      inRing(p, facetedOutline(context, mass.outline).ring) &&
-      massCutAt(context, p, z, mass, heightPoint) === undefined,
+  return preferredMass(
+    context.bodies.plan.masses,
+    (mass) => massHolds(context, mass, p, z, heightPoint),
+    (mass) => mass,
+  );
+}
+
+/** Finds the surface owner among eligible masses. */
+export function preferredMass<T>(
+  candidates: readonly T[],
+  eligible: (candidate: T) => boolean,
+  massOf: (candidate: T) => PlanMass | undefined,
+): T | undefined {
+  let best: { candidate: T; mass: PlanMass } | undefined;
+  for (const candidate of candidates) {
+    const mass = massOf(candidate);
+    if (
+      mass !== undefined &&
+      (best === undefined || compareMasses(mass, best.mass) < 0) &&
+      eligible(candidate)
+    )
+      best = { candidate, mass };
+  }
+  return best?.candidate;
+}
+
+/** Whether this particular mass survives at the sample on the solid side. */
+export function massHolds(
+  context: Context,
+  mass: PlanMass,
+  p: Point,
+  z: number,
+  heightPoint = p,
+): boolean {
+  return (
+    mass.bottom < z &&
+    z < mass.top &&
+    inRing(p, facetedOutline(context, mass.outline).ring) &&
+    massCutAt(context, p, z, mass, heightPoint) === undefined
   );
 }
 

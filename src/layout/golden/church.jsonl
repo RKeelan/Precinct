@@ -143,8 +143,8 @@
 {"feature":"sacristy:3:stretch-1","material":"masonry","part":"wall","side":"outside","occurrence":1,"triangles":10,"digest":"1101dd6e85860c37df19fd65b51594e043d775b438ccf15774cea53bd847d1e6"}
 {"feature":"south-aisle:3","material":"masonry","part":"wall","side":"inside","occurrence":1,"triangles":6,"digest":"59a052d99a94d2016fc17c15faec1b005ba4ae3d18f210ee67119648681f67d3"}
 {"feature":"south-aisle:3","material":"masonry","part":"wall","side":"outside","occurrence":1,"triangles":51,"digest":"667bb841dac00b182f1bf40fa2e539d739984b35581b76a3ec785651cce0b8de"}
-{"feature":"stair-turret","material":"masonry","part":"wall","side":"inside","occurrence":1,"triangles":480,"digest":"700c709f61347228e87c4e559f84d26371f6428cf876319e9c64422e32228028"}
-{"feature":"stair-turret","material":"masonry","part":"wall","side":"outside","occurrence":1,"triangles":218,"digest":"e4cf3c1ab5752af0ea3cb9bb44321151276aac97aa304c9ae5480d024b3a3c4f"}
+{"feature":"stair-turret","material":"masonry","part":"mass","side":"inside","occurrence":1,"triangles":480,"digest":"700c709f61347228e87c4e559f84d26371f6428cf876319e9c64422e32228028"}
+{"feature":"stair-turret","material":"masonry","part":"mass","side":"outside","occurrence":1,"triangles":218,"digest":"e4cf3c1ab5752af0ea3cb9bb44321151276aac97aa304c9ae5480d024b3a3c4f"}
 {"feature":"west-portal","material":"masonry","part":"reveal","side":"outside","occurrence":1,"triangles":30,"digest":"85c78322bcda9a5d5acedc18d910fae240ef6c1bf4446301b244458bf34789ba"}
 {"feature":"west-rose","material":"masonry","part":"reveal","side":"inside","occurrence":1,"triangles":48,"digest":"7e23fcb17aee0223f079048bac6564a853ee5cfac6911e1275ab53d625c8ce6e"}
 {"feature":"west-rose","material":"masonry","part":"reveal","side":"outside","occurrence":1,"triangles":48,"digest":"bbde26fc25ba43bbfcaa6adf8ba65f0510c9694b42543faedf9729c6814a36b6"}
