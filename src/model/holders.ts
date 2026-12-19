@@ -38,6 +38,13 @@ export function baseKind(kind: string): string {
   return stop < 0 ? kind : kind.slice(0, stop);
 }
 
+/** The base kind of the filling across an opening, if any. */
+export function openingFillingKind(hole: Hole): string | undefined {
+  if (hole.kind === undefined) return undefined;
+  const kind = baseKind(hole.kind);
+  return kind === "niche" || kind === "fireplace" ? undefined : kind;
+}
+
 /** Whether a fixture of a kind gives light, unless it says. */
 export function givesLight(kind: string): boolean {
   return lightKinds.has(baseKind(kind));

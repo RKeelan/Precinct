@@ -637,7 +637,7 @@ An opening type holds these properties. An opening either names a `type` or stat
 - `sill`: the height of the bottom of the hole. The default is the floor of the space named by `on`, or the foot of the free-standing wall.
 - `face`: the side the opening's front is on. The default is `outside`, or `right` on a path. A recess is cut into this face.
 - `entrance`: when `true`, the opening is an entrance to the building that holds it, or to the precinct if the plot holds it. An entrance is not a recess, and its `face` names the outward side. For a building's entrance, the inward side is a space of that building and the outward side is not.
-- `lock`: when `true`, the door or gate has a lock. The builder ignores it.
+- `lock`: when `true`, the filling has a lock. A plan that cuts the filling marks it with a padlock at the centre of the filling line. The builder ignores it.
 
 `sill` is one height in the building, so an opening that is at floor level in one room and high in the wall of the next is written once.
 
@@ -1135,6 +1135,7 @@ Openings and placements:
 - An opening whose hole meets a floor area whose floor stands above the hole's sill.
 - An `inset` greater than the wall's thickness, of 0 with a `front`, or of the whole thickness with a `back`.
 - An entrance that is a recess, or a building's entrance whose inward side is not a space of the building or whose outward side is.
+- A lock on an opening without a filling across it, including an empty opening, a niche or a fireplace.
 - A precinct with no entrance: the plot holds none, and no entrance of a building counts as one.
 - A head whose `rise` is greater than the hole's `height`, a `segmental` head with no `rise`, or a `circle` whose `width` and `height` differ.
 - A recess as deep as its wall or deeper, or a `front` or `back` smaller than the hole.

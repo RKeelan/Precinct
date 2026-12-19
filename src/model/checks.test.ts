@@ -850,6 +850,44 @@ describe("openings", () => {
     ]);
   });
 
+  test.each([undefined, "niche.lined", "fireplace.stone"] as const)(
+    "a lock without a filling across the opening (%s)",
+    (kind) => {
+      const findings = findingsOf(
+        changed((_, h) => {
+          h.openings = {
+            recess: {
+              on: "hall",
+              edge: 0,
+              at: 4,
+              width: 1,
+              height: 2,
+              depth: 0.2,
+              lock: true,
+              ...(kind === undefined ? {} : { kind }),
+            },
+          };
+        }),
+      );
+      expect(findings).toContain(
+        `${H}/openings/recess/lock: a lock needs a filling across the opening (recess)`,
+      );
+    },
+  );
+
+  test("an empty through opening cannot have a lock", () => {
+    const findings = findingsOf(
+      changed((_, h) => {
+        h.openings = {
+          gap: { on: "hall", edge: 0, at: 4, width: 1, height: 2, lock: true },
+        };
+      }),
+    );
+    expect(findings).toContain(
+      `${H}/openings/gap/lock: a lock needs a filling across the opening (gap)`,
+    );
+  });
+
   test("a hole problem in a type is reported once, against the type", () => {
     const findings = findingsOf(
       changed((file, h) => {

@@ -1,23 +1,231 @@
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "bun:test";
 import church from "../../examples/parish-church.building.json";
 import house from "../../examples/house.building.json";
+import { layoutOf } from "../bodies/derive.ts";
+import { placeAll } from "../bodies/opening-checks.ts";
+import { checkBuilding } from "../check.ts";
 import { parseBuilding } from "../format/parse.ts";
+import { boundaryStations } from "../layout/arrangement.ts";
+import { contextOf } from "../layout/context.ts";
+import {
+  type HoleFrame,
+  holeFrame,
+  holePoint,
+  revealsOf,
+} from "../layout/holes.ts";
+import { ordinaryShellCases } from "../layout/test-shell-baselines.ts";
+import { openingFillingKind } from "../model/holders.ts";
 import { resolve } from "../model/resolve.ts";
 import { bulgedArc } from "../model/edges.ts";
+import { edgeToPlot } from "../model/frames.ts";
+import { add, dot, scale, sub, type Point } from "../model/vector.ts";
+import { boxOf } from "../walls/box.ts";
+import { deriveWalls } from "../walls/derive.ts";
+import sunkenRoom from "../test-fixtures/sunken-room.building.json";
 import { CUT, drawPlans, type LevelPlan, View } from "./index.ts";
 
-function plansOf(json: unknown): LevelPlan[] {
+function buildingOf(json: unknown) {
   const parsed = parseBuilding(json);
   if (!parsed.ok) throw new Error("the example does not parse");
   const resolved = resolve(parsed.file);
-  if (!resolved.ok) throw new Error("the example does not resolve");
-  return drawPlans(resolved.building);
+  if (!resolved.ok) throw new Error(JSON.stringify(resolved.findings));
+  return resolved.building;
+}
+
+function plansOf(json: unknown): LevelPlan[] {
+  return drawPlans(buildingOf(json));
 }
 
 function planOf(plans: LevelPlan[], holder: string, level: string): string {
   const plan = plans.find((p) => p.holder === holder && p.level === level);
   if (plan === undefined) throw new Error(`no plan of ${holder} ${level}`);
   return plan.svg;
+}
+
+/** Decode the predefined XML entities in title text in a single pass. */
+function titleText(text: string): string {
+  const entities: Record<string, string> = {
+    amp: "&",
+    lt: "<",
+    gt: ">",
+    quot: '"',
+    apos: "'",
+  };
+  return text.replace(
+    /&(amp|lt|gt|quot|apos);/g,
+    (_, entity: string) => entities[entity] as string,
+  );
+}
+
+const FILLING =
+  /<path class="filling" d="M (-?[\d.]+),(-?[\d.]+) L (-?[\d.]+),(-?[\d.]+)"/;
+const LOCK =
+  /<g class="lock" transform="translate\((-?[\d.]+) (-?[\d.]+)\) [^>]*><title>Locked: ([^<]*)<\/title>/;
+
+const GAP_PATH = /^ d="([^"]*)"/;
+const SVG_POINT = /(-?[\d.]+),(-?[\d.]+)/g;
+
+/** The horizontal interval of a profile at a height, with the head excluded by default. */
+function intervalAt(profile: Point[], height: number, boundary = false): Point {
+  const xs = profile.flatMap(([x, z], i) => {
+    const [u, v] = profile[(i + 1) % profile.length] as Point;
+    if (height < Math.min(z, v) || height > Math.max(z, v)) return [];
+    if (boundary && v === z) return [x, u];
+    if (height === Math.max(z, v) && !boundary) return [];
+    return v === z ? [] : [x + ((height - z) / (v - z)) * (u - x)];
+  });
+  return [Math.min(...xs), Math.max(...xs)];
+}
+
+/** Independently interpolate a profile across the builder's triangulated reveal. */
+function profileAt(frame: HoleFrame, y: number): Point[] {
+  const { front, filling, back, inset, depth } = frame;
+  if (back === undefined) return front;
+  const [from, to, t] =
+    y < inset
+      ? [front, filling, y / inset]
+      : y === depth
+        ? [back, back, 0]
+        : [filling, back, (y - inset) / (depth - inset)];
+  return from.flatMap((p, i) => {
+    const q = to[i] as Point;
+    const next = to[(i + 1) % to.length] as Point;
+    return [
+      add(scale(p, 1 - t), scale(q, t)),
+      add(scale(p, 1 - t), scale(next, t)),
+    ];
+  });
+}
+
+const GAP_TOLERANCE = 0.007; // Metres, allowing for SVG rounding and curved wall facets.
+
+function checkGap(
+  gap: string,
+  frame: HoleFrame,
+  height: number,
+  pageOrigin: Point,
+) {
+  const { placed, origin, x, y, depth } = frame;
+  const chordOrigin: Point = [origin[0], origin[1]];
+  for (const points of gapRings(gap, pageOrigin)) {
+    for (const [i, p] of points.entries()) {
+      const q = points[(i + 1) % points.length] as Point;
+      for (const sample of [p, scale(add(p, q), 0.5)]) {
+        const local = sub(sample, chordOrigin);
+        const along = dot(local, x);
+        const across = dot(local, y);
+        if (placed.stretch.edge.shape === "segment") {
+          expect(across).toBeGreaterThanOrEqual(-GAP_TOLERANCE);
+        }
+        if (placed.stretch.edge.shape === "segment" || !frame.through) {
+          expect(across).toBeLessThanOrEqual(depth + GAP_TOLERANCE);
+        }
+        const profiles = [-1, 0, 1].map((shift) =>
+          profileAt(
+            frame,
+            Math.max(0, Math.min(depth, across + shift * GAP_TOLERANCE)),
+          ),
+        );
+        const intervals = profiles.map((profile) =>
+          intervalAt(profile, height, true),
+        );
+        expect(along).toBeGreaterThanOrEqual(
+          Math.min(...intervals.map(([a]) => a)) - GAP_TOLERANCE,
+        );
+        expect(along).toBeLessThanOrEqual(
+          Math.max(...intervals.map(([, b]) => b)) + GAP_TOLERANCE,
+        );
+      }
+    }
+  }
+}
+
+function gapRings(gap: string, [x, y]: Point): Point[][] {
+  const outline = gap.match(GAP_PATH)?.[1];
+  expect(outline).toBeTruthy();
+  return (outline ?? "")
+    .split("Z")
+    .filter((part) => part.trim())
+    .map((path) =>
+      [...path.matchAll(SVG_POINT)].map((m): Point => [
+        (Number(m[1]) - x) / 40,
+        (y - Number(m[2])) / 40,
+      ]),
+    );
+}
+
+function checkOpeningSections(json: unknown) {
+  const model = buildingOf(json);
+  const { layout } = layoutOf(model, deriveWalls(model).walls, () => {});
+  const placed = placeAll(layout);
+  const context = contextOf(model, "full");
+  const frames = placed.map((p) => holeFrame(context, p));
+  const { min, max } = boxOf(
+    model.plot.outline.edges.map((edge) => edgeToPlot(model.plot.frame, edge)),
+  );
+  const view = new View(min, max);
+  const plans = drawPlans(model);
+  for (const { cut, svg } of plans) {
+    const gaps = svg.split('<path class="opening"').slice(1);
+    const cutOpenings = frames.filter((frame) =>
+      revealsOf(frame).some((reveal) => {
+        if (reveal === undefined || reveal.fromY === reveal.toY) return false;
+        const heights = [...reveal.from, ...reveal.to].map((p) => p[1]);
+        const height = cut - frame.origin[2];
+        return Math.min(...heights) <= height && height < Math.max(...heights);
+      }),
+    );
+    expect(gaps).toHaveLength(cutOpenings.length);
+    let locks = 0;
+    for (const [i, frame] of cutOpenings.entries()) {
+      const { opening, sill } = frame.placed;
+      const gap = gaps[i] as string;
+      const filling = gap.match(FILLING);
+      const lock = gap.match(LOCK);
+      const height = cut - sill;
+      checkGap(gap, frame, height, view.point([0, 0]));
+      const [from, to] = intervalAt(frame.filling, height);
+      const cutsFilling =
+        openingFillingKind(opening) !== undefined && from < to;
+      if (!cutsFilling) {
+        expect(gap).not.toContain('class="filling"');
+        expect(lock).toBeNull();
+        continue;
+      }
+      expect(filling).not.toBeNull();
+      const [x1, y1, x2, y2] = filling?.slice(1).map(Number) ?? [];
+      const ends = [from, to].map((x) => {
+        const [u, v] = holePoint(frame, [x, height], frame.inset);
+        return view.point([u, v]);
+      });
+      for (const [x, y] of [
+        [x1, y1],
+        [x2, y2],
+      ]) {
+        const distance = Math.min(
+          ...ends.map(([u, v]) => Math.hypot(Number(x) - u, Number(y) - v)),
+        );
+        expect(distance).toBeLessThan(0.15);
+      }
+      if (opening.lock) {
+        locks++;
+        expect(lock).not.toBeNull();
+        expect(titleText(lock?.[3] ?? "")).toBe(opening.name ?? opening.id);
+        expect(
+          Math.abs(Number(lock?.[1]) - (Number(x1) + Number(x2)) / 2),
+        ).toBeLessThan(0.11);
+        expect(
+          Math.abs(Number(lock?.[2]) - (Number(y1) + Number(y2)) / 2),
+        ).toBeLessThan(0.11);
+      } else {
+        expect(lock).toBeNull();
+      }
+    }
+    expect(svg.match(/class="lock"/g) ?? []).toHaveLength(locks);
+  }
+  return plans;
 }
 
 /** The points of the wall path's subpaths, each a list of [x, y]. */
@@ -69,6 +277,49 @@ describe("drawPlans", () => {
     expect(planOf(housePlans, "house", "first")).not.toContain("#c0392b");
   });
 
+  const examples = fileURLToPath(new URL("../../examples/", import.meta.url));
+  for (const file of new Bun.Glob("**/*.building.json").scanSync(examples)) {
+    test(`sections every opening in ${file}`, async () => {
+      checkOpeningSections(await Bun.file(join(examples, file)).json());
+    });
+  }
+
+  test("compares decoded lock titles with resolved opening names", () => {
+    const named = structuredClone(house);
+    Object.assign(named.buildings.house.openings["front-door"], {
+      name: 'Hall & yard <"west"> &amp;',
+    });
+    const ground = planOf(checkOpeningSections(named), "house", "ground");
+    expect(ground).toContain(
+      "Locked: Hall &amp; yard &lt;&quot;west&quot;&gt; &amp;amp;</title>",
+    );
+  });
+
+  test("sections every opening in the ordinary shell fixtures", async () => {
+    const files = new Set(
+      (await ordinaryShellCases()).map(([, input]) => JSON.stringify(input)),
+    );
+    for (const file of files) checkOpeningSections(JSON.parse(file));
+  });
+
+  test("sections every opening in the sunken room fixture", () => {
+    checkOpeningSections(sunkenRoom);
+  });
+
+  test("centres the padlock on the entrance's filling within the jambs", () => {
+    const ground = planOf(housePlans, "house", "ground");
+    const match = ground.match(
+      /<path class="filling" d="M ([\d.]+),([\d.]+) L ([\d.]+),([\d.]+)" fill="none" stroke="#c0392b"[^>]*>\s*<g class="lock" transform="translate\(([\d.]+) ([\d.]+)\) scale\(([\d.]+)\)"><title>Locked: front-door<\/title>/,
+    );
+    expect(match).not.toBeNull();
+    const [x1, y1, x2, y2, x, y, width] = match?.slice(1).map(Number) ?? [];
+    expect(x).toBeCloseTo((Number(x1) + Number(x2)) / 2, 1);
+    expect(y).toBe(y1);
+    expect(y).toBe(y2);
+    expect(width).toBeGreaterThan(0);
+    expect(width).toBeLessThan(Math.abs(Number(x2) - Number(x1)));
+  });
+
   test("draws a flight on the levels it serves and not on others", () => {
     const tread = 'stroke="#9a6b3f" stroke-width="0.8"';
     expect(planOf(housePlans, "house", "basement")).toContain(tread);
@@ -101,6 +352,18 @@ describe("drawPlans", () => {
     // The stair turret's mass, and the newel stair within it.
     expect(floor).toContain('fill="#666"');
     expect(floor).toContain("<circle");
+  });
+
+  test("puts the church's west portal on the back face when only its front is specified", () => {
+    const floor = planOf(plansOf(church), "church", "floor");
+    const portal = floor
+      .split('<path class="opening"')
+      .find((gap) => gap.includes("<title>Locked: west-portal</title>"));
+    // The front face is at x = 444 and the 1 m wall ends at x = 484.
+    expect(portal?.match(FILLING)?.slice(1).map(Number)).toEqual([
+      484, 704, 484, 776,
+    ]);
+    expect(portal?.match(LOCK)?.slice(1, 3).map(Number)).toEqual([484, 740]);
   });
 });
 
@@ -148,9 +411,65 @@ describe("View", () => {
   });
 });
 
+describe("holeFrame on an open edge with masonry behind it", () => {
+  test.each([
+    ["inside", 3, 2.75, 2.2, "outside"],
+    ["outside", 2.2, 2.45, 3, "inside"],
+  ] as const)(
+    "positions the %s front, filling and back",
+    (face, front, filling, back, backMark) => {
+      const context = contextOf(
+        buildingOf(
+          hallFile({
+            spaces: {
+              hall: {
+                level: "floor",
+                outline: { rect: [-3, -3, 6, 6] },
+                ceiling: { kind: "flat", top: 3 },
+                edges: ["open", "thick", "thick", "thick"],
+              },
+            },
+            masses: {
+              block: {
+                outline: { rect: [-3, -3.8, 6, 0.8] },
+                bottom: 0,
+                top: 3,
+              },
+            },
+            openings: {
+              door: {
+                on: "hall",
+                edge: 0,
+                at: 3,
+                width: 0.9,
+                height: 2,
+                face,
+                inset: 0.25,
+                kind: "door",
+              },
+            },
+          }),
+        ),
+        "full",
+      );
+      const [placed] = context.placed;
+      if (placed === undefined)
+        throw new Error("the door did not reach the builder");
+      expect(placed.masonry).toBe(true);
+      const frame = holeFrame(context, placed);
+      expect(frame.origin[0]).toBe(6);
+      expect(frame.origin[1]).toBeCloseTo(front, 6);
+      expect(frame.origin[2]).toBe(0);
+      expect(holePoint(frame, [0, 0], frame.inset)[1]).toBeCloseTo(filling, 6);
+      expect(holePoint(frame, [0, 0], frame.depth)[1]).toBeCloseTo(back, 6);
+      expect(frame.backMark).toBe(backMark);
+    },
+  );
+});
+
 describe("drawPlans in particular cases", () => {
-  test("follows a curved wall across the gap of an opening in it", () => {
-    const [plan] = plansOf(
+  test("draws a curved gap with a straight filling across its chord", () => {
+    const [plan] = checkOpeningSections(
       hallFile({
         spaces: {
           tower: {
@@ -160,25 +479,139 @@ describe("drawPlans in particular cases", () => {
           },
         },
         openings: {
-          door: {
+          gate: {
+            name: "Tower & yard",
             on: "tower",
             edge: 0,
             at: 3,
             width: 1.6,
             height: 2,
-            kind: "door",
+            kind: "gate",
             entrance: true,
+            lock: true,
           },
         },
       }),
     ).filter((p) => p.holder === "b");
     const gap = plan?.svg.match(/<path class="opening" d="([^"]*)"/)?.[1];
-    // Two curved faces of 16 pieces each, rather than a quadrilateral.
+    // The wall faces curve round the gap.
     expect(gap?.match(/L /g)?.length).toBeGreaterThan(20);
+    const angle = 3 / 2.5;
+    const view = new View([0, 0], [12, 12]);
+    const normal: Point = [Math.cos(angle), -Math.sin(angle)];
+    const chordRadius = Math.sqrt(2.9 ** 2 - 0.8 ** 2);
+    const [x1, y1, x2, y2] =
+      plan?.svg.match(FILLING)?.slice(1).map(Number) ?? [];
+    const midpoint: Point = [
+      (Number(x1) + Number(x2)) / 2,
+      (Number(y1) + Number(y2)) / 2,
+    ];
+    const radius = dot(sub(midpoint, view.point([6, 6])), normal) / 40;
+    expect(chordRadius - radius).toBeCloseTo(0.4, 3);
+    expect(plan?.svg).toContain("<title>Locked: Tower &amp; yard</title>");
   });
 
+  test("ends a curved wall's splayed reveal at the sliced chord depth", () => {
+    const file = hallFile({
+      spaces: {
+        tower: {
+          level: "floor",
+          outline: { circle: [0, 0, 2.5] },
+          ceiling: { kind: "flat", top: 3 },
+        },
+      },
+      openings: {
+        gate: {
+          on: "tower",
+          edge: 0,
+          at: 3,
+          width: 1,
+          height: 1,
+          front: { width: 1.6, height: 1.6 },
+          kind: "gate",
+          entrance: true,
+        },
+      },
+    });
+    expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+    const svg = planOf(checkOpeningSections(file), "b", "floor");
+    const gap = svg.split('<path class="opening"')[1] ?? "";
+    const view = new View([0, 0], [12, 12]);
+    const angle = 3 / 2.5;
+    const radial: Point = [Math.cos(angle), Math.sin(angle)];
+    const stations = boundaryStations(
+      [6, 6],
+      radial,
+      gapRings(gap, view.point([0, 0])),
+    );
+    const chordRadius = Math.sqrt(2.9 ** 2 - 0.8 ** 2);
+    const slicedDepth = (0.8 * (1.6 - CUT)) / (1.6 - 1);
+    expect(Math.min(...stations)).toBeCloseTo(chordRadius - slicedDepth, 2);
+    expect(Math.max(...stations)).toBeCloseTo(2.9, 2);
+    expect(svg).not.toContain('class="filling"');
+  });
+
+  test.each([
+    ["door", "flat", 0.9, { width: 1.2, height: 1.6 }],
+    ["window", "circle", 1, { width: 1.6, height: 1 }],
+  ] as const)(
+    "draws the front reveal above the filling of a %s",
+    (kind, head, width, front) => {
+      const file = hallFile({
+        spaces: {
+          hall: {
+            level: "floor",
+            outline: { rect: [-3, -3, 6, 6] },
+            ceiling: { kind: "flat", top: 3 },
+          },
+        },
+        openings: {
+          ...(kind === "window"
+            ? {
+                door: {
+                  on: "hall",
+                  edge: 1,
+                  at: 3,
+                  width: 0.9,
+                  height: 1,
+                  kind: "door",
+                  entrance: true,
+                },
+              }
+            : {}),
+          opening: {
+            on: "hall",
+            edge: 0,
+            at: 3,
+            width,
+            height: 1,
+            front,
+            head,
+            kind,
+            entrance: kind === "door",
+            lock: kind === "door",
+          },
+        },
+      });
+      expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+      const plans = checkOpeningSections(file);
+      const svg = planOf(plans, "b", "floor");
+      expect(svg).toContain('class="opening"');
+      const gap = svg.split('<path class="opening"')[1] ?? "";
+      const ys = [...(gap.match(GAP_PATH)?.[1] ?? "").matchAll(SVG_POINT)].map(
+        (m) => Number(m[2]),
+      );
+      const view = new View([0, 0], [12, 12]);
+      const stop = 2.6 + (0.8 * (1.6 - CUT)) / (1.6 - 1);
+      expect(Math.min(...ys)).toBe(view.point([6, stop])[1]);
+      expect(Math.min(...ys)).toBeGreaterThan(view.point([6, 3.4])[1]);
+      expect(svg).not.toContain('class="filling"');
+      expect(svg).not.toContain('class="lock"');
+    },
+  );
+
   test("draws a space within a wall over the wall, and leaves out characters XML does not allow", () => {
-    const [plan] = plansOf(
+    const [plan] = checkOpeningSections(
       hallFile(
         {
           spaces: {
@@ -205,6 +638,17 @@ describe("drawPlans in particular cases", () => {
               kind: "door",
               entrance: true,
             },
+            "passage-door": {
+              on: "passage",
+              edge: 1,
+              at: 0.3,
+              width: 0.4,
+              height: 1.8,
+              face: "inside",
+              inset: 0.2,
+              kind: "door",
+              lock: true,
+            },
           },
         },
         "Hall \u0001",
@@ -215,5 +659,12 @@ describe("drawPlans in particular cases", () => {
     const passage = svg.lastIndexOf('fill="#fff" stroke="#999"');
     expect(passage).toBeGreaterThan(svg.indexOf('fill="#333"'));
     expect(svg).not.toContain("\u0001");
+    const passageDoor = svg.split('<path class="opening"').at(-1);
+    expect(passageDoor?.match(FILLING)?.slice(1).map(Number)).toEqual([
+      272, 420, 272, 404,
+    ]);
+    expect(passageDoor?.match(LOCK)?.slice(1, 3).map(Number)).toEqual([
+      272, 412,
+    ]);
   });
 });

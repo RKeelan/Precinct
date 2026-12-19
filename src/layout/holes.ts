@@ -12,10 +12,12 @@ import { add, degreesOf, type Point, scale } from "../model/vector.ts";
 import { type Context, markBeyondBoundary } from "./context.ts";
 import type { Lod } from "./facet.ts";
 
-export interface HoleFrame {
+export interface HoleShape {
   placed: Placed;
   /** The origin, in the plot's frame and z. */
   origin: Vec3;
+  /** The point on the wall's front face, at the middle of the opening. */
+  face: Point;
   /** The unit vectors of the frame's x and y in plan. */
   x: Point;
   y: Point;
@@ -27,6 +29,9 @@ export interface HoleFrame {
   inset: number;
   depth: number;
   through: boolean;
+}
+
+export interface HoleFrame extends HoleShape {
   /** The marks of what lies in front of the wall and behind it. */
   frontMark: Side;
   backMark: Side;
@@ -134,51 +139,128 @@ function profileOf(
   );
 }
 
-/** The frame and profiles of a placed opening's hole. */
-export function holeFrame(context: Context, placed: Placed): HoleFrame {
-  const { opening, stretch, spot, thickness, centre } = placed;
+/** The front face offset to the left of the stretch, and the depths measured from it. */
+function holeDepths(placed: Placed) {
+  const { opening, spot, thickness, masonry } = placed;
+  const direction = placed.front === "left" ? 1 : -1;
+  const front = masonry
+    ? placed.front === spot.near
+      ? 0
+      : direction * thickness
+    : (direction * thickness) / 2;
+  const depth = opening.depth ?? thickness;
+  const inset =
+    opening.depth ??
+    opening.inset ??
+    (opening.front !== undefined && opening.back === undefined
+      ? thickness
+      : opening.back !== undefined && opening.front === undefined
+        ? 0
+        : thickness / 2);
+  return { front, depth, inset };
+}
+
+/** The geometry of the hole, including the front chord on a curved wall. */
+export function holeShape(placed: Placed, lod: Lod): HoleShape {
+  const { opening, stretch, spot, centre } = placed;
   const outward = across(stretch, spot.at, placed.front);
   const y = scale(outward, -1);
   const x: Point = [y[1], -y[0]];
   const recess = opening.depth !== undefined;
-  const depth = opening.depth ?? thickness;
-  const inset = recess
-    ? depth
-    : (opening.inset ??
-      (opening.front !== undefined && opening.back === undefined
-        ? thickness
-        : opening.back !== undefined && opening.front === undefined
-          ? 0
-          : thickness / 2));
-  const face = add(centre, scale(outward, thickness / 2));
-  const middle = placed.sill + opening.height / 2;
-  const look = (p: Point, axis: Point) =>
-    markBeyondBoundary(context, p, axis, middle) ?? "outside";
-  const frame: HoleFrame = {
+  const { front, depth, inset } = holeDepths(placed);
+  const direction = placed.front === "left" ? 1 : -1;
+  const { edge } = stretch;
+  const face = add(centre, scale(outward, direction * front));
+  let origin = face;
+  if (edge.shape === "arc") {
+    const inward = Math.sign(edge.sweep);
+    const radius = edge.radius - inward * front;
+    const half = (opening.front?.width ?? opening.width) / 2;
+    const sag = radius - Math.sqrt(Math.max(0, radius * radius - half * half));
+    origin = add(face, scale(outward, direction * inward * sag));
+  }
+  const shape: HoleShape = {
     placed,
-    origin: [face[0], face[1], placed.sill],
+    origin: [origin[0], origin[1], placed.sill],
+    face,
     x,
     y,
     rotation: degreesOf(x),
-    front: profileOf(opening, opening.front, context.lod),
-    filling: profileOf(opening, undefined, context.lod),
+    front: profileOf(opening, opening.front, lod),
+    filling: profileOf(opening, undefined, lod),
     inset,
     depth,
     through: !recess,
-    frontMark: look(face, outward),
-    backMark: look(add(centre, scale(y, thickness / 2)), y),
   };
-  if (!recess) frame.back = profileOf(opening, opening.back, context.lod);
-  return frame;
+  if (!recess) shape.back = profileOf(opening, opening.back, lod);
+  return shape;
+}
+
+/** The hole and the marks of the spaces beyond its wall. */
+export function holeFrame(context: Context, placed: Placed): HoleFrame {
+  const shape = holeShape(placed, context.lod);
+  const { face, y: inward } = shape;
+  const { opening, thickness } = placed;
+  const middle = placed.sill + opening.height / 2;
+  const look = (p: Point, axis: Point) =>
+    markBeyondBoundary(context, p, axis, middle) ?? "outside";
+  return {
+    ...shape,
+    frontMark: look(face, scale(inward, -1)),
+    backMark: look(add(face, scale(inward, thickness)), inward),
+  };
 }
 
 /** A point of the hole's frame in the plot's frame and z. */
-export function holePoint(frame: HoleFrame, p: Vec2, y: number): Vec3 {
+export function holePoint(frame: HoleShape, p: Vec2, y: number): Vec3 {
   const plan = add(
     add([frame.origin[0], frame.origin[1]], scale(frame.x, p[0])),
     scale(frame.y, y),
   );
   return [plan[0], plan[1], frame.origin[2] + p[1]];
+}
+
+export interface Reveal {
+  from: Vec2[];
+  to: Vec2[];
+  fromY: number;
+  toY: number;
+}
+
+/** The successive profile pairs that bound the sides of the cut. */
+export function revealsOf({
+  front,
+  filling,
+  back,
+  inset,
+  depth,
+}: HoleShape): [Reveal, Reveal?] {
+  return back === undefined
+    ? [{ from: front, to: front, fromY: 0, toY: depth }]
+    : [
+        { from: front, to: filling, fromY: 0, toY: inset },
+        { from: filling, to: back, fromY: inset, toY: depth },
+      ];
+}
+
+/** The two triangles of one corresponding pair of profile edges, in the hole's frame. */
+export function revealTriangles(
+  { from, to, fromY, toY }: Reveal,
+  i: number,
+): [Vec3, Vec3, Vec3][] {
+  const j = (i + 1) % from.length;
+  const [ax, az] = from[i] as Vec2;
+  const [bx, bz] = from[j] as Vec2;
+  const [cx, cz] = to[j] as Vec2;
+  const [dx, dz] = to[i] as Vec2;
+  const a: Vec3 = [ax, fromY, az];
+  const b: Vec3 = [bx, fromY, bz];
+  const c: Vec3 = [cx, toY, cz];
+  const d: Vec3 = [dx, toY, dz];
+  return [
+    [a, b, c],
+    [a, c, d],
+  ];
 }
 
 /** Whether a placed opening lies on a straight stretch. */

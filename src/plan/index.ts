@@ -14,10 +14,20 @@
 import { layoutOf } from "../bodies/derive.ts";
 import type { Layout } from "../bodies/layout.ts";
 import { sliceAt, topOf } from "../bodies/layout.ts";
-import { depths, type Placed, placeAll } from "../bodies/opening-checks.ts";
-import { across as acrossTowards, opposite } from "../bodies/spots.ts";
+import { type Placed, placeAll } from "../bodies/opening-checks.ts";
+import { arrange, inRing } from "../layout/arrangement.ts";
+import {
+  holePoint,
+  holeShape,
+  type HoleShape,
+  type Reveal,
+  revealsOf,
+  revealTriangles,
+} from "../layout/holes.ts";
+import type { Vec3 } from "../look.ts";
 import { type Edge, segment, stationAt } from "../model/edges.ts";
 import { edgeToPlot } from "../model/frames.ts";
+import { openingFillingKind } from "../model/holders.ts";
 import { allHolders, heightToPlot, toPlot } from "../model/queries.ts";
 import type { BuildingModel, Holder, Level, Stair } from "../model/types.ts";
 import { add, dot, left, type Point, scale, sub } from "../model/vector.ts";
@@ -190,9 +200,7 @@ function section(
           ],
     openings: [
       ...arcadeBaysAt(layout, z, view),
-      ...placed
-        .filter((p) => p.low <= z && z < p.high)
-        .flatMap((p) => openingAt(p, view)),
+      ...placed.flatMap((p) => openingAt(p, z, view)),
     ],
     labels,
   };
@@ -356,45 +364,165 @@ function arcadeBaysAt(layout: Layout, z: number, view: View): string[] {
   return elements;
 }
 
-/**
- * An opening the section passes through: the gap it makes in its wall, and what fills it. An
- * opening through a wall spans the depths it is cut between; one cut into the masonry behind an
- * open edge runs from the edge into the masonry, away from the space whose edge it is.
- */
-function openingAt(p: Placed, view: View): string[] {
-  const { opening, stretch } = p;
-  const from = p.spot.at - p.half;
-  const to = p.spot.at + p.half;
-  let near: number;
-  let far: number;
-  if (p.masonry) {
-    const reach = Math.min(opening.depth ?? p.thickness, p.thickness);
-    const out = acrossTowards(stretch, p.spot.at, opposite(p.spot.near));
-    const { tangent } = stationAt(stretch.edge, p.spot.at);
-    [near, far] = [0, Math.sign(dot(out, left(tangent))) * reach];
-  } else {
-    // Depths are measured from the wall's left face; offsets are to the left of the stretch.
-    const [d0, d1] = depths(p);
-    [near, far] = [p.thickness / 2 - d0, p.thickness / 2 - d1];
+/** Where the edges of a face cross the cut, in the hole's horizontal frame. */
+function crossingsAt(face: Vec3[], height: number): Point[] {
+  return face.flatMap(([x, y, z], i) => {
+    const [nextX, nextY, nextZ] = face[(i + 1) % face.length] as Vec3;
+    if (height < Math.min(z, nextZ) || height >= Math.max(z, nextZ)) return [];
+    const t = (height - z) / (nextZ - z);
+    return [[x + t * (nextX - x), y + t * (nextY - y)]];
+  });
+}
+
+/** The straight segment where a section cuts the filling's profile. */
+function fillingAt(shape: HoleShape, height: number) {
+  const xs = crossingsAt(
+    shape.filling.map(([x, z]) => [x, shape.inset, z]),
+    height,
+  ).map(([x]) => x);
+  const from = Math.min(...xs);
+  const to = Math.max(...xs);
+  if (from >= to) return undefined;
+  const a = holeToPlot(shape, [from, shape.inset]);
+  const b = holeToPlot(shape, [to, shape.inset]);
+  return shape.placed.front === "left" ? segment(b, a) : segment(a, b);
+}
+
+/** The horizontal part of the builder's chord-frame mapping. */
+function holeToPlot(shape: HoleShape, [x, y]: Point): Point {
+  const [px, py] = holePoint(shape, [x, 0], y);
+  return [px, py];
+}
+
+/** The outline of the cut between two profiles, bounded by the sliced reveal triangles. */
+function revealAt(reveal: Reveal, height: number): Point[] {
+  if (reveal.toY - reveal.fromY <= 1e-9) return [];
+  const lines = reveal.from.flatMap((_, i) =>
+    revealTriangles(reveal, i)
+      .map((triangle) => crossingsAt(triangle, height))
+      .filter((line) => line.length === 2)
+      .map((line) => line.sort((a, b) => a[1] - b[1])),
+  );
+  const depths = [
+    ...new Set(lines.flatMap((line) => line.map((p) => p[1]))),
+  ].sort((a, b) => a - b);
+  const leftSide: Point[] = [];
+  const rightSide: Point[] = [];
+  let width = 0;
+  for (const y of depths) {
+    const xs = lines.flatMap(([a, b]) => {
+      if (a === undefined || b === undefined || y < a[1] || y > b[1]) return [];
+      if (a[1] === b[1]) return [a[0], b[0]];
+      return [a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0])];
+    });
+    const min = Math.min(...xs);
+    const max = Math.max(...xs);
+    width = Math.max(width, max - min);
+    leftSide.push([min, y]);
+    rightSide.push([max, y]);
   }
+  return width > 1e-9 && depths.length > 1
+    ? [...leftSide, ...rightSide.reverse()]
+    : [];
+}
+
+/** Intersect the projected reveal with the curved wall's band. */
+function gapEdges(shape: HoleShape, ring: Point[]): Edge[][] {
+  if (ring.length === 0) return [];
+  const { placed } = shape;
+  const { edge } = placed.stretch;
+  if (edge.shape === "segment") {
+    return [closed(ring.map((p) => holeToPlot(shape, p)))];
+  }
+  // Run the mouth of each cut square to its chord as far as the wall face. This is
+  // needed where a wall face bows away from the plane of its profile.
+  const reach = 2 * (edge.radius + placed.thickness);
+  const cut = ring
+    .flatMap((p, i): Point[] => {
+      const q = ring[(i + 1) % ring.length] as Point;
+      const [x, y] = p;
+      const end =
+        y === 0 ? -reach : shape.through && y === shape.depth ? y + reach : y;
+      if (y === q[1] && end !== y) {
+        return [p, [x, end], [q[0], end]];
+      }
+      return [p];
+    })
+    .map((p) => holeToPlot(shape, p));
+  const side = placed.front === "left" ? 1 : -1;
+  const front = -side * dot(sub(shape.face, placed.centre), shape.y);
+  const back = front - side * placed.thickness;
+  // Take the arcs facing the opening, far enough along to cross both jambs.
+  const turn = Math.sign(edge.sweep);
+  const innerRadius = edge.radius - Math.max(turn * front, turn * back);
+  const half = Math.max(...ring.map(([x]) => Math.abs(x)));
+  const span =
+    edge.radius *
+    Math.asin(Math.min(1, (half + STEP) / Math.max(1e-6, innerRadius)));
+  const fullCircle = Math.abs(edge.sweep) >= 2 * Math.PI - 1e-9;
+  const from = fullCircle
+    ? placed.spot.at - span
+    : Math.max(0, placed.spot.at - span);
+  const to = fullCircle
+    ? placed.spot.at + span
+    : Math.min(edge.length, placed.spot.at + span);
+  const wall = band(edge, from, to, front, back).map((e) => e.start);
+  const segments = [...closed(cut), ...closed(wall)].map(
+    (e): [Point, Point] => [e.start, e.end],
+  );
+  return arrange(segments)
+    .filter(({ sample }) => inRing(sample, cut) && inRing(sample, wall))
+    .flatMap(({ outer, holes }) => [closed(outer), ...holes.map(closed)]);
+}
+
+/** The gap of an opening and any filling the section passes through. */
+function openingAt(p: Placed, z: number, view: View): string[] {
+  const { opening } = p;
+  const shape = holeShape(p, "full");
+  const height = z - shape.origin[2];
+  const gap = revealsOf(shape)
+    .flatMap((reveal) =>
+      reveal === undefined
+        ? []
+        : gapEdges(shape, revealAt(reveal, height)).map((edges) =>
+            view.path(edges),
+          ),
+    )
+    .join(" ");
+  if (gap === "") return [];
   const elements = [
-    `<path class="opening" d="${view.path(band(stretch.edge, from, to, near, far))}" fill="${ROOM}" stroke="none"/>`,
+    `<path class="opening" d="${gap}" fill="${ROOM}" stroke="none"/>`,
   ];
-  const kind = opening.kind?.split(".")[0];
-  if (kind === undefined || kind === "niche" || kind === "fireplace") {
-    return elements;
-  }
-  const middle = (near + far) / 2;
-  const line = view.path(strand(stretch.edge, from, to, middle), false);
+  const kind = openingFillingKind(opening);
+  if (kind === undefined) return elements;
+  const fillingLine = fillingAt(shape, height);
+  if (fillingLine === undefined) return elements;
+  const line = view.path([fillingLine], false);
   const leaf = kind === "door" || kind === "drawbridge";
   const bars = kind === "gate" || kind === "grille" || kind === "portcullis";
   const colour = opening.entrance ? ENTRANCE : leaf || bars ? DOOR : GLASS;
   const width = leaf || bars ? 3 : 1.5;
   const dash = bars ? ` stroke-dasharray="3 2"` : "";
   elements.push(
-    `<path d="${line}" fill="none" stroke="${colour}" stroke-width="${width}"${dash}/>`,
+    `<path class="filling" d="${line}" fill="none" stroke="${colour}" stroke-width="${width}"${dash}/>`,
   );
+  if (opening.lock) {
+    const centre = scale(add(fillingLine.start, fillingLine.end), 0.5);
+    elements.push(
+      lockMark(
+        view.point(centre),
+        fillingLine.length,
+        opening.name ?? opening.id,
+      ),
+    );
+  }
   return elements;
+}
+
+/** An upright padlock with a white outline, up to 0.3 m wide. */
+function lockMark([x, y]: Point, width: number, name: string): string {
+  const size = Math.min(0.3, width / 2) * SCALE;
+  return `<g class="lock" transform="translate(${x} ${y}) scale(${size})"><title>Locked: ${escapeXml(name)}</title><path d="M -.27 -.05 V -.23 A .27 .27 0 0 1 .27 -.23 V -.05 Z" fill="${ROOM}" stroke="${WALL}" stroke-width=".12"/><rect x="-.44" y="-.08" width=".88" height=".56" rx=".08" fill="${WALL}" stroke="${ROOM}" stroke-width=".12"/></g>`;
 }
 
 /** The number of straight pieces a curved strand is drawn with: one for each tenth of a metre. */
@@ -421,11 +549,6 @@ function strandPoints(
     points.push(add(point, scale(left(tangent), offset)));
   }
   return points;
-}
-
-function strand(edge: Edge, from: number, to: number, offset: number): Edge[] {
-  const points = strandPoints(edge, from, to, offset);
-  return points.slice(1).map((p, k) => segment(points[k] as Point, p));
 }
 
 /** The band between two offsets to the left of an edge, from `from` to `to` along it. */
