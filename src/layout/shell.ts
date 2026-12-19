@@ -53,6 +53,12 @@ const white = [1, 1, 1];
 
 export class Shell {
   private readonly groups = new Map<string, Group>();
+  private readonly dividedReveals = new Set<string>();
+
+  /** Shares edge subdivisions between a divided reveal and the surrounding shell. */
+  shareRevealEdges(feature: string): void {
+    this.dividedReveals.add(feature);
+  }
 
   private group(owner: Owner): Group {
     const key = [owner.buffer, owner.feature, owner.part, owner.side].join(
@@ -149,6 +155,15 @@ export class Shell {
     const ordered = [...this.groups.values()].sort((a, b) =>
       compare(a.owner, b.owner),
     );
+    const isDividedReveal = ({ owner }: Group) =>
+      owner.part === "reveal" && this.dividedReveals.has(owner.feature);
+    const revealPoints = ordered.filter(isDividedReveal).flatMap(pointsOf);
+    if (revealPoints.length > 0) {
+      const bounds = boundsOf(revealPoints);
+      const nearby = ordered.flatMap(pointsOf).filter(bounds);
+      for (const group of ordered)
+        divideEdges(group, isDividedReveal(group) ? nearby : revealPoints);
+    }
     for (const { owner, mesh, runs } of ordered) {
       if (mesh.indices.length === 0) continue;
       let target = merged.get(owner.buffer);
@@ -192,6 +207,111 @@ export class Shell {
     for (const [name, mesh] of merged) buffers[name] = freezeMesh(mesh);
     return { buffers, pieces, facePieces };
   }
+}
+
+const seamTolerance = 1e-6;
+const axes = [0, 1, 2] as const;
+
+function pointOf(mesh: GrowableMesh, i: number): Vec3 {
+  return axes.map((axis) => mesh.positions[3 * i + axis] as number) as Vec3;
+}
+
+function pointsOf({ mesh }: Group): Vec3[] {
+  return Array.from({ length: mesh.positions.length / 3 }, (_, i) =>
+    pointOf(mesh, i),
+  );
+}
+
+function boundsOf(points: Vec3[]): (point: Vec3) => boolean {
+  const min: Vec3 = [Infinity, Infinity, Infinity];
+  const max: Vec3 = [-Infinity, -Infinity, -Infinity];
+  for (const point of points)
+    for (const axis of axes) {
+      min[axis] = Math.min(min[axis], point[axis]);
+      max[axis] = Math.max(max[axis], point[axis]);
+    }
+  return (point) =>
+    axes.every(
+      (axis) =>
+        point[axis] >= min[axis] - seamTolerance &&
+        point[axis] <= max[axis] + seamTolerance,
+    );
+}
+
+function divideEdges({ mesh, runs }: Group, points: Vec3[]): void {
+  const nearby = points.filter(
+    boundsOf(
+      Array.from({ length: mesh.positions.length / 3 }, (_, i) =>
+        pointOf(mesh, i),
+      ),
+    ),
+  );
+  if (nearby.length === 0) return;
+  const original = mesh.indices;
+  const indices: number[] = [];
+  let next = 0;
+  for (let i = 0; i < original.length; i += 3) {
+    const run = runs[next];
+    if (run?.start === i) {
+      run.start = indices.length;
+      next++;
+    }
+    const corners = original.slice(i, i + 3);
+    const triangles = [corners];
+    for (const [j, a] of corners.entries()) {
+      const b = corners[(j + 1) % 3] as number;
+      const start = pointOf(mesh, a);
+      const end = pointOf(mesh, b);
+      const direction = sub(end, start);
+      const length = Math.hypot(...direction);
+      const stations = nearby
+        .filter(boundsOf([start, end]))
+        .flatMap((point) => {
+          const offset = sub(point, start);
+          const at = dot(offset, direction) / length;
+          return at > seamTolerance &&
+            at < length - seamTolerance &&
+            Math.hypot(...cross(direction, offset)) < seamTolerance * length
+            ? [at]
+            : [];
+        })
+        .sort((x, y) => x - y);
+      let from = a;
+      let last = 0;
+      for (const at of stations) {
+        if (at - last <= seamTolerance) continue;
+        const vertex = mesh.positions.length / 3;
+        const t = at / length;
+        for (const [values, width] of [
+          [mesh.positions, 3],
+          [mesh.normals, 3],
+          [mesh.uvs, 2],
+          [mesh.colours, 3],
+        ] as const)
+          for (let k = 0; k < width; k++) {
+            const x = values[a * width + k] as number;
+            const y = values[b * width + k] as number;
+            values.push(x + (y - x) * t);
+          }
+        const index = triangles.findIndex(
+          (triangle) => triangle.includes(from) && triangle.includes(b),
+        );
+        const opposite = triangles[index]?.find(
+          (corner) => corner !== from && corner !== b,
+        ) as number;
+        triangles.splice(
+          index,
+          1,
+          [from, vertex, opposite],
+          [vertex, b, opposite],
+        );
+        from = vertex;
+        last = at;
+      }
+    }
+    for (const triangle of triangles) indices.push(...triangle);
+  }
+  mesh.indices = indices;
 }
 
 function compare(a: Owner, b: Owner): number {

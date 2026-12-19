@@ -50,6 +50,11 @@ export interface PlanMass {
   readonly mode: Mass["mode"];
 }
 
+/** Overlapping masses give precedence to the lexicographically smallest feature id. */
+export function compareMasses(a: PlanMass, b: PlanMass): number {
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
 /** Whether the mass gives way to this space's clear interior. */
 export function cutsMass(space: PlanSpace, mass: PlanMass): boolean {
   return !space.ofPlot && mass.mode === "subtractive";
@@ -138,7 +143,7 @@ export function planOf(model: BuildingModel): Plan {
     model,
     spaces,
     spaceById: new Map(spaces.map((s) => [s.id, s])),
-    masses,
+    masses: masses.sort(compareMasses),
     roofs: roofSurfaces(model),
     walls,
   };

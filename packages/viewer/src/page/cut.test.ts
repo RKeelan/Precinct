@@ -175,6 +175,7 @@ describe("removedByCut", () => {
 describe("cutByRegions", () => {
   test("takes the walls' own faces, but not the look's kinds or anything else", () => {
     expect(cutByRegions({ part: "wall" })).toBe(true);
+    expect(cutByRegions({ part: "mass" })).toBe(true);
     expect(cutByRegions({ part: "reveal" })).toBe(true);
     expect(cutByRegions({ part: "party" })).toBe(false);
     expect(cutByRegions({ part: "earth" })).toBe(false);

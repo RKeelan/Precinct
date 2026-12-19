@@ -51,6 +51,7 @@ export function openEdges(
   triangles: { corners: [Vec3, Vec3, Vec3]; piece: Piece }[],
   tolerance = 1e-4,
   check: (edge: OpenEdge) => boolean = () => true,
+  requireSharedEdges = false,
 ): OpenEdge[] {
   const edges: OpenEdge[] = [];
   for (const { corners, piece } of triangles) {
@@ -120,6 +121,19 @@ export function openEdges(
       if (!(ta > tb)) continue;
       covered.push([tb, ta]);
     }
+    if (requireSharedEdges) {
+      const meets = covered.filter(
+        ([from, to]) => from < length - tolerance && to > tolerance,
+      );
+      if (
+        meets.some(
+          ([from, to]) =>
+            Math.abs(from) > tolerance || Math.abs(to - length) > tolerance,
+        )
+      )
+        open.push(edge);
+      continue;
+    }
     covered.sort((x, y) => x[0] - y[0]);
     let reached = 0;
     for (const [from, to] of covered) {
@@ -129,6 +143,14 @@ export function openEdges(
     if (reached < length - tolerance) open.push(edge);
   }
   return open;
+}
+
+/** Adjoining faces must use the same subdivisions where they share an edge. */
+export function mismatchedEdges(
+  shell: { buffers: Record<string, MeshData>; pieces: readonly Piece[] },
+  check: (edge: OpenEdge) => boolean,
+): OpenEdge[] {
+  return openEdges(trianglesOf(shell.buffers, shell.pieces), 1e-5, check, true);
 }
 
 /**

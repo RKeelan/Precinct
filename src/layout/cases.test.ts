@@ -31,7 +31,8 @@ const layOut = (model: BuildingModel, lod: Lod) =>
 const layOutAsFarAsBuilt = (model: BuildingModel, lod: Lod) =>
   checkedPartialLayout(model, lod, true);
 import { seedOf } from "./placements.ts";
-import { shellGaps, trianglesOf } from "./test-closure.ts";
+import { mismatchedEdges, shellGaps, trianglesOf } from "./test-closure.ts";
+import { coplanarOverlap } from "./test-intersections.ts";
 import { crossesMasonry, penetrationCells } from "./roof-geometry.ts";
 import { View } from "../plan/index.ts";
 import { checkMassIsolation, checkRoofMasonry } from "./test-masonry.ts";
@@ -2451,6 +2452,409 @@ describe("a mass that meets a wall", () => {
 
 describe("mass solids", () => {
   const base = () => overCellar({ rect: [0, 0, 12, 12] }, [3, 3]);
+  const massLook: Look = {
+    ...bare,
+    materials: {
+      ...bare.materials,
+      brick: { colour: [0.7, 0.3, 0.2] },
+      stone: { colour: [0.6, 0.6, 0.6] },
+      trim: { colour: [0.4, 0.4, 0.4] },
+    },
+    constructions: {
+      "masonry.brick": {
+        material: "brick",
+        parts: {
+          top: "trim",
+          foot: "trim",
+          end: "trim",
+          reveal: "trim",
+          sill: "trim",
+          head: "trim",
+        },
+      },
+      "masonry.rubble": {
+        material: "stone",
+        parts: { sill: "trim", reveal: "trim", head: "trim" },
+      },
+    },
+  };
+
+  const onPlane =
+    (axis: number, at: number) =>
+    ({ corners }: { corners: Vec3[] }) =>
+      corners.every((p) => Math.abs((p[axis] as number) - at) < 1e-5);
+
+  function expectBoxFaces(
+    surface: ReturnType<typeof faces>,
+    min: Vec3,
+    max: Vec3,
+  ) {
+    for (const axis of [0, 1, 2] as const) {
+      const a = ((axis + 1) % 3) as 0 | 1 | 2;
+      const b = ((axis + 2) % 3) as 0 | 1 | 2;
+      const area = (max[a] - min[a]) * (max[b] - min[b]);
+      for (const sign of [-1, 1]) {
+        const side = surface.filter(
+          onPlane(axis, sign < 0 ? min[axis] : max[axis]),
+        );
+        for (const { corners, normal } of side) {
+          expect(normal[axis]).toBeCloseTo(sign);
+          for (const p of corners) {
+            expect(p[a]).toBeGreaterThanOrEqual(min[a] - 1e-5);
+            expect(p[a]).toBeLessThanOrEqual(max[a] + 1e-5);
+            expect(p[b]).toBeGreaterThanOrEqual(min[b] - 1e-5);
+            expect(p[b]).toBeLessThanOrEqual(max[b] + 1e-5);
+          }
+        }
+        expect(total(side)).toBeCloseTo(area, 4);
+      }
+    }
+  }
+
+  test.each(["full", "reduced"] as const)(
+    "attributes coincident mass faces to the mass surviving the cavity at %s detail",
+    (lod) => {
+      const volume = { outline: { rect: [1, 1, 1, 1] }, bottom: 0.4, top: 2 };
+      for (const [carved, pier] of [
+        ["a", "z"],
+        ["z", "a"],
+      ] as const) {
+        const model = modelOf(
+          overCellar({ rect: [0, 0, 12, 12] }, [3, 3], {
+            masses: {
+              [carved]: {
+                ...volume,
+                mode: "subtractive",
+                construction: "masonry.rubble",
+              },
+              [pier]: {
+                ...volume,
+                mode: "additive",
+                construction: "masonry.brick",
+              },
+            },
+          }),
+        );
+        const built = buildLayout(
+          checkedPartialLayout(model, lod).layout,
+          massLook,
+        );
+        expect(built.pieces.some((p) => p.feature === carved)).toBe(false);
+        for (const piece of built.pieces.filter((p) => p.feature === pier))
+          expect(piece).toMatchObject({ part: "mass", material: "brick" });
+        expectBoxFaces(
+          faces(built, (p) => p.feature === pier),
+          [4, 4, 0.4],
+          [5, 5, 2],
+        );
+      }
+    },
+  );
+
+  test.each(["full", "reduced"] as const)(
+    "uses the construction's base material for every mass face at %s detail",
+    (lod) => {
+      const masses = {
+        pier: {
+          outline: { rect: [6, 1, 1, 1] },
+          construction: "masonry.brick",
+          mode: "additive",
+          bottom: 0.4,
+          top: 2,
+        },
+        block: {
+          outline: { rect: [1, -1, 1, 2] },
+          construction: "masonry.brick",
+          mode: "subtractive",
+          bottom: 0.2,
+          top: 3.6,
+        },
+        lintel: {
+          outline: { rect: [1, 3, 1, 2] },
+          construction: "masonry.brick",
+          mode: "subtractive",
+          bottom: 0.2,
+          top: 3.6,
+        },
+      };
+      const model = modelOf(
+        overCellar({ rect: [0, 0, 12, 12] }, [3, 3], {
+          masses: {
+            ...masses,
+            "spare-block": { ...masses.block, construction: "masonry.rubble" },
+            "spare-lintel": {
+              ...masses.lintel,
+              construction: "masonry.rubble",
+            },
+            "spare-pier": { ...masses.pier, construction: "masonry.rubble" },
+          },
+          room: { edges: ["w", "w", "open", "w"] },
+        }),
+      );
+      const built = buildLayout(
+        checkedPartialLayout(model, lod).layout,
+        massLook,
+      );
+
+      for (const piece of built.pieces) {
+        expect(piece.feature.startsWith("spare")).toBe(false);
+        if (Object.hasOwn(masses, piece.feature)) {
+          expect(piece).toMatchObject({ part: "mass", material: "brick" });
+        } else {
+          expect(piece.part).not.toBe("mass");
+        }
+      }
+      expectBoxFaces(
+        faces(built, (p) => p.feature === "pier"),
+        [9, 4, 0.4],
+        [10, 5, 2],
+      );
+      const front = faces(built, (p) => p.feature === "block")
+        .filter(onPlane(1, 2))
+        .filter((f) => f.normal[1] < -0.99);
+      expect(total(front)).toBeCloseTo(3.4, 4);
+      const lining = faces(built, (p) => p.feature === "lintel")
+        .filter(onPlane(1, 7))
+        .filter((f) => f.normal[1] < -0.99);
+      expect(total(lining)).toBeCloseTo(2.5, 4);
+      for (const { corners } of lining)
+        for (const [x, , z] of corners) {
+          expect(x).toBeGreaterThanOrEqual(4 - 1e-5);
+          expect(x).toBeLessThanOrEqual(5 + 1e-5);
+          expect(z).toBeGreaterThanOrEqual(0.2 - 1e-5);
+          expect(z).toBeLessThanOrEqual(2.7 + 1e-5);
+        }
+      const adjoining = faces(
+        built,
+        (p) =>
+          p.feature === "room:0" && p.part === "wall" && p.material === "stone",
+      )
+        .filter(onPlane(1, 2.75))
+        .filter((f) => f.normal[1] < -0.99);
+      expect(
+        adjoining.some(({ corners }) =>
+          corners.some(
+            ([x, , z]) => Math.abs(x - 4) < 1e-5 && Math.abs(z - 0.2) < 1e-5,
+          ),
+        ),
+      ).toBe(true);
+    },
+  );
+
+  test.each(["full", "reduced"] as const)(
+    "uses the backing wall's construction bands on an open-edge lining at %s detail",
+    (lod) => {
+      const fixture = fixtures["window through a wall and mass"]();
+      const b = fixture.buildings.b;
+      const file = {
+        ...fixture,
+        plot: {
+          ...fixture.plot,
+          walls: {
+            facing: {
+              path: [
+                [3.5, 2],
+                [7.5, 2],
+              ],
+              thickness: 0.4,
+              top: 2.7,
+              construction: "masonry.brick",
+              bands: [{ from: 1.4, construction: "masonry.ashlar" }],
+            },
+          },
+        },
+        buildings: {
+          b: {
+            ...b,
+            spaces: {
+              ...b.spaces,
+              room: { ...b.spaces.room, edges: ["open", null, null, null] },
+            },
+            masses: {
+              core: {
+                outline: { rect: [0.5, -0.9, 4, 0.9] },
+                bottom: 0,
+                top: 2.7,
+                construction: "masonry.rubble",
+              },
+            },
+          },
+        },
+      };
+      expect(checkBuilding(JSON.stringify(file)).filter(isError)).toEqual([]);
+      const { layout, unbuilt } = checkedPartialLayout(modelOf(file), lod);
+      if (lod === "full") expect(unbuilt).toEqual([]);
+      const reveal = (p: Piece) =>
+        p.feature === "window" && p.part === "reveal";
+      for (const [axis, at, brick, ashlar, stone] of [
+        [2, 0.9, 0.4, 0, 0.8],
+        [2, 1.9, 0, 0.4, 0.8],
+        [0, 5, 0.2, 0.2, 0.8],
+        [0, 6, 0.2, 0.2, 0.8],
+      ] as const) {
+        const plane = onPlane(axis, at);
+        expect(total(faces(layout, reveal).filter(plane))).toBeCloseTo(1.2, 4);
+        for (const [kind, expected] of [
+          ["masonry.brick", brick],
+          ["masonry.ashlar", ashlar],
+          ["masonry.rubble", stone],
+        ] as const) {
+          const patches = faces(
+            layout,
+            (p) => reveal(p) && p.material === `construction:${kind}`,
+          ).filter(plane);
+          expect(total(patches)).toBeCloseTo(expected, 4);
+          for (const { corners } of patches)
+            for (const [, y, z] of corners) {
+              if (kind === "masonry.rubble")
+                expect(y).toBeGreaterThanOrEqual(2.2 - 1e-5);
+              else {
+                expect(y).toBeLessThanOrEqual(2.2 + 1e-5);
+                if (kind === "masonry.brick")
+                  expect(z).toBeLessThanOrEqual(1.4 + 1e-5);
+                else expect(z).toBeGreaterThanOrEqual(1.4 - 1e-5);
+              }
+            }
+        }
+      }
+    },
+  );
+
+  function stackedWindow(reverse: boolean, diagonal: boolean) {
+    const fixture = fixtures["window through a wall and mass"]();
+    const building = fixture.buildings.b;
+    const extension = {
+      outline: { rect: [1.5, -0.9, 2, 1] },
+      mode: "subtractive",
+    };
+    const lower = {
+      ...extension,
+      construction: "masonry.brick",
+      bottom: 0,
+      top: 1.4,
+    };
+    const overlapping = { ...lower, construction: "masonry.rubble" };
+    return modelOf({
+      ...fixture,
+      buildings: {
+        b: {
+          ...building,
+          masses: {
+            ...(reverse ? { overlapping, lower } : { lower, overlapping }),
+            upper: {
+              ...extension,
+              construction: "masonry.rubble",
+              bottom: 1.4,
+              top: 2.7,
+            },
+            ...(diagonal
+              ? {
+                  recess: {
+                    ...overlapping,
+                    outline: {
+                      points: [
+                        [2.45, -0.65],
+                        [2.8, -0.65],
+                        [2.75, -0.4],
+                      ],
+                    },
+                  },
+                }
+              : {}),
+          },
+        },
+      },
+    });
+  }
+
+  test.each(["full", "reduced"] as const)(
+    "splits opening linings by backing at %s detail in either declaration order",
+    (lod) => {
+      for (const reverse of [false, true]) {
+        const { layout } = checkedPartialLayout(
+          stackedWindow(reverse, false),
+          lod,
+        );
+        expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
+        const built = buildLayout(layout, massLook);
+        expect(built.pieces.some((p) => p.feature === "overlapping")).toBe(
+          false,
+        );
+        const matches = (piece: Piece) =>
+          piece.feature === "window" && piece.part === "reveal";
+        const lining = faces(built, matches);
+        for (const [i, { corners }] of lining.entries())
+          expect(
+            lining
+              .slice(i + 1)
+              .some((other) => coplanarOverlap(corners, other.corners)),
+          ).toBe(false);
+        expect(
+          mismatchedEdges(
+            layout,
+            (e) => e.feature === "window" && e.part === "reveal",
+          ),
+        ).toEqual([]);
+        for (const [axis, at, brick, stone] of [
+          [2, 0.9, 0.65, 0],
+          [2, 1.9, 0, 0.65],
+          [0, 5, 0.325, 0.325],
+          [0, 6, 0.325, 0.325],
+        ] as const) {
+          const plane = onPlane(axis, at);
+          expect(total(lining.filter(plane))).toBeCloseTo(1.15, 4);
+          for (const [material, area] of [
+            ["trim", 0.5],
+            ["brick", brick],
+            ["stone", stone],
+          ] as const) {
+            const patch = faces(
+              built,
+              (p) => matches(p) && p.material === material,
+            ).filter(plane);
+            expect(total(patch)).toBeCloseTo(area, 4);
+            for (const { corners } of patch)
+              for (const [, y, z] of corners) {
+                if (material === "trim")
+                  expect(y).toBeGreaterThanOrEqual(2.75 - 1e-5);
+                else expect(y).toBeLessThanOrEqual(2.75 + 1e-5);
+                if (material === "brick")
+                  expect(z).toBeLessThanOrEqual(1.4 + 1e-5);
+                if (material === "stone")
+                  expect(z).toBeGreaterThanOrEqual(1.4 - 1e-5);
+              }
+          }
+        }
+      }
+    },
+  );
+
+  test.each(["full", "reduced"] as const)(
+    "a bounded backing edge behind the opening leaves its mouth intact at %s detail",
+    (lod) => {
+      const layout = (diagonal: boolean) =>
+        checkedPartialLayout(stackedWindow(false, diagonal), lod).layout;
+      const mouth = (shell: Layout) =>
+        [
+          ...new Set(
+            faces(shell, (p) => p.feature === "window" && p.part === "reveal")
+              .flatMap(({ corners }) => corners)
+              .filter(([, y]) => Math.abs(y - 2.1) < 1e-5)
+              .map((p) => p.map((n) => Math.round(n * 1e5)).join(",")),
+          ),
+        ].sort();
+      const baseline = mouth(layout(false));
+      expect(baseline.length).toBeGreaterThan(0);
+      const withDiagonal = layout(true);
+      expect(mouth(withDiagonal)).toEqual(baseline);
+      expect(
+        mismatchedEdges(
+          withDiagonal,
+          (e) => e.feature === "window" && e.part === "reveal",
+        ),
+      ).toEqual([]);
+    },
+  );
 
   test.each(["stepped", "round"])(
     "reports a %s masonry face across an opening",
