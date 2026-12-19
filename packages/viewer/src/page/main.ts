@@ -92,7 +92,8 @@ const fileField = element("file-field");
 const fileSelect = element<HTMLSelectElement>("file-select");
 const sceneSelect = element<HTMLSelectElement>("scene-select");
 const cameraSelect = element<HTMLSelectElement>("camera-select");
-const viewSelect = element<HTMLSelectElement>("view-select");
+const viewSelect = element<HTMLFieldSetElement>("view-select");
+const viewOptions = viewSelect.querySelectorAll<HTMLInputElement>("input");
 const subjectSelect = element<HTMLSelectElement>("subject-select");
 const levelField = element("level-field");
 const levelSelect = element<HTMLSelectElement>("level-select");
@@ -844,7 +845,7 @@ function showControls() {
   showCameras();
   const subject = chosenSubject();
   if (subject === undefined) return;
-  viewSelect.value = choice.view;
+  for (const input of viewOptions) input.checked = input.value === choice.view;
   // A space is listed while it is the subject, as a saved camera chooses it.
   const listed = [...(report?.subjects ?? [])];
   if (subject.space !== undefined) listed.push(subject);
@@ -940,15 +941,16 @@ function takeUpCamera(camera: scenes.Camera) {
   return update(true);
 }
 
-viewSelect.addEventListener("change", () => {
+viewSelect.addEventListener("change", (event) => {
+  if (!(event.target instanceof HTMLInputElement)) return;
   leaveCamera();
-  choice = { ...choice, view: viewSelect.value as View, cut: null };
+  choice = { ...choice, view: event.target.value as View, cut: null };
   moved = false;
   if (choice.view === "walk") {
     // The walk starts again in front of the entrance.
     if (walking !== undefined) walking.subject = "";
-    // The arrow keys move the walker, rather than choosing another view.
-    viewSelect.blur();
+    // A pointer selection hands the arrow keys to the walk. Keyboard selection keeps the group focused.
+    if (!event.target.matches(":focus-visible")) event.target.blur();
   } else {
     letGo(keys);
     if (document.pointerLockElement === canvas) document.exitPointerLock();

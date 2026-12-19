@@ -1,3 +1,19 @@
+:root {
+  color-scheme: light dark;
+  --stage-bg: light-dark(#c3cdd3, #18232c);
+  --bar-bg: light-dark(#e2e8ec, #222e38);
+  --bar-fg: light-dark(#20303c, #e5edf2);
+  --bar-muted: light-dark(#475b69, #adbeca);
+  --bar-rule: light-dark(#adbcc6, #526472);
+  --control-bg: light-dark(#f4f7f9, #303e4a);
+  --control-border: light-dark(#647682, #8d9eaa);
+  --accent: light-dark(#2e6b48, #86d4a3);
+  --accent-fg: light-dark(#f1faf4, #10291b);
+  --failure: light-dark(#a21d47, #ff9cc1);
+  --stick-bg: light-dark(#dce5ebeb, #273743eb);
+  --knob-shadow: light-dark(#263b4b66, #0f1b25a6);
+}
+
 html,
 body {
   margin: 0;
@@ -6,8 +22,8 @@ body {
   overscroll-behavior: none;
 }
 
-/* A pinch on the controls or the findings would zoom the page, which the canvas cannot undo. */
-#controls,
+/* A pinch on the bar or the findings would zoom the page, which the canvas cannot undo. */
+.bar,
 #findings {
   touch-action: pan-x pan-y;
 }
@@ -24,11 +40,11 @@ body {
 body {
   display: flex;
   flex-direction: column;
-  background: #c9d6e0;
+  background: var(--stage-bg);
   font:
-    14px/1.4 system-ui,
+    13px/1.4 system-ui,
     sans-serif;
-  color: #1f2328;
+  color: var(--bar-fg);
 }
 
 #stage {
@@ -44,16 +60,35 @@ body {
   touch-action: none;
 }
 
+.bar {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem 1.6rem;
+  box-sizing: border-box;
+  max-height: 50%;
+  overflow: auto;
+  padding: max(0.6rem, env(safe-area-inset-top))
+    max(1.2rem, env(safe-area-inset-right)) 0.6rem
+    max(1.2rem, env(safe-area-inset-left));
+  background: var(--bar-bg);
+  border-bottom: 1px solid var(--bar-rule);
+}
+
+.brand {
+  font-size: 22px;
+  font-weight: 750;
+  letter-spacing: 0.025em;
+  line-height: 1;
+  color: var(--accent);
+}
+
 #controls {
   display: flex;
+  flex: 1;
   flex-wrap: wrap;
-  gap: 6px 12px;
-  align-items: center;
-  padding: max(6px, env(safe-area-inset-top))
-    max(10px, env(safe-area-inset-right)) 6px
-    max(10px, env(safe-area-inset-left));
-  background: rgb(255 255 255 / 0.9);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.25);
+  align-items: end;
+  gap: 0.6rem 1.4rem;
+  min-width: 0;
 }
 
 #controls[hidden],
@@ -61,22 +96,121 @@ body {
   display: none;
 }
 
-#controls label {
+.field {
   display: flex;
-  gap: 6px;
-  align-items: center;
-  white-space: nowrap;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.caption {
+  color: var(--bar-muted);
 }
 
 #controls select,
-#controls input,
-#controls button {
+#reset-view,
+.segments span {
+  box-sizing: border-box;
+  min-height: 2rem;
+  padding: 0.3rem 0.7rem;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  background: var(--control-bg);
+  color: inherit;
   font: inherit;
-  font-size: 16px;
+  cursor: pointer;
+}
+
+#controls select {
+  max-width: 100%;
+  padding-left: 0.6rem;
+}
+
+#controls select:disabled {
+  color: var(--bar-muted);
+  cursor: default;
+}
+
+.segmented {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.segmented legend {
+  padding: 0 0 0.2rem;
+}
+
+.segments {
+  display: flex;
+  /* Leave room for focus rings when the segments need to scroll. */
+  margin: -4px;
+  padding: 4px;
+  overflow-x: auto;
+}
+
+.segments label {
+  position: relative;
+  flex: none;
+}
+
+.segments label + label {
+  margin-left: -1px;
+}
+
+.segments input {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.segments span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.75rem;
+  border-radius: 0;
+  white-space: nowrap;
+}
+
+.segments label:first-child span {
+  border-radius: 6px 0 0 6px;
+}
+
+.segments label:last-child span {
+  border-radius: 0 6px 6px 0;
+}
+
+.segments input:checked + span {
+  position: relative;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.segments label:focus-within {
+  z-index: 2;
+}
+
+.cut-control {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2rem;
 }
 
 #cut-range {
   width: 8rem;
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 #cut-value {
@@ -100,8 +234,8 @@ body {
   overflow: auto;
   padding: 6px 10px;
   border-radius: 6px;
-  background: rgb(255 255 255 / 0.9);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.25);
+  border: 1px solid var(--control-border);
+  background: var(--control-bg);
 }
 
 #findings summary {
@@ -110,7 +244,16 @@ body {
 }
 
 #findings[data-state="failed"] summary {
-  color: #b42318;
+  color: var(--failure);
+}
+
+#controls select:focus-visible,
+#reset-view:focus-visible,
+.segments input:focus-visible + span,
+#cut-range:focus-visible,
+#findings summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 #findings p {
@@ -140,8 +283,8 @@ body {
   margin: 0;
   padding: 6px 10px;
   border-radius: 6px;
-  background: rgb(255 255 255 / 0.9);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.25);
+  border: 1px solid var(--bar-rule);
+  background: var(--control-bg);
   pointer-events: none;
   text-align: center;
 }
@@ -157,8 +300,8 @@ body {
   width: 120px;
   height: 120px;
   border-radius: 50%;
-  background: rgb(255 255 255 / 0.35);
-  box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0.8);
+  background: var(--stick-bg);
+  box-shadow: inset 0 0 0 2px var(--control-border);
   pointer-events: none;
 }
 
@@ -173,18 +316,34 @@ body {
   width: 48px;
   height: 48px;
   border-radius: 50%;
-  background: rgb(255 255 255 / 0.85);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
+  background: var(--control-border);
+  box-shadow: 0 1px 4px var(--knob-shadow);
+}
+
+@media (max-width: 640px) {
+  .bar {
+    display: grid;
+  }
+
+  #controls {
+    column-gap: 0.75rem;
+  }
+
+  .segments span {
+    padding-inline: 0.5rem;
+  }
 }
 
 /* While touch is in use, the controls are large enough to tap. */
-body[data-touch] #controls {
-  gap: 4px 12px;
+body[data-touch] #controls select,
+body[data-touch] #reset-view,
+body[data-touch] .segments span {
+  min-height: 44px;
+  min-width: 44px;
 }
 
-body[data-touch] #controls select,
-body[data-touch] #controls button {
-  min-height: 44px;
+body[data-touch] #controls select {
+  font-size: 16px;
 }
 
 body[data-touch] #cut-field {
@@ -193,13 +352,13 @@ body[data-touch] #cut-field {
 
 body[data-touch] #cut-range {
   flex: 1;
-  min-width: 6rem;
+  min-width: 0;
   height: 44px;
 }
 
 body[data-touch] #findings summary {
+  align-content: center;
   min-height: 44px;
-  line-height: 44px;
 }
 
 /* While touch is in use, the findings and the hint keep clear of the joystick at the lower left. */
@@ -222,7 +381,7 @@ body[data-touch] #walk-hint {
   transform: none;
 }
 
-body.stills #controls,
+body.stills .bar,
 body.stills #findings,
 body.stills #walk-hint,
 body.stills #stick {
