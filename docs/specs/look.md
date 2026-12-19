@@ -101,10 +101,14 @@ A material describes how a surface reflects or emits light. The diffuse reflecta
 A construction or a surface is a kind with no bounds. The builder makes its faces. `surfaces` maps a surface kind's name to a material name. A construction can name a material or provide a default material, overrides for particular wall parts, and a function that dresses its wall faces.
 
 ```ts
+type LookInput<T> = T extends object
+  ? { readonly [K in keyof T]: LookInput<T[K]> }
+  : T;
+
 interface Construction {
   material: string;
   parts?: Partial<Record<WallPart, string>>;
-  dress?(face: WallFace): WallDressing | undefined;
+  dress?: (face: LookInput<WallFace>) => WallDressing | undefined;
 }
 
 type WallPart =
@@ -213,7 +217,16 @@ interface WallStorey {
 }
 
 interface WallBoundary {
-  kind: "foot" | "top" | "roof" | "storey" | "jetty" | "band" | "end" | "step" | "seam";
+  kind:
+    | "foot"
+    | "top"
+    | "roof"
+    | "storey"
+    | "jetty"
+    | "band"
+    | "end"
+    | "step"
+    | "seam";
   points: Vec2[];
   neighbour?: string;
   construction?: string;
@@ -286,8 +299,8 @@ interface WallDressing {
 
 interface WallFinish {
   material: string;
-  uv?: (point: Vec3, normal: Vec3) => Vec2;
-  colour?: Rgb | ((point: Vec3) => Rgb);
+  uv?: (point: readonly [...Vec3], normal: readonly [...Vec3]) => Vec2;
+  colour?: Rgb | ((point: readonly [...Vec3]) => Rgb);
 }
 
 interface WallPanel extends WallFinish {
@@ -315,7 +328,11 @@ The dressed surfaces and their returns keep the feature, mark and part of the or
 
 ```ts
 interface Kind<P extends Placement = Placement> {
-  make(placement: P, context: Context, buffers: MeshBuffers): void;
+  make: (
+    placement: LookInput<P>,
+    context: Context,
+    buffers: MeshBuffers,
+  ) => void;
 }
 ```
 
@@ -333,6 +350,8 @@ A railing's bounds are its runs, so its fallback is a solid wall that leaves its
 A build does not fail for a missing kind.
 
 ## The builder and the look
+
+The builder gives the look read-only placement and wall face data, including nested objects and arrays. The mesh buffers are writable outputs. A look copies any input array it wants to change, for example before sorting or reversing it.
 
 ### What the builder makes
 
@@ -533,6 +552,7 @@ interface FlatCeilingPlacement extends PlacementBase {
   outline: Vec2[];
   top: number;
   holes: Vec2[][];
+  masonry?: RoofPenetration[];
 }
 
 interface VaultPlacement extends PlacementBase {
@@ -541,6 +561,7 @@ interface VaultPlacement extends PlacementBase {
   outline: Vec2[];
   springing: number;
   top: number;
+  masonry?: RoofPenetration[];
   axis?: number;
   openSide?: number[];
   compartments?: Vec2[][];
@@ -568,12 +589,44 @@ The builder makes a flat ceiling, and places a `flat` kind only when the file na
 ### Roofs
 
 ```ts
-interface RoofPlacement extends PlacementBase {
+export interface RoofPlacement extends PlacementBase {
   group: "roof";
   kind: RoofBaseKind;
   facets: Facet[];
+  /** The roof's outline, in plan. */
   outline: Vec2[];
+  /** Wall joints and their guaranteed height of solid backing above the roof surface. */
+  abutments?: {
+    start: Vec2;
+    end: Vec2;
+    limitStart: boolean;
+    limitEnd: boolean;
+    clearance: number;
+    /** Endpoints of the exposed joint, excluding ends closed by side walls. */
+    flashing: [Vec2, Vec2];
+  }[];
+  /** Vertical masonry penetrations in the placement frame. */
+  penetrations?: RoofPenetration[];
+  /** Wall bodies that the covering and its overhang must clear. */
+  wallBodies?: RoofWallBody[];
   apex?: Vec3;
+}
+
+export interface RoofPenetration {
+  /** The anticlockwise perimeter of the masonry in plan. */
+  outline: Vec2[];
+  bottom: number;
+  top: number;
+}
+
+export interface RoofWallBody extends RoofPenetration {
+  /** The wall's base and head at stations along a straight centreline. */
+  run?: {
+    start: Vec2;
+    direction: Vec2;
+    base: { at: number; z: number }[];
+    head: { at: number; z: number }[];
+  };
 }
 
 interface Facet {
@@ -582,8 +635,16 @@ interface Facet {
   below: Side | null;
 }
 
-type FacetEdge =
-  | "eaves" | "verge" | "ridge" | "hip" | "valley" | "seam" | "wall" | "cut";
+export type FacetEdge =
+  | "eaves"
+  | "verge"
+  | "ridge"
+  | "hip"
+  | "valley"
+  | "seam"
+  | "wall"
+  | "wall-return"
+  | "cut";
 
 interface DormerPlacement extends PlacementBase {
   group: "roof";
@@ -608,7 +669,7 @@ A roof kind is made in its holder's frame.
         - `verge`: any other edge on the outline, as at a gable or round a flat roof;
         - `ridge`, `hip`, `valley`: where it meets another facet of this roof or of another;
         - `seam`: where it meets the next facet of one curved surface;
-        - `wall`: where it is cut off at the face of a wall. The roof kind flashes this joint along its full length, up the wall and back over the covering. Successive segments can lie on different slopes;
+        - `wall`: where it is cut off at the face of a wall. See [Wall abutments](#wall-abutments);
         - `wall-return`: an end of a cut where a wall backs only part of a straight side. The wall closes the return;
         - `cut`: the rim of an oculus or a shaft.
     - `below`: the mark of what its underside faces, or `null` where nothing is open to the underside.
@@ -623,7 +684,9 @@ The kind makes the covering on every facet, and dresses each edge as its type re
 
 The covering and the timbers keep within the bounds the building format gives a roof kind. Beyond the outline, the covering lies only in a strip along an `eaves` edge: within `overhang` of the edge, measured square to it, and ending square where it meets an edge other than an eaves. Where two `eaves` edges meet, of one facet or of two, their strips share an outer corner on the bisector of the two outward normals. The outer corner is where the offset edges would meet, limited to four times `overhang` from the original corner along that bisector.
 
-At a `wall` edge, the covering reaches the face. The covering, overhangs, timbers and flashing stay on the roof side of that face along the cut. The plain look uses lead flashing, with a 0.15 m upstand and a strip extending up to 0.15 m across the covering. The upstand stands 5 mm off the wall and the apron stands at least 5 mm off the covering, measured perpendicular to each surface. The look reports an unsupported joint if the available wall height or the roof covering's 0.5 m height limit cannot accommodate the flashing.
+### Wall abutments
+
+At a `wall` edge, the covering reaches the face. The roof kind flashes the exposed joint between the endpoints in `flashing`, up the wall and back over the covering. Successive segments can lie on different slopes. The covering, overhangs, timbers and flashing stay on the roof side of the face along the cut. The plain look uses lead flashing, with a 0.15 m upstand and a strip extending up to 0.15 m across the covering. The upstand stands 5 mm off the wall and the apron stands at least 5 mm off the covering, measured perpendicular to each surface. The look reports an unsupported joint if the available wall height or the roof covering's 0.5 m height limit cannot accommodate the flashing.
 
 A dormer has a frame of its own, with its origin at the middle of the foot of its front.
 
@@ -875,8 +938,22 @@ At `reduced`, the builder caps every hole, shaft and oculus that has no filling 
 ## The builder's output
 
 ```ts
-function layOut(building: Building, lod: "full" | "reduced"): Layout;
-function build(building: Building, look: Look, lod: "full" | "reduced"): Model;
+type ParseResult<T> =
+  { ok: true; file: T } | { ok: false; findings: Finding[] };
+function parseBuilding(input: unknown): ParseResult<BuildingFile>;
+
+type ResolveResult =
+  | { ok: true; building: BuildingModel; findings: Finding[] }
+  | { ok: false; building: BuildingModel; findings: Finding[] };
+function resolve(file: File.BuildingFile): ResolveResult;
+
+type VisitFloor = (region: FloorRegion) => void;
+function layOut(
+  building: BuildingModel,
+  lod: Lod,
+  visitFloor?: VisitFloor,
+): Layout;
+function build(building: BuildingModel, look: Look, lod: Lod): Model;
 
 interface Layout {
   lod: "full" | "reduced";
@@ -906,9 +983,7 @@ interface Model {
 interface MissingKind {
   feature: string;
   kind: string;
-  reason:
-    | { type: "absent" }
-    | { type: "threw" | "invalid"; message: string };
+  reason: { type: "absent" } | { type: "threw" | "invalid"; message: string };
 }
 
 interface MeshData {
@@ -919,10 +994,25 @@ interface MeshData {
   indices: Uint32Array;
 }
 
+type ShellPart =
+  | "wall"
+  | "party"
+  | "reveal"
+  | "floor"
+  | "area"
+  | "riser"
+  | "ceiling"
+  | "slab"
+  | "cut"
+  | "cap"
+  | "mass"
+  | "ground"
+  | "earth";
+
 interface Piece {
   feature: string;
   facingSpace?: string;
-  part: string;
+  part: Group | ShellPart;
   kind?: string;
   fallback?: true;
   material: string;
@@ -932,7 +1022,7 @@ interface Piece {
 }
 ```
 
-`Building` is the building model that parsing and validation produce. `build` lays the building out, applies the look's materials and wall dressings to the shell, and has the look make each placement.
+On success, `parseBuilding` returns a `BuildingFile` in `file`. `resolve` takes that file and returns a `BuildingModel` in `building`, along with its findings. `layOut` and `build` take that model. `Lod` is `"full" | "reduced"`. `build` lays the building out, applies the look's materials and wall dressings to the shell, and has the look make each placement.
 
 `buffers` holds one buffer for each material that has faces, with the layout of a `MeshBuffer`. Positions and normals are in the model's frame: the plot's frame, or the building's when one building is built alone. `materials` holds the materials that have faces, under the same names.
 
@@ -967,7 +1057,7 @@ The builder lays the ordinary shell's texture coordinates out in metres: along a
 
 ### The layout
 
-`layOut` uses no look. Each shell buffer is named for what gives its faces their material, as `construction:masonry.rubble`, `surface:earth`, `ceiling` or `earth`. Its texture coordinates are in metres. `placements` holds every placement `build` would pass to a look.
+`layOut` uses no look. The optional `visitFloor` callback receives each floor region as the builder lays it out. Each shell buffer is named for what gives its faces their material, as `construction:masonry.rubble`, `surface:earth`, `ceiling` or `earth`. Its texture coordinates are in metres. `placements` holds every placement `build` would pass to a look.
 
 `wallFaces` describes the surfaces eligible for dressing. Each record's `pieces` are indices into `Layout.pieces`. The layout includes the ordinary shell in full, including the triangles indexed by those records.
 
