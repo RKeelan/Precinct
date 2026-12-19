@@ -10,44 +10,64 @@
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
-    <form id="controls" hidden>
-      <label id="file-field" hidden>
-        File
-        <select id="file-select"></select>
-      </label>
-      <label>
-        Scene
-        <select id="scene-select"></select>
-      </label>
-      <label>
-        Saved view
-        <select id="camera-select" disabled></select>
-      </label>
-      <label>
-        View
-        <select id="view-select">
-          <option value="three-quarters" selected>Three-quarters</option>
-          <option value="floor-plan">Floor plan</option>
-          <option value="whole">Whole</option>
-          <option value="walk">Walk</option>
-          <option value="free">Free</option>
-        </select>
-      </label>
-      <label>
-        Building
-        <select id="subject-select"></select>
-      </label>
-      <label id="level-field">
-        Level
-        <select id="level-select"></select>
-      </label>
-      <label id="cut-field">
-        Cut height
-        <input id="cut-range" type="range" min="0.05" step="0.05" />
-        <output id="cut-value" for="cut-range"></output>
-      </label>
-      <button id="reset-view" type="button">Reset view</button>
-    </form>
+    <header class="bar">
+      <span class="brand">Precinct</span>
+      <form id="controls" hidden>
+        <label class="field" id="file-field" hidden>
+          <span class="caption">File</span>
+          <select id="file-select"></select>
+        </label>
+        <label class="field">
+          <span class="caption">Scene</span>
+          <select id="scene-select"></select>
+        </label>
+        <label class="field">
+          <span class="caption">Saved view</span>
+          <select id="camera-select" disabled></select>
+        </label>
+        <fieldset class="segmented" id="view-select">
+          <legend class="caption">View</legend>
+          <div class="segments">
+            <label>
+              <input type="radio" name="view" value="three-quarters" checked />
+              <span>Three-quarters</span>
+            </label>
+            <label>
+              <input type="radio" name="view" value="floor-plan" />
+              <span>Floor plan</span>
+            </label>
+            <label>
+              <input type="radio" name="view" value="whole" />
+              <span>Whole</span>
+            </label>
+            <label>
+              <input type="radio" name="view" value="walk" />
+              <span>Walk</span>
+            </label>
+            <label>
+              <input type="radio" name="view" value="free" />
+              <span>Free</span>
+            </label>
+          </div>
+        </fieldset>
+        <label class="field">
+          <span class="caption">Building</span>
+          <select id="subject-select"></select>
+        </label>
+        <label class="field" id="level-field">
+          <span class="caption">Level</span>
+          <select id="level-select"></select>
+        </label>
+        <div class="field" id="cut-field">
+          <label class="caption" for="cut-range">Cut height</label>
+          <div class="cut-control">
+            <input id="cut-range" type="range" min="0.05" step="0.05" />
+            <output id="cut-value" for="cut-range"></output>
+          </div>
+        </div>
+        <button id="reset-view" type="button">Reset view</button>
+      </form>
+    </header>
     <div id="stage">
       <canvas id="view"></canvas>
       <div id="stick" hidden aria-hidden="true"><div id="knob"></div></div>

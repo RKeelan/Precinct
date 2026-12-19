@@ -80,8 +80,12 @@ async function exercisePage() {
       camera.disabled && camera.getClientRects().length > 0,
       "None should disable the visible Saved view",
     );
-    const view = menu("#view-select");
-    choose(view, "Whole");
+    const whole = document.querySelector<HTMLInputElement>(
+      '#view-select input[value="whole"]',
+    );
+    if (whole === null) throw new Error("Missing Whole view");
+    whole.click();
+    check(whole.checked, "Whole view should be selected");
     await frames();
     const empty = image();
     choose(scene, "Arrival");
