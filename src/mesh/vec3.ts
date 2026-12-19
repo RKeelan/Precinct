@@ -18,6 +18,11 @@ export function cross(a: Vec3, b: Vec3): Vec3 {
   ];
 }
 
+/** Perpendicular distance to a line, given an offset from it and its unit direction. */
+export function distanceFromLine(offset: Vec3, direction: Vec3): number {
+  return Math.hypot(...cross(offset, direction));
+}
+
 /**
  * The normal of a polygon by Newell's method: twice its area times the unit normal from which
  * `points` run anticlockwise. The points need not lie in one plane.

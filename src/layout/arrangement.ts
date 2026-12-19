@@ -104,10 +104,7 @@ export function triangulate(outer: Point[], holes: Point[][] = []): number[] {
   // Earcut uses exact comparisons for ordering and orientation. Feed it a nanometre
   // grid so round-off in the input cannot decide between nearly coincident vertices.
   // The resulting indices still refer to the original, unrounded points.
-  const indices = earcut(
-    points.flat().map((value) => Math.round(value * 1e9)),
-    starts,
-  );
+  const indices = earcut(points.flatMap(triangulationPoint), starts);
   for (let i = 0; i + 2 < indices.length; i += 3) {
     const [a, b, c] = [0, 1, 2].map(
       (k) => points[indices[i + k] as number] as Point,
@@ -120,6 +117,10 @@ export function triangulate(outer: Point[], holes: Point[][] = []): number[] {
     }
   }
   return indices;
+}
+
+export function triangulationPoint([x, y]: Point): Point {
+  return [Math.round(x * 1e9), Math.round(y * 1e9)];
 }
 
 /** Twice the signed area of a ring: positive where it runs anticlockwise. */

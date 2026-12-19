@@ -48,6 +48,7 @@ import {
   describeFaces,
   type VisibleFace,
 } from "./wall-faces.ts";
+import { sourceBoundary, triangleSeams } from "./wall-perimeter.ts";
 import {
   areasIn,
   buildingFor,
@@ -221,7 +222,12 @@ function curvedFacet(
 }
 
 /** Clips a planar polygon to one side of a construction change. */
-function clipHeight(points: Vec3[], z: number, above: boolean): Vec3[] {
+function clipHeight(
+  points: Vec3[],
+  z: number,
+  above: boolean,
+  cut?: ReturnType<typeof triangleSeams>["cut"],
+): Vec3[] {
   const clipped: Vec3[] = [];
   for (const [i, p] of points.entries()) {
     const q = points[(i + 1) % points.length] as Vec3;
@@ -229,7 +235,13 @@ function clipHeight(points: Vec3[], z: number, above: boolean): Vec3[] {
     if (keep) clipped.push(p);
     if ((p[2] - z) * (q[2] - z) < 0) {
       const t = (z - p[2]) / (q[2] - p[2]);
-      clipped.push([p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]), z]);
+      const point: Vec3 = [
+        p[0] + t * (q[0] - p[0]),
+        p[1] + t * (q[1] - p[1]),
+        z,
+      ];
+      cut?.(p, q, point, t);
+      clipped.push(point);
     }
   }
   return clipped;
@@ -244,45 +256,58 @@ function writeConstruction(
   normal: Vec3,
   below = false,
   faceAt?: (buffer: string, points: Vec3[]) => number | undefined,
+  seamsAt?: (
+    triangle: [Vec3, Vec3, Vec3],
+    index: number,
+  ) => ReturnType<typeof triangleSeams>,
 ): void {
   const mapping = mappingFor(normal);
   if (bands === undefined || bands.length === 0) {
     const first = triangles[0];
-    shell.triangles(
-      first === undefined
-        ? owner
-        : { ...owner, wallFace: faceAt?.(owner.buffer, first) },
-      triangles,
-      normal,
-      mapping,
-    );
+    const wallFace =
+      first === undefined ? undefined : faceAt?.(owner.buffer, first);
+    shell.triangles({ ...owner, wallFace }, triangles, normal, mapping);
+    if (seamsAt !== undefined)
+      shell.addWallSpans(wallFace, () =>
+        triangles.flatMap((triangle, i) =>
+          seamsAt(triangle, i).spans(triangle),
+        ),
+      );
     return;
   }
   const construction = owner.buffer.slice("construction:".length);
-  const write = (points: Vec3[], z: number) => {
+  const write = (
+    points: Vec3[],
+    z: number,
+    seams?: ReturnType<typeof triangleSeams>,
+  ) => {
     const buffer = `construction:${constructionAt(construction, bands, z, below)}`;
+    const wallFace = faceAt?.(buffer, points);
     shell.polygon(
       {
         ...owner,
         buffer,
-        wallFace: faceAt?.(buffer, points),
+        wallFace,
       },
       points,
       normal,
       mapping,
     );
+    if (seams !== undefined)
+      shell.addWallSpans(wallFace, () => seams.spans(points));
   };
-  for (const triangle of triangles) {
+  for (const [i, triangle] of triangles.entries()) {
+    const seams = seamsAt?.(triangle, i);
     let low = Math.min(...triangle.map((p) => p[2]));
     const high = Math.max(...triangle.map((p) => p[2]));
     let rest: Vec3[] = triangle;
     for (const { from } of bands) {
       if (from <= low + 1e-9 || from >= high - 1e-9) continue;
-      write(clipHeight(rest, from, false), (low + from) / 2);
-      rest = clipHeight(rest, from, true);
+      write(clipHeight(rest, from, false, seams?.cut), (low + from) / 2, seams);
+      rest = clipHeight(rest, from, true, seams?.cut);
       low = from;
     }
-    write(rest, (low + high) / 2);
+    write(rest, (low + high) / 2, seams);
   }
 }
 
@@ -1373,6 +1398,7 @@ function writePlane(
       visible.push(region);
     }
     const eligible = region;
+    const boundary = eligible === undefined ? undefined : sourceBoundary(face);
     writes.push((faceAt) =>
       writeConstruction(
         shell,
@@ -1388,6 +1414,14 @@ function writePlane(
                 eligible,
                 buffer,
                 points.map((p): Point => [uOf(plane, [p[0], p[1]]), p[2]]),
+              ),
+        boundary === undefined
+          ? undefined
+          : (triangle, i) =>
+              triangleSeams(
+                triangle,
+                face.triangles[i] as [Point, Point, Point],
+                boundary,
               ),
       ),
     );

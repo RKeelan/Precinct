@@ -6,6 +6,7 @@
  */
 
 import type { MeshData, Piece, Vec3 } from "../look.ts";
+import { distanceFromLine, sub } from "../mesh/vec3.ts";
 
 /** An edge of a triangle, from `a` to `b`. */
 export interface OpenEdge {
@@ -91,14 +92,7 @@ export function openEdges(
       (p[0] - edge.a[0]) * u[0] +
       (p[1] - edge.a[1]) * u[1] +
       (p[2] - edge.a[2]) * u[2];
-    const off = (p: Vec3) => {
-      const t = along(p);
-      return Math.hypot(
-        p[0] - edge.a[0] - t * u[0],
-        p[1] - edge.a[1] - t * u[1],
-        p[2] - edge.a[2] - t * u[2],
-      );
-    };
+    const off = (p: Vec3) => distanceFromLine(sub(p, edge.a), u);
     const covered: [number, number][] = [];
     for (const j of order) {
       const other = boxes[j] as number[];

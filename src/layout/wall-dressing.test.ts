@@ -14,6 +14,7 @@ import { checkMesh, checkPieces } from "../mesh/data.ts";
 import plain from "../looks/plain/index.ts";
 import { pathEdges, segment } from "../model/edges.ts";
 import { cross, dot, normalise, sub } from "../model/vector.ts";
+import type { Point } from "../model/vector.ts";
 import { checkOrder, checkSharedWallOrder, resolve } from "./test-order.ts";
 import { frame, frameLook } from "../test-fixtures/frame-look.ts";
 import { fileWith } from "../walls/test-walls.ts";
@@ -24,6 +25,7 @@ import {
   ringArea,
   ringSegments,
   type Ring,
+  triangulate,
 } from "./arrangement.ts";
 import { buildLayout } from "./build.ts";
 import {
@@ -40,6 +42,15 @@ import { checkReliefIntersections, faceFrame } from "./test-intersections.ts";
 import { randomOf } from "./test-coverage.ts";
 import { rectangle, reserveWallFaces } from "./wall-faces.ts";
 import { makeDressings } from "./wall-dressing.ts";
+import {
+  type Edge,
+  ordinaryPerimeter,
+  samePerimeter,
+  type SeamSpan,
+  sourceBoundary,
+  triangleSeams,
+  wallFaceRecord,
+} from "./wall-perimeter.ts";
 import { byPlan, Shell } from "./shell.ts";
 
 const bare: Look = {
@@ -201,7 +212,7 @@ test("a plot edge 1.5 mm from an above-ground wall leaves its face exposed", () 
   expect(area).toBeCloseTo(7.501 * 3, 5);
 });
 
-function ordinaryWall(points: Vec3[]) {
+function ordinaryWall(face: WallFace, points: Vec3[]) {
   const shell = new Shell();
   shell.polygon(
     { buffer: "masonry", feature: "wall", part: "wall", side: "outside" },
@@ -209,34 +220,435 @@ function ordinaryWall(points: Vec3[]) {
     [0, -1, 0],
     byPlan,
   );
-  return shell.finish();
+  const rounded = points.map((point) => point.map(Math.fround) as Vec3);
+  return wallFaceRecord(
+    shell.finish(),
+    face,
+    [0],
+    rounded.map((point, i) => [
+      point,
+      rounded[(i + 1) % rounded.length] as Vec3,
+    ]),
+  );
 }
 
-test("rounded dressing must retain the original ordinary endpoint", () => {
-  const x = -(2 ** 40);
+test("a 1.25 µm apex rise exceeds the distance to the finite gable rakes", () => {
+  const gable = (rise: number): Edge[] => {
+    const left: Vec3 = [-1, 0, -0.95];
+    const right: Vec3 = [1, 0, -0.95];
+    const apex: Vec3 = [0, 0, rise];
+    return [
+      [left, right],
+      [right, apex],
+      [apex, left],
+    ];
+  };
+  expect(samePerimeter(gable(0), gable(0.99e-6))).toBe(true);
+  for (const rise of [1e-6, 1.25e-6]) {
+    expect(samePerimeter(gable(0), gable(rise))).toBe(false);
+    expect(samePerimeter(gable(rise), gable(0))).toBe(false);
+  }
+});
+
+test.each(["parallel", "tapered"])(
+  "a %s slit survives seam cancellation",
+  (kind) => {
+    const offset = 0.9e-6 / Math.SQRT2;
+    const outer: Vec3[] = [
+      [0, 0, 0],
+      [4, 0, 0],
+      [4, 0, 4],
+      [0, 0, 4],
+    ];
+    const slit: Vec3[] =
+      kind === "parallel"
+        ? [
+            [1, 0, 1],
+            [3, 0, 3],
+            [3 - offset, 0, 3 + offset],
+            [1 - offset, 0, 1 + offset],
+          ]
+        : [
+            [1, 0, 1],
+            [3, 0, 1],
+            [2, 0, 1 + 2 ** -35],
+            [2, 0, 1 + 2 ** -35],
+          ];
+    const surround: SeamSpan[] = [];
+    const replacement: Edge[] = [];
+    const spans = (triangle: [Vec3, Vec3, Vec3]) =>
+      triangleSeams(
+        triangle,
+        triangle.map(([x, , z]): Point => [x, z]) as [Point, Point, Point],
+        (a, b) => [a, b],
+      ).spans(triangle);
+    for (let i = 0; i < outer.length; i++) {
+      const j = (i + 1) % outer.length;
+      const a = outer[i] as Vec3;
+      const b = outer[j] as Vec3;
+      const p = slit[i] as Vec3;
+      const q = slit[j] as Vec3;
+      surround.push(...spans([a, b, q]));
+      if (p.some((v, axis) => v !== q[axis]))
+        surround.push(...spans([a, q, p]));
+      replacement.push([a, b]);
+    }
+    for (const edges of [surround, [...surround].reverse()]) {
+      const ordinary = ordinaryPerimeter(edges);
+      expect(ordinary).toHaveLength(kind === "parallel" ? 8 : 7);
+      expect(samePerimeter(ordinary, replacement)).toBe(false);
+    }
+  },
+);
+
+test.each([
+  { x: 3, z: 3 },
+  { x: 7, z: 11 },
+  { x: 3, z: 10.1 },
+])("source seams at slope $z/$x retain the complete residual", ({ x, z }) => {
+  const a: Vec3 = [0, 0, 0];
+  const b: Vec3 = [x, 0, z];
+  const p: Vec3 = [x / 4, 0, z / 4];
+  const q: Vec3 = [(3 * x) / 4, 0, (3 * z) / 4];
+  const span = (from: number, to: number, edge: Edge): SeamSpan => ({
+    seam: "shared",
+    from,
+    to,
+    edge,
+  });
+  const full = span(0, 1, [a, b]);
+  const middle = span(0.75, 0.25, [q, p]);
+  for (const order of [
+    [full, middle],
+    [middle, full],
+  ]) {
+    expect(ordinaryPerimeter(order)).toEqual([
+      [a, p],
+      [q, b],
+    ]);
+    expect(
+      ordinaryPerimeter([
+        ...order,
+        span(0.25, 0, [p, a]),
+        span(1, 0.75, [b, q]),
+      ]),
+    ).toEqual([]);
+  }
+  for (const order of [
+    [full, full, middle],
+    [full, middle, full],
+    [middle, full, full],
+  ]) {
+    expect(ordinaryPerimeter(order)).toEqual([
+      [a, p],
+      [a, p],
+      [p, q],
+      [q, b],
+      [q, b],
+    ]);
+  }
+  const reverse = span(1, 0, [b, a]);
+  for (const order of [
+    [full, full, reverse],
+    [full, reverse, full],
+    [reverse, full, full],
+  ])
+    expect(ordinaryPerimeter(order)).toEqual([[a, b]]);
+});
+
+test("an arrangement chord crossing two T-junctions retains both ends", () => {
+  const a: Point = [0, 0],
+    p: Point = [1.75, 2.75],
+    q: Point = [5.25, 8.25],
+    b: Point = [7, 11];
+  const c: Point = [0, 11],
+    d: Point = [7, 0];
+  const spans = (planar: [Point, Point, Point], outer: Ring) => {
+    const triangle = planar.map(([x, z]): Vec3 => [x, 0, z]) as [
+      Vec3,
+      Vec3,
+      Vec3,
+    ];
+    return triangleSeams(
+      triangle,
+      planar,
+      sourceBoundary({ outer, holes: [] }),
+    ).spans(triangle);
+  };
+  const input = [
+    ...spans([a, b, c], [a, p, q, b, c]),
+    ...spans([q, p, d], [q, p, d]),
+  ];
+  const expected: Edge[] = [
+    [
+      [0, 0, 0],
+      [1.75, 0, 2.75],
+    ],
+    [
+      [5.25, 0, 8.25],
+      [7, 0, 11],
+    ],
+    [
+      [7, 0, 11],
+      [0, 0, 11],
+    ],
+    [
+      [0, 0, 11],
+      [0, 0, 0],
+    ],
+    [
+      [1.75, 0, 2.75],
+      [7, 0, 0],
+    ],
+    [
+      [7, 0, 0],
+      [5.25, 0, 8.25],
+    ],
+  ];
+  for (const order of [input, input.toReversed()])
+    expect(ordinaryPerimeter(order).map(String).sort()).toEqual(
+      expected.map(String).sort(),
+    );
+});
+
+test("coverage uses physical station gaps along diagonal segments", () => {
+  const point = (station: number): Vec3 => [
+    station / Math.SQRT2,
+    0,
+    station / Math.SQRT2,
+  ];
+  const whole: Edge[] = [[point(-1), point(1)]];
+  const split = (halfGap: number): Edge[] => [
+    [point(-1), point(-halfGap)],
+    [point(halfGap), point(1)],
+  ];
+  expect(samePerimeter(whole, split(0.99e-6))).toBe(true);
+  expect(samePerimeter(whole, split(1.01e-6))).toBe(false);
+});
+
+test("a cloned layout dresses a wall with a subdivided diagonal seam", () => {
   const layout = rawLayout(building(), "full").layout;
+  const a: Point = [0, 0],
+    b: Point = [3, 10.1],
+    c: Point = [0, 10.1],
+    d: Point = [3, 0];
+  const p: Point = [1, 10.1 / 3],
+    q: Point = [2, (2 * 10.1) / 3];
+  const to3 = ([x, z]: Point): Vec3 => [x, 0, z];
+  const outline = [a, d, b, c];
+  const shell = new Shell();
+  const owner = {
+    buffer: "masonry",
+    feature: "wall",
+    part: "wall",
+    side: "outside",
+    wallFace: 0,
+  } as const;
+  for (const { ring, triangles } of [
+    { ring: [a, p, q, b, c], triangles: [[a, b, c]] },
+    {
+      ring: [b, q, p, a, d],
+      triangles: [
+        [p, a, d],
+        [q, p, d],
+        [b, q, d],
+      ],
+    },
+  ]) {
+    const ringBoundary = sourceBoundary({ outer: ring, holes: [] });
+    const boundary = (start: Point, end: Point) =>
+      start === a && end === b ? [a, p, q, b] : ringBoundary(start, end);
+    for (const points of triangles) {
+      const planar = points as [Point, Point, Point];
+      const triangle = planar.map(to3) as [Vec3, Vec3, Vec3];
+      shell.triangles(owner, [triangle], [0, -1, 0], byPlan);
+      shell.addWallSpans(0, () =>
+        triangleSeams(triangle, planar, boundary).spans(triangle),
+      );
+    }
+  }
+  const { buffers, pieces } = shell.finish();
   const face: WallFace = {
     ...southFace(layout),
-    frame: { origin: [x, 0, 0], rotation: 0 },
-    outline: rectangle(0, 1.0001 - x, 0, 3),
+    feature: "wall",
+    frame: { origin: [0, 0, 0], rotation: 0 },
+    outline,
     cuts: [],
     flat: [],
     boundaries: [],
   };
-  const ordinary = ordinaryWall([
+  const ordinaryPerimeter = shell.wallPerimeter(0);
+  expect(ordinaryPerimeter).toHaveLength(4);
+  const original: Layout = {
+    ...layout,
+    buffers,
+    pieces,
+    placements: [],
+    wallFaces: [
+      wallFaceRecord({ buffers, pieces }, face, [0], ordinaryPerimeter),
+    ],
+  };
+  const style = look(() => ({ field: whole, panels: [] }));
+  const built = buildLayout(original, style);
+  expect(built.missing).toEqual([]);
+  expect(built.buffers.plaster).toBeDefined();
+  expect(buildLayout(structuredClone(original), style)).toEqual(built);
+});
+
+test("buildLayout rejects missing or stale ordinary perimeters on every wall face", () => {
+  const { layout } = rawLayout(building({ openings }), "full");
+  const style = look((face) =>
+    south(face) ? { field: whole, panels: [] } : undefined,
+  );
+  const dressed = buildLayout(layout, style);
+  expect(dressed.buffers.plaster).toBeDefined();
+  expect(buildLayout(structuredClone(layout), style)).toEqual(dressed);
+
+  expect(layout.wallFaces.length).toBeGreaterThan(1);
+  for (const [i, { face }] of layout.wallFaces.entries()) {
+    for (const damage of ["missing", "perimeter", "pieces", "positions"]) {
+      const changed = structuredClone(layout);
+      const record = changed.wallFaces[i];
+      if (record === undefined) throw new Error("Missing wall face");
+      if (damage === "missing") {
+        Reflect.deleteProperty(record, "ordinaryPerimeter");
+      } else if (damage === "perimeter") {
+        record.ordinaryPerimeter.pop();
+      } else if (damage === "pieces") {
+        record.pieces.pop();
+      } else {
+        const piece = changed.pieces[record.pieces[0] as number];
+        const buffer =
+          piece === undefined ? undefined : changed.buffers[piece.material];
+        if (piece === undefined || buffer === undefined)
+          throw new Error("Missing wall piece");
+        const at = 3 * (buffer.indices[piece.start] as number);
+        buffer.positions[at] = (buffer.positions[at] as number) + 1;
+      }
+      expect(() => buildLayout(changed, bare)).toThrow(
+        `Wall face ${face.feature} (${face.face}): ordinary perimeter`,
+      );
+    }
+  }
+});
+
+test("dressing a wall with 640 panels and openings stays within five seconds", () => {
+  const layout = rawLayout(building(), "full").layout;
+  const count = 640;
+  const outline = rectangle(0, count + 1, 0, 3);
+  const cuts = Array.from({ length: count }, (_, i) =>
+    rectangle(i + 0.5, i + 1, 1, 2),
+  );
+  const face: WallFace = {
+    ...southFace(layout),
+    feature: "wall",
+    frame: { origin: [0, 0, 0], rotation: 0 },
+    outline,
+    cuts,
+    flat: [],
+    boundaries: [],
+  };
+  const points = [outline, ...cuts].flat();
+  const indices = triangulate(outline, cuts);
+  const planar: [Point, Point, Point][] = [];
+  for (let i = 0; i < indices.length; i += 3) {
+    planar.push(
+      [0, 1, 2].map((j) => points[indices[i + j] as number]) as [
+        Point,
+        Point,
+        Point,
+      ],
+    );
+  }
+  const triangles = planar.map(
+    (triangle) =>
+      triangle.map(([x, z]): Vec3 => [x, 0, z]) as [Vec3, Vec3, Vec3],
+  );
+  const shell = new Shell();
+  shell.triangles(
+    { buffer: "masonry", feature: "wall", part: "wall", side: "outside" },
+    triangles,
+    [0, -1, 0],
+    byPlan,
+  );
+  const ordinary = shell.finish();
+  const panels = Array.from({ length: count }, (_, i) => ({
+    material: "oak",
+    outline: rectangle(i + 0.25, i + 0.75, -1, 4),
+  }));
+  const start = performance.now();
+  const boundary = sourceBoundary({
+    outer: outline,
+    holes: cuts,
+    triangles: planar,
+  });
+  shell.addWallSpans(0, () =>
+    triangles.flatMap((triangle, i) =>
+      triangleSeams(
+        triangle,
+        planar[i] as [Point, Point, Point],
+        boundary,
+      ).spans(triangle),
+    ),
+  );
+  const record = wallFaceRecord(ordinary, face, [0], shell.wallPerimeter(0));
+  const dressed = makeDressings(
+    [{ record, finish: { field: whole, panels } }],
+    bare,
+    (_, failure) => {
+      throw new Error(JSON.stringify(failure));
+    },
+  );
+  expect(performance.now() - start).toBeLessThan(5000);
+  expect(dressed.get(record)?.get("oak")).toBeDefined();
+}, 15000);
+
+test("rounded dressing must retain the original ordinary endpoint", () => {
+  const x = -40;
+  const endpoint = 33 + 2 ** -19 + 2 ** -47;
+  const layout = rawLayout(building(), "full").layout;
+  const face: WallFace = {
+    ...southFace(layout),
+    frame: { origin: [x, 0, 0], rotation: 0 },
+    outline: rectangle(0, endpoint - x, 0, 3),
+    cuts: [],
+    flat: [],
+    boundaries: [],
+  };
+  const points: Vec3[] = [
     [x, 0, 0],
-    [1.0001, 0, 0],
-    [1.0001, 0, 3],
+    [endpoint, 0, 0],
+    [endpoint, 0, 3],
     [x, 0, 3],
-  ]);
-  expect(x + (1.0001 - x)).toBe(1);
+  ];
+  expect(
+    Math.fround(endpoint) - Math.fround(x + (endpoint - x)),
+  ).toBeGreaterThan(1e-6);
+  const control = makeDressings(
+    [
+      {
+        record: ordinaryWall(
+          {
+            ...face,
+            outline: rectangle(0, Math.fround(endpoint) - x, 0, 3),
+          },
+          points,
+        ),
+        finish: { field: whole, panels: [] },
+      },
+    ],
+    bare,
+    (_, failure) => {
+      throw new Error(JSON.stringify(failure));
+    },
+  );
+  expect(control.size).toBe(1);
   const failures: unknown[] = [];
   expect(
     makeDressings(
-      ordinary,
       [
         {
-          record: { face, pieces: [0] },
+          record: ordinaryWall(face, points),
           finish: { field: whole, panels: [] },
         },
       ],
@@ -272,10 +684,12 @@ test("a reversal after float32 rounding leaves the whole wall face undressed", (
   ).toBeLessThan(0);
   const failures: unknown[] = [];
   const buffers = makeDressings(
-    ordinaryWall(face.outline.map(([x, z]) => [x, 0, 2 ** 20 + z])),
     [
       {
-        record: { face, pieces: [0] },
+        record: ordinaryWall(
+          face,
+          face.outline.map(([x, z]) => [x, 0, 2 ** 20 + z]),
+        ),
         finish: {
           field: whole,
           panels: [{ material: "oak", outline, projection: 0.03 }],
@@ -310,10 +724,12 @@ test("a flush panel cannot bend a rounded seam even when the area is preserved",
   };
   const failures: unknown[] = [];
   const buffers = makeDressings(
-    ordinaryWall(face.outline.map(([x, z]) => [x, 0, 2 ** 20 + z])),
     [
       {
-        record: { face, pieces: [0] },
+        record: ordinaryWall(
+          face,
+          face.outline.map(([x, z]) => [x, 0, 2 ** 20 + z]),
+        ),
         finish: {
           field: whole,
           panels: [{ material: "oak", outline: rectangle(1, 3, 1, 3) }],
@@ -369,9 +785,11 @@ test("a sloping verge reserves a band and leaves relief on both sides", () => {
     ],
     { buffers: {}, pieces: [] },
   );
-  const record = { face, pieces: [0] };
+  const record = ordinaryWall(
+    face,
+    face.outline.map(([x, z]) => [x, 0, z]),
+  );
   const buffers = makeDressings(
-    ordinaryWall(face.outline.map(([x, z]) => [x, 0, z])),
     [
       {
         record,
@@ -467,6 +885,93 @@ test("an exterior gable is dressed across both rakes, an arch and a door notch",
     ),
   ).toBe(true);
 });
+
+function flushGable(pitch: number, rotation: number) {
+  const layout = layOut(
+    building({
+      origin: [9.37, 4.13],
+      rotation,
+      roofs: {
+        roof: {
+          kind: "pitched",
+          outline: { rect: [0, 0, 7, 5] },
+          eaves: "eaves",
+          slopes: [null, pitch, null, pitch],
+        },
+      },
+    }),
+    "full",
+  );
+  const record = layout.wallFaces.find(
+    ({ face }) => face.feature === "hall:0" && face.side === "outside",
+  );
+  if (record === undefined) throw new Error("Missing exterior gable");
+  return { layout, face: record.face };
+}
+
+function checkFlushPanel(
+  layout: Layout,
+  face: WallFace,
+  left: number,
+  width: number,
+  top: number,
+) {
+  const built = checked(
+    layout,
+    look((input) =>
+      Bun.deepEquals(input, face)
+        ? {
+            field: whole,
+            panels: [
+              {
+                material: "oak",
+                outline: rectangle(left, left + width, 0, top),
+              },
+            ],
+          }
+        : undefined,
+    ),
+  );
+  expect(
+    built.missing.filter(({ feature }) => feature === face.feature),
+    `Panel at ${left} m with width ${width} m`,
+  ).toEqual([]);
+  expect(built.pieces.some(({ material }) => material === "oak")).toBe(true);
+  covering(built, face);
+}
+
+test("a flush panel crossing the lower end of a rake keeps its rounded seam", () => {
+  const { layout, face } = flushGable(47, 0);
+  const left = 5.658283579992711;
+  const width = 0.19803619813174006;
+  const top = Math.max(...face.outline.map(([, z]) => z)) + 1;
+  const crossesRake = (x: number) =>
+    ringSegments([face.outline]).some(([[ax, az], [bx, bz]]) => {
+      if (az === bz || x <= Math.min(ax, bx) || x >= Math.max(ax, bx))
+        return false;
+      const height = az + ((x - ax) / (bx - ax)) * (bz - az);
+      return height > 0 && height < top;
+    });
+  expect([left, left + width].every(crossesRake)).toBe(true);
+  checkFlushPanel(layout, face, left, width, top);
+});
+
+test.each([19, 43, 47, 68])(
+  "flush panels retain the perimeter of a %d-degree gable",
+  (pitch) => {
+    for (const rotation of [0, 31, 90, 143]) {
+      const { layout, face } = flushGable(pitch, rotation);
+      const span = Math.max(...face.outline.map(([x]) => x));
+      const top = Math.max(...face.outline.map(([, z]) => z)) + 1;
+      const random = randomOf(1409);
+      for (let i = 0; i < 12; i++) {
+        const left = ((i + random()) / 12) * span * 0.9;
+        const width = (0.02 + random() * 0.08) * span;
+        checkFlushPanel(layout, face, left, width, top);
+      }
+    }
+  },
+);
 
 test.each([0.032, 0.054])(
   "overlapping panels have one surface and one return with a rail at %f m",
