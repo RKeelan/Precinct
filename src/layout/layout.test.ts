@@ -17,11 +17,16 @@ import type {
 } from "../look.ts";
 import plain from "../looks/plain/index.ts";
 import { checkMesh, checkPieces } from "../mesh/data.ts";
-import { glbDigest } from "../test-golden.ts";
+import {
+  glbGolden,
+  type PieceDigest,
+  pieceDigestDifferences,
+} from "../test-golden.ts";
 import { resolve } from "./test-order.ts";
 import type { BuildingModel } from "../model/types.ts";
 import { build, buildLayout } from "./build.ts";
-import { UnbuiltError } from "./index.ts";
+import { layOutAsFarAsBuilt as partialLayout, UnbuiltError } from "./index.ts";
+import { resolve as resolveFile } from "../model/resolve.ts";
 import { houseWithHalfCellar } from "./test-shell-baselines.ts";
 import {
   layOut as checkedLayout,
@@ -44,8 +49,31 @@ function modelOf(json: unknown): BuildingModel {
   return resolved.building;
 }
 
+async function expectGolden(
+  bytes: Uint8Array,
+  example: "church" | "house",
+  digest: string,
+) {
+  const actual = glbGolden(bytes, true);
+  if (actual.digest === digest) return;
+  const fixture = new URL(`./golden/${example}.jsonl`, import.meta.url);
+  const expected = (await Bun.file(fixture).text())
+    .trim()
+    .split(/\r?\n/)
+    .map((line): PieceDigest => JSON.parse(line));
+  const differences = pieceDigestDifferences(expected, actual.pieces);
+  throw new Error(
+    [
+      `${example} GLB digest: expected ${digest}, got ${actual.digest}`,
+      ...(differences.length ? differences : ["All per-piece digests match."]),
+    ].join("\n"),
+  );
+}
+
 const houseModel = modelOf(house);
 const houseLayout = layOut(houseModel, "full");
+const churchDigest =
+  "47d6a06a99f244a4f38a427cdafd8877912bc7d32719a2966f7cd47948989525";
 
 /** The triangles of a piece, as their corners and the normal of their first corner. */
 function trianglesOf(
@@ -643,8 +671,10 @@ describe("building the house with the plain look", () => {
 
   test("writes a binary glTF file that the Khronos validator accepts", async () => {
     const bytes = await writeGltf(model, {});
-    expect(glbDigest(bytes)).toBe(
-      "23f53fadb4792a493eb39580f4415b721c3703f5ca76c5ed00310e4335f50b8d",
+    await expectGolden(
+      bytes,
+      "house",
+      "7690fffce8fedb92bbd95a9ce8f9818f08e081de893fd5dfe88285e91287d697",
     );
     const report = await validateBytes(bytes, { format: "glb", maxIssues: 0 });
     expect(report.issues.numErrors).toBe(0);
@@ -840,24 +870,64 @@ describe("the parish church", () => {
   });
 
   const { layout, unbuilt } = layOutAsFarAsBuilt(churchModel, "full");
+  let built: ReturnType<typeof buildLayout> | undefined;
+  const fullModel = () => (built ??= buildLayout(layout, plain));
 
   test("lays out as far as is built", () => {
-    expect(unbuilt.map((u) => u.feature)).toContain("stair-turret");
+    expect(unbuilt.map((u) => u.feature)).not.toContain("stair-turret");
+    expect(layout.pieces.some((p) => p.feature === "stair-turret")).toBe(true);
     expect(checkPieces(layout)).toEqual([]);
     for (const buffer of Object.values(layout.buffers)) {
       expect(checkMesh(buffer)).toEqual([]);
     }
   });
 
+  for (const lod of ["full", "reduced"] as const) {
+    test(`closes the turret and stair linings at ${lod} detail`, () => {
+      const model =
+        lod === "full"
+          ? fullModel()
+          : buildLayout(checkedPartialLayout(churchModel, lod).layout, plain);
+      expect(
+        shellGaps(
+          model,
+          undefined,
+          ({ feature }) =>
+            feature === "stair-turret" || feature === "tower-stair",
+        ),
+      ).toEqual([]);
+    });
+  }
+
   test("builds with the plain look and preserves the partial GLB", async () => {
-    const model = buildLayout(layout, plain);
+    const model = fullModel();
     expect(model.missing).toEqual([]);
     expect(checkPieces(model)).toEqual([]);
     const bytes = await writeGltf(model, {});
-    expect(glbDigest(bytes)).toBe(
-      "c3f15b87c37643c502d474c84104ae4b7e179453dc99d54987a5ef4ad07cb16c",
-    );
+    await expectGolden(bytes, "church", churchDigest);
   });
+
+  for (const name of ["sin", "cos", "tan", "atan2", "hypot"] as const) {
+    for (const error of [-Number.EPSILON, Number.EPSILON]) {
+      test(`preserves the partial GLB with ${name} perturbed by ${error}`, async () => {
+        const original = Math[name] as (...values: number[]) => number;
+        let perturbed: ReturnType<typeof writeGltf>;
+        try {
+          Math[name] = (...values: number[]) =>
+            original(...values) * (1 + error);
+          const parsed = parseBuilding(church);
+          if (!parsed.ok) throw new Error("The church did not parse");
+          const resolved = resolveFile(parsed.file);
+          if (!resolved.ok) throw new Error("The church did not resolve");
+          const { layout } = partialLayout(resolved.building, "full");
+          perturbed = writeGltf(buildLayout(layout, plain), {});
+        } finally {
+          Math[name] = original;
+        }
+        await expectGolden(await perturbed, "church", churchDigest);
+      });
+    }
+  }
 
   test("encloses the nave, reached only through its doors", () => {
     const nave = placement(layout, "nave");

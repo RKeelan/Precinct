@@ -220,7 +220,12 @@ function compareOwners(a: Owner, b: Owner): number {
  * Cuts the centrelines into stretches. `cutters` are the edges of roofs' and masses' outlines,
  * which cut the centrelines they cross but are not centrelines themselves.
  */
-export function buildGraph(centrelines: Centreline[], cutters: Edge[]): Graph {
+export function buildGraph(
+  centrelines: Centreline[],
+  cutters: Edge[],
+  cutsAt: (cutter: Edge, point: Point, centreline: Edge) => boolean = () =>
+    true,
+): Graph {
   const nodes = new Nodes();
   const cuts: Cut[][] = centrelines.map(({ edge }) => [
     { at: 0, point: nodes.add(edge.start), end: true },
@@ -249,7 +254,8 @@ export function buildGraph(centrelines: Centreline[], cutters: Edge[]): Graph {
     }
     for (const [k, cutter] of cutters.entries()) {
       if (!boxesMeet(box, cutterBoxes[k] ?? box)) continue;
-      for (const p of meetings(a.edge, cutter)) cutAt(i, p, nodes.add(p));
+      for (const p of meetings(a.edge, cutter))
+        if (cutsAt(cutter, p, a.edge)) cutAt(i, p, nodes.add(p));
     }
   }
   const kept = centrelines.map((_, i) => keptCuts(cuts[i] ?? [], nodes));

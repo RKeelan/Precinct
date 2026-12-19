@@ -5,6 +5,8 @@
  */
 
 import type { Finding } from "../findings.ts";
+import { stationAt } from "../model/edges.ts";
+import { distanceAlong } from "../model/region.ts";
 import type {
   BuildingModel,
   ConstructionBand,
@@ -55,6 +57,7 @@ import {
 import type { Report } from "./report.ts";
 import { pointer } from "../model/pointer.ts";
 import { checkSpaces } from "./space-checks.ts";
+import { changesBearing } from "./slabs.ts";
 import {
   type EdgeSpace,
   surroundingsOf,
@@ -104,11 +107,27 @@ export function deriveWalls(model: BuildingModel): DeriveResult {
         return { owner, edge };
       });
     });
+  const massEdges = new Map(
+    plan.masses.flatMap((mass) =>
+      mass.outline.map((edge) => [edge, mass] as const),
+    ),
+  );
   const cutters = [
     ...plan.roofs.flatMap((r) => r.outline),
-    ...plan.masses.flatMap((m) => m.outline),
+    ...massEdges.keys(),
   ];
-  let graph = buildGraph([...centrelines, ...wallLines(new Map())], cutters);
+  const graphOf = (continued: Map<Id, ContinuedPath>) =>
+    buildGraph(
+      [...centrelines, ...wallLines(continued)],
+      cutters,
+      (edge, point, line) => {
+        const mass = massEdges.get(edge);
+        if (mass === undefined) return true;
+        const { tangent } = stationAt(line, distanceAlong(line, point));
+        return changesBearing(plan, mass, point, tangent);
+      },
+    );
+  let graph = graphOf(new Map());
   if (plan.walls.length > 0) {
     // The walls a free-standing wall's path may end in are known once the stretches are.
     const before = numberPieces(graph.stretches);
@@ -118,7 +137,7 @@ export function deriveWalls(model: BuildingModel): DeriveResult {
       graph.stretches.map((s) => deriveStretch(plan, s, before, () => {})),
     );
     if (continued.size > 0) {
-      graph = buildGraph([...centrelines, ...wallLines(continued)], cutters);
+      graph = graphOf(continued);
     }
   }
   checkSpreadNodes(plan, graph, report);

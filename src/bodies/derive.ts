@@ -7,7 +7,10 @@ import type { Finding } from "../findings.ts";
 import type { BuildingModel, Sort } from "../model/types.ts";
 import { boxOf } from "../walls/box.ts";
 import { deriveWalls } from "../walls/derive.ts";
-import { planOf } from "../walls/plan.ts";
+import { type Plan, planOf } from "../walls/plan.ts";
+import { heightOut } from "../model/frames.ts";
+import { holderById } from "../model/queries.ts";
+import { inset, lengthsOf, thicknessIn } from "./interiors.ts";
 import type { Report } from "../walls/report.ts";
 import type { Walls } from "../walls/types.ts";
 import { arcadeBays, type Spanless } from "./arcades.ts";
@@ -106,10 +109,41 @@ export function layoutOf(
   walls: Walls,
   report: Report,
 ): { layout: Layout; spanless: Spanless[] } {
-  const plan = planOf(model);
+  const authored = planOf(model);
+  const lengths = lengthsBySpace(walls);
+  const podiums = authored.spaces.flatMap((space) => {
+    if (!space.podium) return [];
+    const holder = holderById(model, space.space.levelHolder);
+    const level = holder?.levels.get(space.space.level);
+    const bottom =
+      level?.from === undefined || holder === undefined
+        ? 0
+        : heightOut(holder.frame, level.from);
+    if (bottom >= space.floor) return [];
+    const edges = lengthsOf(space, lengths.get(space.id));
+    const outline = inset(
+      edges,
+      edges.map(
+        ({ stretch }) =>
+          -thicknessIn(walls, stretch, space.floor, space.floor + 0.01) / 2,
+      ),
+    );
+    return [
+      {
+        id: space.id,
+        path: space.space.path,
+        construction: level?.construction ?? "masonry",
+        outline,
+        box: boxOf(outline),
+        bottom,
+        top: space.floor,
+        mode: "subtractive" as const,
+      },
+    ];
+  });
+  const plan: Plan = { ...authored, masses: [...authored.masses, ...podiums] };
   const bodies = bodiesOf(walls);
   const { slices, fills } = joinBodies(walls, bodies);
-  const lengths = lengthsBySpace(walls);
   const interiors = plan.spaces.map((space) =>
     clearInterior(plan, walls, space, lengths.get(space.id)),
   );

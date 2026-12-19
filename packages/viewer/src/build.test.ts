@@ -44,7 +44,9 @@ describe("buildFile", () => {
       join(examples, "parish-church.building.json"),
     );
     expect(outcome.built).toBe(false);
-    expect(outcome.findings).toContain("Not built yet: a mass (stair-turret)");
+    expect(outcome.findings).toContain(
+      "Not built yet: a hole in a curved wall (stair-door-foot)",
+    );
   });
 
   test("gives the validator's findings for a file that is not valid", async () => {

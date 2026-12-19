@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { isError } from "../findings.ts";
+import { drawPlans } from "../plan/index.ts";
 import { parseBuilding } from "../format/parse.ts";
 import { layoutOf } from "../bodies/derive.ts";
 import { checkBuilding } from "../check.ts";
@@ -17,7 +19,7 @@ import type { BuildingModel } from "../model/types.ts";
 import { deriveWalls } from "../walls/derive.ts";
 import { fileWith } from "../walls/test-walls.ts";
 import { buildLayout } from "./build.ts";
-import { UnbuiltError } from "./index.ts";
+import { layOutAsFarAsBuilt as makeLayout, UnbuiltError } from "./index.ts";
 import {
   layOut as checkedLayout,
   layOutAsFarAsBuilt as checkedPartialLayout,
@@ -30,6 +32,9 @@ const layOutAsFarAsBuilt = (model: BuildingModel, lod: Lod) =>
   checkedPartialLayout(model, lod, true);
 import { seedOf } from "./placements.ts";
 import { shellGaps, trianglesOf } from "./test-closure.ts";
+import { crossesMasonry, penetrationCells } from "./roof-geometry.ts";
+import { View } from "../plan/index.ts";
+import { checkMassIsolation, checkRoofMasonry } from "./test-masonry.ts";
 
 function modelOf(json: unknown): BuildingModel {
   const parsed = parseBuilding(json);
@@ -2409,7 +2414,6 @@ describe("a space within a wall", () => {
 });
 
 describe("a mass that meets a wall", () => {
-  /** The gaps in the shell, given a mass, which is not built, with its box in the plot's frame. */
   function gapsBeside(
     origin: [number, number],
     rect: [number, number, number, number],
@@ -2423,55 +2427,723 @@ describe("a mass that meets a wall", () => {
         },
       }),
     );
-    const x = [origin[0] + rect[0], origin[0] + rect[0] + rect[2]];
-    const y = [origin[1] + rect[1], origin[1] + rect[1] + rect[3]];
-    const near = (v: number, list: number[]) =>
-      list.some((w) => Math.abs(v - w) < 1e-6);
-    const inBox = (p: Vec3) =>
-      [x, y, [bottom, top]].every(
-        ([lo, hi], k) =>
-          (p[k] as number) > (lo as number) - 1e-6 &&
-          (p[k] as number) < (hi as number) + 1e-6,
-      );
-    // A gap the mass would close lies in one of the sides, the foot or the top of its box.
-    const onBox = ({ a, b }: { a: Vec3; b: Vec3 }) =>
-      inBox(a) &&
-      inBox(b) &&
-      ((near(a[0], x) && near(b[0], [a[0]])) ||
-        (near(a[1], y) && near(b[1], [a[1]])) ||
-        (near(a[2], [bottom, top]) && near(b[2], [a[2]])));
     return (["full", "reduced"] as const).map((lod) => {
       const { layout } = layOutAsFarAsBuilt(model, lod);
-      const gaps = shellGaps(buildLayout(layout, bare));
-      return { gaps: gaps.length, off: gaps.filter((g) => !onBox(g)) };
+      return shellGaps(buildLayout(layout, bare));
     });
   }
 
   test("divides the wall's face where the mass meets it", () => {
     // The mass runs from the ground to 2 m, halfway into the room's south wall.
-    for (const { gaps, off } of gapsBeside(
-      [1, 3],
-      [3.4, -1.5, 1.2, 1.75],
-      0,
-      2,
-    )) {
-      expect(gaps).toBeGreaterThan(0);
-      expect(off).toEqual([]);
+    for (const gaps of gapsBeside([1, 3], [3.4, -1.5, 1.2, 1.75], 0, 2)) {
+      expect(gaps).toEqual([]);
     }
   });
 
   test("divides the wall's top where the mass rises past it", () => {
     // The mass runs from below the cellar's floor to above the wall's top, against the outer face of
     // the room's east wall.
-    for (const { gaps, off } of gapsBeside(
-      [3, 3],
-      [5.25, 1, 0.6, 1.5],
-      -2,
-      3.5,
-    )) {
-      expect(gaps).toBeGreaterThan(0);
-      expect(off).toEqual([]);
+    for (const gaps of gapsBeside([3, 3], [5.25, 1, 0.6, 1.5], -2, 3.5)) {
+      expect(gaps).toEqual([]);
     }
+  });
+});
+
+describe("mass solids", () => {
+  const base = () => overCellar({ rect: [0, 0, 12, 12] }, [3, 3]);
+
+  test.each(["stepped", "round"])(
+    "reports a %s masonry face across an opening",
+    (shape) => {
+      const fixture = fixtures["window through a wall and mass"]();
+      const b = fixture.buildings.b;
+      const outline =
+        shape === "round"
+          ? { circle: [2.5, 0, 1] }
+          : { rect: [1.5, -0.2, 2, 1] };
+      const model = modelOf({
+        ...fixture,
+        buildings: {
+          b: {
+            ...b,
+            masses: {
+              breast: {
+                outline,
+                mode: "additive",
+                bottom: 0,
+                top: shape === "round" ? 2.7 : 1.5,
+              },
+            },
+          },
+        },
+      });
+      const { layout, unbuilt } = makeLayout(model, "full");
+      expect(unbuilt).toContainEqual({
+        feature: "window",
+        what: "an opening through a varying masonry face",
+      });
+      expect(layout.placements.some((p) => p.feature === "window")).toBe(false);
+    },
+  );
+
+  function pitchedCavity() {
+    const fixture = overCellar({ rect: [0, 0, 12, 12] }, [3, 3], {
+      room: { ceiling: "roof" },
+      roofs: {
+        r: {
+          kind: "pitched",
+          over: "room",
+          eaves: 2,
+          slopes: [56.31, null, 56.31, null],
+        },
+      },
+      masses: {
+        block: { outline: { rect: [1, 0.4, 0.6, 1.2] }, bottom: 0, top: 5.5 },
+      },
+    });
+    return modelOf({
+      ...fixture,
+      buildings: {
+        b: {
+          ...fixture.buildings.b,
+          levels: { ...fixture.buildings.b.levels, section: 2 },
+        },
+      },
+    });
+  }
+
+  test("the side of a subtractive mass starts at the pitched roof", () => {
+    const { layout } = checkedPartialLayout(pitchedCavity(), "full");
+    const side = faces(layout, (p) => p.feature === "block").filter(
+      (f) => f.normal[0] > 0.99,
+    );
+    expect(total(side)).toBeCloseTo(2.4);
+    expect(
+      side
+        .flatMap((f) => f.corners)
+        .every(([, y, z]) => z + 1e-5 >= 2 + 1.5 * (y - 3)),
+    ).toBe(true);
+  });
+
+  test("the plan masks subtractive masonry only on the uphill side of the roof contour", () => {
+    const svg = drawPlans(pitchedCavity()).find(
+      (plan) => plan.level === "section",
+    )?.svg;
+    const view = new View([0, 0], [12, 12]);
+    const mask = svg?.match(/<mask id="mass-cut-0">.*?<\/mask>/)?.[0];
+    expect(mask).toContain(view.point([4.6, 3.8]).join(","));
+    expect(mask).not.toContain(view.point([4, 3.4]).join(","));
+  });
+
+  test("a domed roof bounds the same subtractive cavity in the wall and plan", () => {
+    const fixture = overCellar({ rect: [0, 0, 12, 12] }, [3, 3], {
+      room: { ceiling: "roof" },
+      roofs: {
+        r: {
+          kind: "dome",
+          outline: { circle: [2.5, 2, 2] },
+          eaves: 2,
+          rise: 1.8,
+        },
+      },
+      masses: {
+        block: { outline: { rect: [2.5, 0.3, 0.2, 1.3] }, bottom: 0, top: 4 },
+      },
+    });
+    const model = modelOf({
+      ...fixture,
+      buildings: {
+        b: {
+          ...fixture.buildings.b,
+          levels: { ...fixture.buildings.b.levels, section: 2 },
+        },
+      },
+    });
+    const { layout } = checkedPartialLayout(model, "full");
+    const side = faces(layout, (p) => p.feature === "block").filter(
+      (f) => f.normal[0] > 0.99,
+    );
+    expect(
+      side.some((f) => f.corners.some(([, , z]) => z > 2.5 && z < 3.8)),
+    ).toBe(true);
+    const svg = drawPlans(model).find((plan) => plan.level === "section")?.svg;
+    const mask = svg?.match(/<mask id="mass-cut-0">.*?<\/mask>/)?.[0];
+    expect(mask).toBeDefined();
+    expect(mask).not.toContain(
+      new View([0, 0], [12, 12]).point([5.5, 3.3]).join(","),
+    );
+  });
+
+  test.each(["barrel", "flat.beamed"])(
+    "a %s ceiling clears an additive pier",
+    (kind) => {
+      const model = modelOf(
+        overCellar({ rect: [0, 0, 12, 12] }, [3, 3], {
+          room: {
+            ceiling:
+              kind === "barrel"
+                ? { kind, springing: 1.8, top: 2.7 }
+                : { kind, top: 2.7 },
+          },
+          masses: {
+            pier: {
+              outline: { rect: [1, 1, 3, 2] },
+              mode: "additive",
+              bottom: 0,
+              top: 2.9,
+            },
+          },
+        }),
+      );
+      const built = buildLayout(checkedLayout(model, "full"), plain);
+      const ceiling = trianglesOf(
+        built.buffers,
+        built.pieces.filter((p) => p.kind === kind && p.part === "ceiling"),
+      );
+      expect(ceiling.length).toBeGreaterThan(0);
+      const cells = penetrationCells({
+        outline: [
+          [4, 4],
+          [7, 4],
+          [7, 6],
+          [4, 6],
+        ],
+        bottom: 0,
+        top: 2.9,
+      });
+      expect(
+        ceiling.some(({ corners }) => crossesMasonry(corners, cells)),
+      ).toBe(false);
+    },
+  );
+
+  test("a passage through a wall with only additive masonry is reported as unbuilt", () => {
+    const fixture = overCellar({ rect: [0, 0, 12, 12] }, [3, 3], {
+      spaces: {
+        passage: {
+          level: "ground",
+          inWall: true,
+          edges: "open",
+          outline: { rect: [1, -0.7, 0.8, 1.4] },
+          ceiling: { kind: "flat", top: 2.2 },
+        },
+      },
+      masses: {
+        pier: {
+          mode: "additive",
+          outline: { rect: [1, -0.3, 0.2, 0.2] },
+          bottom: 0,
+          top: 1,
+        },
+      },
+    });
+    const { layout, unbuilt } = checkedPartialLayout(modelOf(fixture), "full");
+    expect(unbuilt).toContainEqual({
+      feature: "passage",
+      what: "a space within a wall",
+    });
+    expect(layout.pieces.some((p) => p.feature === "passage")).toBe(false);
+  });
+
+  test("a carved mass does not cover an additive mass's underside", () => {
+    const model = modelOf(
+      overCellar({ rect: [0, 0, 12, 12] }, [3, 3], {
+        masses: {
+          lower: { outline: { rect: [1, 1, 2, 2] }, bottom: 0, top: 2 },
+          upper: {
+            outline: { rect: [1.5, 1.5, 1, 1] },
+            mode: "additive",
+            bottom: 2,
+            top: 2.6,
+          },
+        },
+      }),
+    );
+    const layout = checkedLayout(model, "full");
+    expect(
+      total(
+        faces(layout, (p) => p.feature === "upper").filter(
+          (f) => f.normal[2] < -0.99,
+        ),
+      ),
+    ).toBeCloseTo(1);
+  });
+
+  test.each([0, 3.04])(
+    "a short roof penetration starting at %s uses the available height for flashing",
+    (bottom) => {
+      const model = modelOf(
+        overCellar({ rect: [0, 0, 12, 12] }, [3, 3], {
+          masses: {
+            pier: {
+              outline: { rect: [1, 1, 1, 1] },
+              mode: "additive",
+              bottom,
+              top: 3.15,
+            },
+          },
+        }),
+      );
+      const built = buildLayout(checkedLayout(model, "full"), plain);
+      expect(built.missing).toEqual([]);
+      const lead = faces(
+        built,
+        (p) => p.feature === "r" && p.material === "lead",
+      ).flatMap((f) => f.corners);
+      expect(Math.max(...lead.map((p) => p[2]))).toBeCloseTo(3.15);
+    },
+  );
+
+  test.each(["subtractive", "additive"])(
+    "a fixture sits on the exposed face of %s masonry",
+    (mode) => {
+      const fixture = overCellar({ rect: [0, 0, 12, 12] }, [3, 3], {
+        room: mode === "additive" ? { edges: ["open", "w", "w", "w"] } : {},
+        masses: {
+          breast: {
+            outline: { rect: [0.6, -0.3, 1, 1.35] },
+            mode,
+            bottom: 0,
+            top: 1.5,
+          },
+        },
+      });
+      const b = fixture.buildings.b;
+      const model = modelOf({
+        ...fixture,
+        buildings: {
+          b: {
+            ...b,
+            openings: {},
+            fixtures: {
+              seat: {
+                kind: "monument",
+                on: "room",
+                in: "room",
+                edge: 0,
+                at: 1.1,
+                face: "inside",
+                depth: 0.2,
+                width: 0.25,
+                height: 0.3,
+              },
+            },
+          },
+        },
+      });
+      const { layout } = checkedPartialLayout(model, "full");
+      expect(
+        layout.placements.find((p) => p.feature === "seat")?.frame.origin[1],
+      ).toBeCloseTo(mode === "additive" ? 4.15 : 3.35);
+    },
+  );
+
+  test.each([undefined, "subtractive", "additive"] as const)(
+    "an enclosed room and a mass with mode %s",
+    (mode) => {
+      const model = modelOf(
+        overCellar({ rect: [0, 0, 12, 12] }, [3, 3], {
+          masses: {
+            pier: {
+              outline: { rect: [1, 1, 0.7, 0.8] },
+              bottom: 0,
+              top: 2.7,
+              ...(mode === undefined ? {} : { mode }),
+            },
+          },
+        }),
+      );
+      const layout = checkedLayout(model, "full");
+      expect(faces(layout, (p) => p.feature === "pier").length > 0).toBe(
+        mode === "additive",
+      );
+      expect(
+        total(
+          faces(layout, (p) => p.feature === "room" && p.part === "ceiling"),
+        ),
+      ).toBeCloseTo(4.5 * 3.5 - (mode === "additive" ? 0.7 * 0.8 : 0));
+      const plan =
+        drawPlans(model).find((plan) => plan.level === "ground")?.svg ?? "";
+      expect(plan).toContain('fill="#666"');
+      expect(plan.includes('mask="url(#mass-cut-0)"')).toBe(
+        mode !== "additive",
+      );
+      expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
+    },
+  );
+  function chimney(pitched: boolean) {
+    const fixture = overCellar({ rect: [0, 0, 12, 12] }, [3, 3], {
+      masses: {
+        chimney: {
+          mode: "additive",
+          outline: { rect: [0.5, -0.1, 1.3, 0.9] },
+          bottom: 0,
+          top: 7.5,
+        },
+      },
+      spaces: {
+        upper: {
+          level: "upper",
+          outline: { rect: [0, 0, 5, 4] },
+          ceiling: { kind: "flat", top: 5.75 },
+        },
+      },
+      roofs: {
+        r: pitched
+          ? {
+              kind: "pitched",
+              over: "upper",
+              eaves: 6,
+              slopes: [35, null, 35, null],
+            }
+          : { kind: "flat", over: "upper", eaves: 6 },
+      },
+    });
+    const b = fixture.buildings.b;
+    return {
+      ...fixture,
+      types: {
+        ...fixture.types,
+        fixtures: {
+          embers: { kind: "fire", width: 0.3, depth: 0.2, height: 0.2 },
+        },
+      },
+      buildings: {
+        b: {
+          ...b,
+          levels: { ...b.levels, upper: 3 },
+          openings: {
+            ...b.openings,
+            fireplace: {
+              on: "room",
+              edge: 0,
+              at: 1.15,
+              face: "inside",
+              width: 0.65,
+              height: 0.75,
+              sill: 0.1,
+              kind: "fireplace",
+              depth: 0.35,
+            },
+          },
+          fixtures: {
+            fire: {
+              type: "embers",
+              in: "room",
+              on: "room",
+              edge: 0,
+              at: 1.15,
+              face: "inside",
+              base: 0.1,
+            },
+          },
+        },
+      },
+    };
+  }
+  test.each(["eaves", "slope", "ridge", "valley"] as const)(
+    "flashes every face of a stack through a %s",
+    (where) => {
+      const input = chimney(true);
+      const b = input.buildings.b;
+      const atEaves = where === "eaves" || where === "slope";
+      const roof = { kind: "pitched", over: "upper", eaves: 6 };
+      const roofs =
+        where === "valley"
+          ? {
+              r: {
+                kind: "pitched",
+                outline: { rect: [0.4, 0.4, 4.2, 3.2] },
+                eaves: 6,
+                slopes: [35, null, null, null],
+              },
+              other: {
+                kind: "pitched",
+                outline: { rect: [0.4, 0.4, 4.2, 3.2] },
+                eaves: 6,
+                slopes: [null, null, 35, null],
+              },
+            }
+          : {
+              r: {
+                ...roof,
+                slopes: [35, null, 35, null],
+                overhang: where === "eaves" ? 0 : 0.3,
+              },
+            };
+      const model = modelOf({
+        ...input,
+        buildings: {
+          b: {
+            ...b,
+            roofs,
+            openings: atEaves ? b.openings : { d: b.openings.d },
+            fixtures: atEaves ? b.fixtures : {},
+            masses: atEaves
+              ? b.masses
+              : {
+                  stack: {
+                    outline: { rect: [2.5, 1.55, 1.3, 0.9] },
+                    bottom: 5,
+                    top: 9,
+                    mode: "additive",
+                  },
+                },
+          },
+        },
+      });
+      for (const lod of ["full", "reduced"] as const) {
+        const { layout, unbuilt } = makeLayout(model, lod);
+        expect(
+          unbuilt.filter(
+            ({ feature }) => feature === "r" || feature === "other",
+          ),
+        ).toEqual([]);
+        const joints = checkRoofMasonry(model, layout, unbuilt);
+        expect(new Set(joints.map(({ face }) => face))).toEqual(
+          new Set(where === "eaves" ? [1, 2, 3] : [0, 1, 2, 3]),
+        );
+        if (where === "valley")
+          for (const face of [1, 3])
+            expect(
+              new Set(
+                joints.filter((j) => j.face === face).map(({ roof }) => roof),
+              ),
+            ).toEqual(new Set(["r", "other"]));
+        if (where === "ridge")
+          for (const face of [1, 3])
+            expect(
+              new Set(
+                joints.filter((j) => j.face === face).map(({ facet }) => facet),
+              ).size,
+            ).toBe(2);
+      }
+    },
+  );
+
+  test.each(["covering", "flashing", "a gap in flashing"])(
+    "the roof assertion detects missing %s",
+    (part) => {
+      const model = modelOf(chimney(true));
+      const { layout, unbuilt } = makeLayout(model, "full");
+      const look: Look = {
+        ...plain,
+        kinds: {
+          ...plain.kinds,
+          roof: {
+            pitched: {
+              make(p, context, buffers) {
+                plain.kinds.roof?.pitched?.make(p, context, buffers);
+                if (part === "covering") {
+                  // Drop one covering triangle and leave the rest of the roof in place.
+                  context.outside["roof-tile"]?.indices.splice(0, 3);
+                  return;
+                }
+                const lead = context.outside.lead;
+                if (lead === undefined) return;
+                if (part === "a gap in flashing") {
+                  const firstUpstand = lead.indices.findIndex(
+                    (vertex) =>
+                      Math.abs(lead.normals[vertex * 3 + 2] as number) < 1e-5,
+                  );
+                  if (firstUpstand >= 0) lead.indices.splice(firstUpstand, 3);
+                  return;
+                }
+                // Keep the aprons and remove only the vertical flashing.
+                lead.indices = lead.indices.filter(
+                  (vertex) =>
+                    Math.abs(lead.normals[vertex * 3 + 2] as number) > 1e-5,
+                );
+              },
+            },
+          },
+        },
+      };
+      expect(() => checkRoofMasonry(model, layout, unbuilt, look)).toThrow(
+        /missing.*(covering|flashing)/,
+      );
+    },
+  );
+
+  test("the isolation assertion detects changed bands without changed findings", () => {
+    const model = modelOf(chimney(false));
+    expect(() =>
+      checkMassIsolation(model, (input) => {
+        const derived = deriveWalls(input);
+        if (input !== model)
+          for (const stretch of derived.walls.stretches)
+            for (const band of stretch.bands)
+              if (band.stands.is === "wall")
+                band.stands.wall = {
+                  ...band.stands.wall,
+                  construction: "timber-frame",
+                };
+        return derived;
+      }),
+    ).toThrow(/changed wall bands/);
+  });
+  const fixtures = {
+    "freestanding mass": () =>
+      overCellar({ rect: [0, 0, 12, 12] }, [3, 3], {
+        masses: {
+          pier: {
+            mode: "additive",
+            outline: { rect: [1, 1, 0.7, 0.8] },
+            bottom: 0,
+            top: 2.7,
+          },
+        },
+      }),
+    "chimney breast through a flat roof": () => chimney(false),
+    "chimney breast through a pitched roof": () => chimney(true),
+    "window through a wall and mass": () => {
+      const fixture = overCellar({ rect: [0, 0, 12, 12] }, [3, 3], {
+        masses: {
+          pier: { outline: { rect: [1.5, -0.9, 2, 1] }, bottom: 0, top: 2.7 },
+        },
+      });
+      return {
+        ...fixture,
+        buildings: {
+          b: {
+            ...fixture.buildings.b,
+            openings: {
+              d: { ...fixture.buildings.b.openings.d, edge: 2 },
+              window: {
+                on: "room",
+                edge: 0,
+                at: 2.5,
+                width: 1,
+                height: 1,
+                sill: 0.9,
+                kind: "window",
+              },
+            },
+          },
+        },
+      };
+    },
+    "podium and cellar": () => {
+      const fixture = base();
+      const b = fixture.buildings.b;
+      return {
+        ...fixture,
+        buildings: {
+          b: {
+            ...b,
+            levels: {
+              ...b.levels,
+              podium: { height: 1, solid: true, from: -2 },
+            },
+            spaces: {
+              ...b.spaces,
+              room: { ...b.spaces.room, level: "podium" },
+              cellar: {
+                ...b.spaces.cellar,
+                outline: { rect: [1, 1, 3, 2] },
+                ceiling: { kind: "flat", top: 0.5 },
+              },
+            },
+            openings: { d: { ...b.openings.d, edge: 2, height: 1.5 } },
+          },
+        },
+      };
+    },
+  };
+  for (const [name, fixture] of Object.entries(fixtures)) {
+    for (const lod of ["full", "reduced"] as const) {
+      test(`${name} is closed at ${lod} detail`, () => {
+        const input = fixture();
+        expect(checkBuilding(JSON.stringify(input)).filter(isError)).toEqual(
+          [],
+        );
+        const { layout, unbuilt } = checkedPartialLayout(modelOf(input), lod);
+        expect(unbuilt.map((u) => u.what)).toEqual(
+          lod === "full" ? [] : ["the caps of the reduced level of detail"],
+        );
+        expect(buildLayout(layout, plain).missing).toEqual([]);
+        expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
+      });
+    }
+  }
+
+  for (const pitched of [false, true]) {
+    test(`the fire sits on the fireplace's rear face under a ${pitched ? "pitched" : "flat"} roof`, () => {
+      const layout = checkedLayout(modelOf(chimney(pitched)), "full");
+      const fire = layout.placements.find((p) => p.feature === "fire");
+      expect(fire?.frame.origin[1]).toBeCloseTo(3 + 0.8 - 0.35 + 0.1);
+      const roof = buildLayout(layout, plain);
+      expect(
+        trianglesOf(roof.buffers, roof.pieces).some(
+          ({ piece, corners }) =>
+            piece.feature === "r" &&
+            piece.material === "lead" &&
+            corners.every(([x]) => Math.abs(x - (3.5 - 0.005)) < 1e-5),
+        ),
+      ).toBe(true);
+      const kind = pitched ? "pitched" : "flat";
+      const original = plain.kinds.roof?.[kind];
+      if (original === undefined) throw new Error(`Missing ${kind} roof kind`);
+      const ignoringPenetrations: Look = {
+        ...plain,
+        kinds: {
+          ...plain.kinds,
+          roof: {
+            ...plain.kinds.roof,
+            [kind]: {
+              make(input, context, buffers) {
+                if (!("facets" in input))
+                  throw new Error("Expected roof facets");
+                const { penetrations: _, ...uncut } = input;
+                original.make(uncut, context, buffers);
+              },
+            },
+          },
+        },
+      };
+      expect(buildLayout(layout, ignoringPenetrations).missing).toContainEqual({
+        feature: "r",
+        kind,
+        reason: {
+          type: "invalid",
+          message: expect.stringContaining(
+            "crosses a roof's masonry penetration",
+          ),
+        },
+      });
+    });
+  }
+
+  test("plans cut the podium using the masonry outline from the shell", () => {
+    const model = modelOf(fixtures["podium and cellar"]());
+    const { layout } = layoutOf(model, deriveWalls(model).walls, () => {});
+    expect(layout.plan.masses).toMatchObject([
+      {
+        id: "room",
+        mode: "subtractive",
+        bottom: -2,
+        top: 1,
+        box: { min: [2.75, 2.75], max: [8.25, 7.25] },
+      },
+    ]);
+    const plans = drawPlans(model);
+    expect(plans.find((plan) => plan.level === "street")?.svg).not.toContain(
+      'fill="#666"',
+    );
+    expect(plans.find((plan) => plan.level === "cellar")?.svg).toContain(
+      'mask="url(#mass-cut-0)"',
+    );
+  });
+
+  test("the window filling shares the extended cut's thickness", () => {
+    const model = modelOf(fixtures["window through a wall and mass"]());
+    const layout = checkedLayout(model, "full");
+    expect(layout.placements.find((p) => p.feature === "window")).toMatchObject(
+      {
+        group: "opening",
+        hole: { depth: 1.15 },
+      },
+    );
   });
 });
 

@@ -45,7 +45,7 @@ function boxesMeet(a: Box, b: Box): boolean {
 }
 
 /** Points just inside an outline: its corners and the middles of its edges, moved towards its centroid, and the centroid. */
-function pointsWithin(outline: Edge[]): Point[] {
+function pointsWithin(outline: readonly Edge[]): Point[] {
   const middle = centroid(outline);
   const inward = (p: Point): Point => {
     const gap = distance(p, middle);
@@ -66,7 +66,10 @@ function pointsInsideBoth(a: Edge[], b: Edge[]): Point[] {
 }
 
 /** Points along an outline's edges: its corners, and the middle of each length between where the other outlines meet it. */
-function pointsAlong(outline: Edge[], others: Edge[][]): Point[] {
+function pointsAlong(
+  outline: readonly Edge[],
+  others: readonly (readonly Edge[])[],
+): Point[] {
   const points: Point[] = [];
   for (const edge of outline) {
     const cuts = [0, edge.length];
@@ -173,7 +176,7 @@ function groundOutsidePlot(
 ): boolean {
   if (within(space.outline, plot)) return false;
   if (space.ofPlot) return true;
-  const beneath: { outline: Edge[]; box: Box }[] = [
+  const beneath: { outline: readonly Edge[]; box: Box }[] = [
     ...plan.spaces.filter(
       (other) => !other.ofPlot && other.floor < space.floor - TOLERANCE,
     ),
@@ -213,7 +216,7 @@ function checkOnPlot(plan: Plan, report: Report): void {
     if (massOnGround(mass) && !within(mass.outline, plot)) {
       report(
         mass.id,
-        `${mass.mass.path}/outline`,
+        `${mass.path}/outline`,
         "the mass lies outside the plot's outline",
       );
     }

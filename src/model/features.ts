@@ -565,6 +565,7 @@ function resolveMass(scope: Scope, mass: File.Mass): Mass {
     outline: resolveOutline(scope, mass.outline, "/outline"),
     bottom: scope.height(mass.bottom, "/bottom"),
     top: scope.height(mass.top, "/top"),
+    mode: mass.mode ?? "subtractive",
     construction: mass.construction ?? "masonry",
   };
 }

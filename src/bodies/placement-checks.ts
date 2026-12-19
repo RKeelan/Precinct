@@ -8,7 +8,7 @@
  */
 
 import { type Edge, circleEdge, pathEdges, stationAt } from "../model/edges.ts";
-import { edgeToPlot } from "../model/frames.ts";
+import { edgeToPlot, heightOut } from "../model/frames.ts";
 import { footprintOf } from "../model/checks.ts";
 import { allHolders } from "../model/queries.ts";
 import { withinUnion } from "../model/region.ts";
@@ -25,8 +25,8 @@ import {
 import { highest, lowest } from "../walls/profiles.ts";
 import type { Layout } from "./layout.ts";
 import { sliceAt } from "./layout.ts";
-import type { Placed } from "./opening-checks.ts";
-import { across, sideOf, spotOf, thicknessAt } from "./spots.ts";
+import { footOf, openingFace, type Placed } from "./opening-checks.ts";
+import { across, masonryFace, sideOf, spotOf, thicknessAt } from "./spots.ts";
 
 /** Reports each course that lies above or below every wall on one of its edges. */
 export function checkCourses(layout: Layout): void {
@@ -95,13 +95,15 @@ function rectangle(
 }
 
 /** The recesses cut into a space's walls from its side, in plan. */
-function recessesOf(placed: Placed[], space: string): Edge[][] {
+function recessesOf(placed: Placed[], space: string, z: number): Edge[][] {
   return placed
     .filter(
       (p) =>
         p.opening.depth !== undefined &&
         p.spot.space?.id === space &&
-        p.front === p.spot.near,
+        p.front === p.spot.near &&
+        p.low <= z &&
+        z < p.high,
     )
     .map((p) => {
       const { tangent } = stationAt(p.stretch.edge, p.spot.at);
@@ -110,7 +112,7 @@ function recessesOf(placed: Placed[], space: string): Edge[][] {
         p.spot.at,
         p.spot.near === "left" ? "right" : "left",
       );
-      const face = add(p.centre, scale(into, -p.thickness / 2));
+      const face = add(p.centre, scale(into, -openingFace(p)));
       return rectangle(
         face,
         tangent,
@@ -156,27 +158,72 @@ function fixtureFootprint(
     return footprint && toPlot(footprint);
   }
   if (placing.by === "path") return undefined;
+  const edge = fixtureEdge(layout, placed, holder, fixture);
+  if (edge === undefined) return undefined;
+  return rectangle(
+    edge.back,
+    edge.tangent,
+    edge.out,
+    fixture.width ?? fixture.diameter ?? 0,
+    fixture.depth ?? fixture.diameter ?? 0,
+  );
+}
+
+/** The same seat on the masonry for a fixture's placement and its footprint check. */
+export function fixtureEdge(
+  layout: Layout,
+  placed: Placed[],
+  holder: Holder,
+  fixture: Fixture,
+) {
+  const { placing } = fixture;
+  if (placing.by !== "edge") return undefined;
   const spot = spotOf(layout, placing.on, placing.edge, placing.at);
   const stretch = spot && layout.walls.stretches[spot.stretch];
   if (spot === undefined || stretch === undefined) return undefined;
   const side = sideOf(spot, placing.face);
   const out = across(stretch, spot.at, side);
   const { point, tangent } = stationAt(stretch.edge, spot.at);
-  const foot = (fixture.base ?? 0) + spot.datum;
-  const z = fixture.base !== undefined ? foot : (spot.space?.floor ?? foot);
-  const half = thicknessAt(stretch, spot.at, z + TOLERANCE) / 2;
-  const width = fixture.width ?? fixture.diameter ?? 0;
-  const depth = fixture.depth ?? fixture.diameter ?? 0;
+  const foot =
+    fixture.base === undefined
+      ? (spot.space?.floor ?? footOf(stretch, spot.at))
+      : heightOut(holder.frame, fixture.base);
+  const z = foot + TOLERANCE;
+  const face = masonryFace(
+    layout,
+    stretch,
+    spot.at,
+    side,
+    z,
+    thicknessAt(stretch, spot.at, z) / 2,
+  );
   // A recess at the fixture's place on the same face sets it back into the wall.
   const recess = placed.find(
     (p) =>
       p.opening.depth !== undefined &&
-      p.spot.stretch === spot.stretch &&
-      p.front === side &&
-      Math.abs(p.spot.at - spot.at) <= p.opening.width / 2,
+      p.low <= z &&
+      z < p.high &&
+      ((p.opening.on === placing.on &&
+        p.opening.edge === placing.edge &&
+        (p.front === p.spot.near) === (side === spot.near) &&
+        Math.abs(p.opening.at - placing.at) <=
+          (p.opening.front?.width ?? p.opening.width) / 2) ||
+        (p.spot.stretch === spot.stretch &&
+          p.front === side &&
+          Math.abs(p.spot.at - spot.at) <=
+            (p.opening.front?.width ?? p.opening.width) / 2)),
   );
-  const back = half - (recess?.opening.depth ?? 0);
-  return rectangle(add(point, scale(out, back)), tangent, out, width, depth);
+  const back =
+    recess === undefined
+      ? face
+      : openingFace(recess) - (recess.opening.depth ?? 0);
+  return {
+    foot,
+    face: add(point, scale(out, face)),
+    back: add(point, scale(out, back)),
+    out,
+    tangent,
+  };
 }
 
 /** Reports each free-standing support or fixture whose footprint lies outside its space. */
@@ -196,7 +243,7 @@ export function checkFootprints(layout: Layout, placed: Placed[]): void {
         (base === undefined ? space.floor : base + space.datum) + TOLERANCE;
       const slice = sliceAt(layout.interiors.get(space.id), z);
       if (slice === undefined) return;
-      if (!inside(footprint, slice.outline, recessesOf(placed, space.id))) {
+      if (!inside(footprint, slice.outline, recessesOf(placed, space.id, z))) {
         layout.report(
           id,
           path,

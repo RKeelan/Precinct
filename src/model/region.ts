@@ -62,7 +62,7 @@ function turning(edge: Edge, p: Point): number {
 }
 
 /** Where a point lies relative to a closed outline. */
-export function placePoint(p: Point, edges: Edge[]): Placing {
+export function placePoint(p: Point, edges: readonly Edge[]): Placing {
   if (edges.some((edge) => distanceTo(edge, p) <= TOLERANCE)) return "on";
   const winding = edges.reduce((sum, edge) => sum + turning(edge, p), 0);
   return Math.abs(winding) > Math.PI ? "inside" : "outside";
@@ -82,12 +82,18 @@ export function distanceAlong(edge: Edge, p: Point): number {
  * Where each piece of an outline's edges lies relative to another outline, the edges being cut
  * wherever they meet the other's.
  */
-function placePieces(edges: Edge[], other: Edge[]): Set<Placing> {
+function placePieces(
+  edges: readonly Edge[],
+  other: readonly Edge[],
+): Set<Placing> {
   return new Set(pieceMiddles(edges, other).map((p) => placePoint(p, other)));
 }
 
 /** The middle of each piece of the edges, the edges being cut wherever they meet `cutters`. */
-function pieceMiddles(edges: Edge[], cutters: Edge[]): Point[] {
+function pieceMiddles(
+  edges: readonly Edge[],
+  cutters: readonly Edge[],
+): Point[] {
   const middles: Point[] = [];
   for (const edge of edges) {
     const cuts = [0, edge.length];
@@ -107,7 +113,7 @@ function pieceMiddles(edges: Edge[], cutters: Edge[]): Point[] {
 }
 
 /** Whether outline `a` lies within outline `b`, touching its edges or not. */
-export function within(a: Edge[], b: Edge[]): boolean {
+export function within(a: readonly Edge[], b: readonly Edge[]): boolean {
   return !placePieces(a, b).has("outside");
 }
 
@@ -115,8 +121,11 @@ export function within(a: Edge[], b: Edge[]): boolean {
  * Whether outline `a` lies within the union of the outlines `regions`, touching their edges or not:
  * its edges lie within the union, and no edge of the union lies inside it.
  */
-export function withinUnion(a: Edge[], regions: Edge[][]): boolean {
-  const covered = (p: Point, among: Edge[][]) =>
+export function withinUnion(
+  a: readonly Edge[],
+  regions: readonly (readonly Edge[])[],
+): boolean {
+  const covered = (p: Point, among: readonly (readonly Edge[])[]) =>
     among.some((r) => placePoint(p, r) !== "outside");
   if (!pieceMiddles(a, regions.flat()).every((p) => covered(p, regions))) {
     return false;
@@ -134,7 +143,7 @@ export function withinUnion(a: Edge[], regions: Edge[][]): boolean {
  * Whether two outlines partly overlap: they share some area, and neither lies within the other.
  * Outlines that only touch share no area.
  */
-export function partlyOverlap(a: Edge[], b: Edge[]): boolean {
+export function partlyOverlap(a: readonly Edge[], b: readonly Edge[]): boolean {
   const aInB = placePieces(a, b);
   const bInA = placePieces(b, a);
   if (!aInB.has("outside") || !bInA.has("outside")) return false;
@@ -145,7 +154,7 @@ export function partlyOverlap(a: Edge[], b: Edge[]): boolean {
  * Whether two outlines share some area: one lies within the other, they partly overlap, or they
  * are the same outline. Outlines that only touch share no area.
  */
-export function overlap(a: Edge[], b: Edge[]): boolean {
+export function overlap(a: readonly Edge[], b: readonly Edge[]): boolean {
   const aInB = placePieces(a, b);
   const bInA = placePieces(b, a);
   if (aInB.has("inside") || bInA.has("inside")) return true;

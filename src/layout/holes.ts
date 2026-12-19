@@ -5,7 +5,7 @@
  */
 
 import type { Side, Vec2, Vec3 } from "../look.ts";
-import type { Placed } from "../bodies/opening-checks.ts";
+import { openingFace, type Placed } from "../bodies/opening-checks.ts";
 import { across } from "../bodies/spots.ts";
 import type { Hole } from "../model/types.ts";
 import { add, degreesOf, type Point, scale } from "../model/vector.ts";
@@ -141,13 +141,9 @@ function profileOf(
 
 /** The front face offset to the left of the stretch, and the depths measured from it. */
 function holeDepths(placed: Placed) {
-  const { opening, spot, thickness, masonry } = placed;
+  const { opening, thickness } = placed;
   const direction = placed.front === "left" ? 1 : -1;
-  const front = masonry
-    ? placed.front === spot.near
-      ? 0
-      : direction * thickness
-    : (direction * thickness) / 2;
+  const front = direction * openingFace(placed);
   const depth = opening.depth ?? thickness;
   const inset =
     opening.depth ??

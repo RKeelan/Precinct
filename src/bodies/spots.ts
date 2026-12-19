@@ -13,7 +13,8 @@ import { heightAt } from "../walls/profiles.ts";
 import type { Band, Side, Stretch } from "../walls/types.ts";
 import { thicknessOf } from "../walls/extensions.ts";
 import { boxesMeet, type Layout, shared, sliceAt } from "./layout.ts";
-import { topAt } from "./interiors.ts";
+import { cavityAt, topAt } from "./interiors.ts";
+import { cutsMass } from "../walls/plan.ts";
 
 /** A place on an edge of a space or a segment of a free-standing wall's path. */
 export interface Spot {
@@ -111,6 +112,29 @@ export function thicknessAt(stretch: Stretch, at: number, z: number): number {
   return band === undefined ? 0 : thicknessOf(band);
 }
 
+/** Distance from the centreline to the exposed face on this side of the masonry. */
+export function masonryFace(
+  layout: Layout,
+  stretch: Stretch,
+  at: number,
+  side: Side,
+  z: number,
+  half: number,
+): number {
+  if (stretch.edge.shape !== "segment") return half;
+  const out = across(stretch, at, side);
+  const face = add(stationAt(stretch.edge, at).point, scale(out, half));
+  return layout.plan.masses.some(
+    (mass) =>
+      mass.bottom <= z &&
+      z < mass.top &&
+      inBox(mass.box, face) &&
+      placePoint(face, mass.outline) !== "outside",
+  )
+    ? half + masonryReach(layout, face, out, z, true)
+    : half;
+}
+
 /**
  * The ranges of heights through which masonry stands at a point: the bodies of walls and the
  * masses whose outlines hold it.
@@ -164,11 +188,12 @@ export function masonryReach(
   from: Point,
   direction: Point,
   z: number,
+  carve = false,
 ): number {
   const far = 100;
   const ray = segment(from, add(from, scale(direction, far)));
   const rayBox = boxOf([ray]);
-  const outlines: Edge[][] = [];
+  const outlines: (readonly Edge[])[] = [];
   for (const pieces of layout.pieces) {
     for (const piece of pieces) {
       if (
@@ -180,17 +205,26 @@ export function masonryReach(
       }
     }
   }
-  for (const mass of layout.plan.masses) {
-    if (
+  const masses = layout.plan.masses.filter(
+    (mass) =>
       mass.bottom <= z + TOLERANCE &&
       z <= mass.top + TOLERANCE &&
-      boxesMeet(mass.box, rayBox)
-    ) {
-      outlines.push(mass.outline);
-    }
-  }
+      boxesMeet(mass.box, rayBox),
+  );
+  const cavities =
+    carve && masses.some((mass) => mass.mode === "subtractive")
+      ? layout.plan.spaces.flatMap((space) => {
+          if (!masses.some((mass) => cutsMass(space, mass))) return [];
+          const slice = sliceAt(layout.interiors.get(space.id), z);
+          return slice === undefined ? [] : [slice.outline];
+        })
+      : [];
   const cuts = [0, far];
-  for (const outline of outlines) {
+  for (const outline of [
+    ...outlines,
+    ...masses.map((m) => m.outline),
+    ...cavities,
+  ]) {
     for (const edge of outline) {
       for (const p of meetings(ray, edge))
         cuts.push(dot(sub(p, from), direction));
@@ -203,7 +237,17 @@ export function masonryReach(
     const b = cuts[k] as number;
     if (b - a <= 1e-9) continue;
     const middle = add(from, scale(direction, (a + b) / 2));
-    if (!outlines.some((o) => placePoint(middle, o) !== "outside")) break;
+    if (
+      !outlines.some((o) => placePoint(middle, o) !== "outside") &&
+      !masses.some(
+        (mass) =>
+          placePoint(middle, mass.outline) !== "outside" &&
+          (!carve ||
+            cavityAt(layout.plan, layout.interiors, middle, z, mass) ===
+              undefined),
+      )
+    )
+      break;
     reach = b;
   }
   return reach;

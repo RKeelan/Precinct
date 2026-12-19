@@ -7,9 +7,12 @@
  */
 
 import { TOLERANCE } from "../model/tolerance.ts";
-import type { PlanMass, PlanSpace } from "./plan.ts";
+import { placePoint } from "../model/region.ts";
+import type { Point } from "../model/vector.ts";
+import { inBox } from "./box.ts";
+import type { Plan, PlanMass, PlanSpace } from "./plan.ts";
 import { highest, level, type Profile, upper } from "./profiles.ts";
-import { lies, type Surroundings } from "./surroundings.ts";
+import { lies, placementOf, type Surroundings } from "./surroundings.ts";
 import type { Side } from "./types.ts";
 
 /** Whether the space can supply a ceiling or interrupt a lower ceiling's bearing. */
@@ -54,6 +57,48 @@ export function ceilingBeneath(
 
 export function unsupportedUnderside(space: PlanSpace): number {
   return space.floor - space.holder.defaults.floor;
+}
+
+/** Whether a mass can change the height of a slab edge at this point. */
+export function changesBearing(
+  plan: Plan,
+  mass: PlanMass,
+  p: Point,
+  tangent: Point,
+): boolean {
+  const masses = plan.masses.filter(
+    (m) =>
+      m !== mass && inBox(m.box, p) && placePoint(p, m.outline) === "inside",
+  );
+  return (["left", "right"] as const).some((side) => {
+    const spaces = plan.spaces.filter(({ outline, box }) => {
+      const on = placementOf(outline, box, p, tangent);
+      return on !== undefined && lies(on, side);
+    });
+    return spaces.some((space) => {
+      if (space.ofPlot || mass.top > space.floor + TOLERANCE) return false;
+      const before = ceilingBeneath(space, spaces, masses);
+      const after = ceilingBeneath(space, spaces, [...masses, mass]);
+      if (before === after) return false;
+      const fallback = unsupportedUnderside(space);
+      if (Math.abs((before ?? fallback) - (after ?? fallback)) > 1e-9)
+        return true;
+      // A roof can raise the unsupported underside above its default height.
+      return (
+        before === undefined &&
+        plan.roofs.some((roof) => {
+          const on = placementOf(roof.outline, roof.box, p, tangent);
+          const height = roof.heightAt(p);
+          return (
+            on !== undefined &&
+            lies(on, side) &&
+            height > fallback + 1e-9 &&
+            height <= space.floor + TOLERANCE
+          );
+        })
+      );
+    });
+  });
 }
 
 /** The underside of a space's slab along a stretch, on the side of it that `side` names. */

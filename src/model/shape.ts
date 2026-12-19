@@ -33,7 +33,7 @@ export function signedArea(edges: Edge[]): number {
 }
 
 /** The centroid of the area of a closed outline. */
-export function centroid(edges: Edge[]): Point {
+export function centroid(edges: readonly Edge[]): Point {
   let area = 0;
   let moment: Point = [0, 0];
   for (const edge of edges) {

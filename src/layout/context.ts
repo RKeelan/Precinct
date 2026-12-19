@@ -8,7 +8,7 @@ import type { Placement, Side, Vec3 } from "../look.ts";
 import { layoutOf } from "../bodies/derive.ts";
 import { type Layout as Bodies, sliceAt } from "../bodies/layout.ts";
 import { type Placed, placeAll } from "../bodies/opening-checks.ts";
-import { topAt } from "../bodies/interiors.ts";
+import { cavityAt, topAt } from "../bodies/interiors.ts";
 import { highest, lowest } from "../walls/profiles.ts";
 import { overlap } from "../model/region.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
@@ -26,7 +26,12 @@ import {
 } from "../model/vector.ts";
 import { boxesMeet } from "../walls/box.ts";
 import { deriveWalls } from "../walls/derive.ts";
-import type { PlanSpace } from "../walls/plan.ts";
+import {
+  cutsMass,
+  type Plan,
+  type PlanMass,
+  type PlanSpace,
+} from "../walls/plan.ts";
 import {
   affectsSlabBearing,
   ceilingBeneath,
@@ -62,6 +67,7 @@ export interface Context {
   model: BuildingModel;
   lod: Lod;
   bodies: Bodies;
+  cavityPlan: Plan;
   /** The spaces within walls, which the layout leaves out with everything in or on them. */
   leftOut: ReadonlySet<Id>;
   placed: Placed[];
@@ -85,12 +91,14 @@ export interface Context {
 export function contextOf(model: BuildingModel, lod: Lod): Context {
   const walls = deriveWalls(model).walls;
   const { layout: derived } = layoutOf(model, walls, () => {});
-  // A space within a wall's body is not cut out of it yet, so the layout leaves it out: none of its
-  // faces is drawn, nothing else is found to lie in it, and nothing in or on it is placed.
-  const within = derived.plan.spaces.filter((s) => s.space.inWall);
+  // The masonry cavity builder handles spaces that meet a subtractive mass. Wall-only passages are omitted
+  // together with their faces and placements.
+  const within = derived.plan.spaces.filter(
+    (s) => s.space.inWall && !meetsMass(derived, s),
+  );
   const leftOut = new Set(within.map((s) => s.id));
   const placed = placeAll(derived);
-  const spaces = derived.plan.spaces.filter((s) => !s.space.inWall);
+  const spaces = derived.plan.spaces.filter((s) => !leftOut.has(s.id));
   const bodies: Bodies =
     within.length === 0
       ? derived
@@ -108,6 +116,7 @@ export function contextOf(model: BuildingModel, lod: Lod): Context {
     model,
     lod,
     bodies,
+    cavityPlan: bodies.plan,
     leftOut,
     placed: placed.filter((p) => !leftOut.has(p.opening.on)),
     plot: plotRing(model, lod),
@@ -241,7 +250,11 @@ export function slabSupportRings(context: Context, space: PlanSpace): Ring[] {
 }
 
 /** Plan boundaries of the regions that can be found beside a shell edge. */
-export function regionRings(context: Context, z: number): Ring[] {
+export function regionRings(
+  context: Context,
+  z: number,
+  atLevel = false,
+): Ring[] {
   const { plan, pieces, fills, interiors } = context.bodies;
   const rings = [context.plot];
   const include = (outline: readonly Edge[]) =>
@@ -249,7 +262,9 @@ export function regionRings(context: Context, z: number): Ring[] {
   for (const space of plan.spaces) {
     include(space.outline);
     const interior = interiors.get(space.id);
-    const slice = sliceAt(interior, z) ?? sliceAt(interior, space.floor + 1e-4);
+    const slice = atLevel
+      ? (sliceAt(interior, z) ?? sliceAt(interior, z - 1e-5))
+      : (sliceAt(interior, z) ?? sliceAt(interior, space.floor + 1e-4));
     if (slice !== undefined) include(slice.outline);
     for (const { ring } of areasIn(space, context.lod)) rings.push(ring);
   }
@@ -285,7 +300,7 @@ export function heightBeside(
       space.floor,
       floorAt(context, space, p),
       undersideAt(context, space, p),
-      topAt(plan, space, p),
+      topAt(context.cavityPlan, space, p),
     );
   }
   return (
@@ -540,9 +555,16 @@ export function beyondBoundary(
   from?: Point,
   boundaryHeight = z,
   extra: Ring[] = [],
+  heightPoint?: Point,
 ): Beyond {
   const rings = [...extra, ...regionRings(context, boundaryHeight)];
-  return classifyRegion(context, pointBeside(origin, axis, rings), z, from);
+  return classifyRegion(
+    context,
+    pointBeside(origin, axis, rings),
+    z,
+    from,
+    heightPoint,
+  );
 }
 
 function classifyRegion(
@@ -550,11 +572,21 @@ function classifyRegion(
   p: Point,
   z: number,
   from?: Point,
+  heightPoint = p,
 ): Beyond {
   const { plan, interiors } = context.bodies;
   // A side sample lies in the adjoining cell. Expanding masonry by the plan tolerance can
   // let the wall occupy that cell when another boundary lies close to its face.
-  for (const range of masonryAtPoint(context, p, from !== undefined)) {
+  const cut = massCutAt(context, p, z, undefined, heightPoint);
+  const faceted = from !== undefined || plan.masses.length > 0;
+  for (const range of masonryAtPoint(
+    context,
+    p,
+    faceted,
+    cut,
+    z,
+    heightPoint,
+  )) {
     if (range[0] < z - 1e-6 && z < range[1] - 1e-6) return { is: "hidden" };
   }
   /** What lies at the point in a space that holds it, if anything. */
@@ -574,7 +606,10 @@ function classifyRegion(
     ) {
       return undefined;
     }
-    if (z >= lowest && z <= topAt(plan, space, p) + 1e-6) {
+    if (
+      z >= lowest &&
+      z <= topAt(context.cavityPlan, space, heightPoint) + 1e-6
+    ) {
       return { is: "space", space, side: markOf(context, space.id) };
     }
     return undefined;
@@ -616,6 +651,51 @@ function classifyRegion(
     return { is: "hidden" };
   }
   return { is: "air" };
+}
+
+function meetsMass(bodies: Bodies, space: PlanSpace): boolean {
+  return bodies.plan.masses.some(
+    (mass) =>
+      cutsMass(space, mass) &&
+      mass.top > space.floor &&
+      mass.bottom < (space.ceilingTop ?? Infinity) &&
+      boxesMeet(mass.box, space.box) &&
+      overlap(mass.outline, space.outline),
+  );
+}
+
+export function massCutAt(
+  context: Context,
+  p: Point,
+  z: number,
+  mass?: PlanMass,
+  heightPoint = p,
+): PlanSpace | undefined {
+  return cavityAt(
+    context.cavityPlan,
+    context.bodies.interiors,
+    p,
+    z,
+    mass,
+    (outline, point) => inRing(point, facetedOutline(context, outline).ring),
+    heightPoint,
+  );
+}
+
+/** The mass on the solid side of a surface, before taking the union with walls. */
+export function massAt(
+  context: Context,
+  p: Point,
+  z: number,
+  heightPoint = p,
+): PlanMass | undefined {
+  return context.bodies.plan.masses.find(
+    (mass) =>
+      mass.bottom < z &&
+      z < mass.top &&
+      inRing(p, facetedOutline(context, mass.outline).ring) &&
+      massCutAt(context, p, z, mass, heightPoint) === undefined,
+  );
 }
 
 /**
@@ -749,13 +829,16 @@ function masonryAtPoint(
   context: Context,
   p: Point,
   oneSided = false,
+  cut?: PlanSpace,
+  z?: number,
+  heightPoint = p,
 ): [number, number][] {
   const ranges: [number, number][] = [];
   const holds = (outline: readonly Edge[]) =>
     oneSided
       ? inRing(p, facetedOutline(context, outline).ring)
       : holdsAt(context, outline, p);
-  for (const pieces of context.bodies.pieces) {
+  for (const pieces of cut?.space.inWall ? [] : context.bodies.pieces) {
     for (const piece of pieces) {
       if (holds(piece.outline)) {
         ranges.push([piece.base, piece.top]);
@@ -763,7 +846,12 @@ function masonryAtPoint(
     }
   }
   for (const mass of context.bodies.plan.masses) {
-    if (holds(mass.outline)) ranges.push([mass.bottom, mass.top]);
+    if (
+      holds(mass.outline) &&
+      (z === undefined || !massCutAt(context, p, z, mass, heightPoint))
+    ) {
+      ranges.push([mass.bottom, mass.top]);
+    }
   }
   return ranges;
 }
@@ -901,8 +989,11 @@ export function markBeyondBoundary(
   z: number,
   from?: Point,
   extra?: Ring[],
+  heightPoint?: Point,
 ): Side | undefined {
-  return markOfRegion(beyondBoundary(context, origin, axis, z, from, z, extra));
+  return markOfRegion(
+    beyondBoundary(context, origin, axis, z, from, z, extra, heightPoint),
+  );
 }
 
 function markOfRegion(found: Beyond): Side | undefined {
@@ -913,6 +1004,10 @@ function markOfRegion(found: Beyond): Side | undefined {
 /** The heights at which what lies beyond a face may change: floors, slabs, ceilings and the ground. */
 export function heightsOfChange(context: Context): number[] {
   const heights = new Set<number>([0]);
+  for (const mass of context.bodies.plan.masses) {
+    heights.add(mass.bottom);
+    heights.add(mass.top);
+  }
   for (const space of context.bodies.plan.spaces) {
     heights.add(space.floor);
     for (const area of areasIn(space, context.lod)) heights.add(area.floor);

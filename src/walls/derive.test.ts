@@ -637,6 +637,33 @@ describe("a wing at an angle meeting its building", () => {
 });
 
 describe("a storey over a mass under part of it", () => {
+  test("only a mass that can carry a floor cuts its wall stretches", () => {
+    for (const top of [2.9, 3, 3.1, 4]) {
+      const { walls } = derived(
+        fileWith({
+          levels: { upper: 3 },
+          spaces: {
+            room: {
+              level: "upper",
+              outline: { rect: [0, 0, 8, 5] },
+              ceiling: flat(5.5),
+            },
+          },
+          roofs: { roof: { kind: "flat", over: "room", eaves: 6 } },
+          masses: {
+            block: { outline: { rect: [1, -2, 4, 10] }, bottom: 2.7, top },
+          },
+        }),
+      );
+      const faces = walls.stretches.flatMap((stretch) =>
+        stretch.edges.filter(
+          (edge) => edge.space === "room" && edge.edge === 0,
+        ),
+      );
+      expect(faces).toHaveLength(top <= 3 ? 3 : 1);
+    }
+  });
+
   test("the mass's outline cuts the stretch, so the mass sets the slab underside over it alone", () => {
     const { walls, findings } = derived(
       fileWith(

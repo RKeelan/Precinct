@@ -11,7 +11,7 @@ import { resolved } from "../model/test-file.ts";
 import { resolveScene } from "../scene/resolve.ts";
 import { buildLayout } from "./build.ts";
 import { layOut } from "./index.ts";
-import { roofPointToPlot } from "./roof-geometry.ts";
+import { clipFace, roofPointToPlot } from "./roof-geometry.ts";
 import { trianglesOf } from "./test-closure.ts";
 import { coplanarOverlap } from "./test-intersections.ts";
 
@@ -19,6 +19,27 @@ type Triangle = [Vec3, Vec3, Vec3];
 const down: Vec3 = [0, 0, -1];
 const clearance = 0.005;
 const tolerance = 1e-5;
+
+test("clipping retains a corner on the plane through signed-distance round-off", () => {
+  const corners: Vec3[] = [
+    [0, 0, 0],
+    [1, 0, 0],
+    [-1, 1, 0],
+  ];
+  for (const error of [-Number.EPSILON, Number.EPSILON]) {
+    const signed = ([x]: Vec3) => (x === 0 ? error : x);
+    expect(clipFace(corners, signed)).toEqual([
+      [0, 0, 0],
+      [1, 0, 0],
+      [0, 0.5, 0],
+    ]);
+    expect(clipFace(corners, (p) => -signed(p))).toEqual([
+      [0, 0, 0],
+      [0, 0.5, 0],
+      [-1, 1, 0],
+    ]);
+  }
+});
 
 /** Distance along a ray to a front face, in units of the ray's direction vector. */
 function hit(origin: Vec3, direction: Vec3, triangle: Triangle): number {

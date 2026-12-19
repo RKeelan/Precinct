@@ -16,10 +16,13 @@ import type { RoofBaseKind } from "../../format/building.ts";
 import { newell } from "../../mesh/vec3.ts";
 import {
   clipFace,
+  clearOfMasonry,
   eavesOf,
   facetPlane,
   overhangEdge,
+  type PlaneDistance,
   ROOF_COVER_HEIGHT,
+  roofMasonry,
   wallCutsOf,
 } from "../../layout/roof-geometry.ts";
 import {
@@ -108,6 +111,8 @@ function cover(
   context: Context,
   cuts: WallCuts,
   flashingLift: number,
+  cells: PlaneDistance[][],
+  penetrations: NonNullable<RoofPlacement["penetrations"]>,
 ): void {
   const points = facet.points;
   const origin = points[0] as Vec3;
@@ -123,10 +128,12 @@ function cover(
   const clipped =
     (sink: Sink): Sink =>
     (polygon, facing) => {
-      for (const face of clearOfCuts(polygon, cuts)) sink(face, facing);
+      for (const face of clearOfCuts(polygon, cuts))
+        for (const clear of clearOfMasonry(face, cells)) sink(clear, facing);
     };
   const outside = clipped(into(material(context.outside, name)));
   const soffit = clipped(into(material(context.outside, "timber")));
+  const lead = clipped(into(material(context.outside, "lead")));
   const edgeFace: EdgeFace = (a, b, [fx, fy]) =>
     outside(
       [lift(0)(a), lift(0)(b), lift(thickness)(b), lift(thickness)(a)],
@@ -148,14 +155,22 @@ function cover(
         edgeFace,
       );
       capStrip(corners, cuts, edgeFace);
+      flashPenetrations(corners.map(lift(0)), penetrations, flash, lead);
     } else if (edge === "eaves" || edge === "verge" || edge === "cut") {
       edgeFace(a, b, outward(a, b));
     }
   });
-  if (cuts.length > 0) flashFacet(points, cuts, flash, context);
+  if (cuts.length > 0) flashFacet(points, cuts, flash, lead);
+  if (penetrations.length > 0)
+    plane(
+      (face) => flashPenetrations(face, penetrations, flash, lead),
+      inPlan,
+      lift(0),
+      up,
+    );
   if (facet.below !== null) {
     plane(
-      into(material(context[facet.below], "timber")),
+      clipped(into(material(context[facet.below], "timber"))),
       inPlan,
       lift(0),
       down,
@@ -167,9 +182,8 @@ function flashFacet(
   points: Vec3[],
   cuts: WallCuts,
   lift: (p: Vec2) => Vec3,
-  context: Context,
+  lead: Sink,
 ): void {
-  const lead = into(material(context.outside, "lead"));
   const inset = cuts.reduce(
     (face, { distance, limits }) =>
       limits.length > 0
@@ -181,24 +195,7 @@ function flashFacet(
     let joint = clipFace(inset, (p) => distance(plan(p)) - flashingClearance);
     for (const signed of flashingLimits)
       joint = clipFace(joint, (p) => signed(plan(p)));
-    // The upstand starts at the apron bend, including where the bend crosses a hip.
-    const atBend = (p: Vec3) =>
-      Math.abs(distance(plan(p)) - flashingClearance) < tiny;
-    joint.forEach((p, j) => {
-      const next = at(joint, j + 1);
-      if (!atBend(p) || !atBend(next)) return;
-      const a = lift(plan(p));
-      const b = lift(plan(next));
-      lead(
-        [
-          a,
-          b,
-          [b[0], b[1], b[2] + flashingWidth],
-          [a[0], a[1], a[2] + flashingWidth],
-        ],
-        [x, y, 0],
-      );
-    });
+    upstand(joint, distance, [x, y], lift, lead);
     const apron = clipFace(joint, (p) => flashingWidth - distance(plan(p)));
     const previous = cuts.slice(0, i).map((cut) => ({
       ...cut,
@@ -210,6 +207,70 @@ function flashFacet(
         up,
       );
   });
+}
+
+/** The vertical flashing above the apron bend. */
+function upstand(
+  joint: Vec3[],
+  distance: (p: Vec2) => number,
+  [x, y]: Vec2,
+  lift: (p: Vec2) => Vec3,
+  lead: Sink,
+  top = Infinity,
+): void {
+  const atBend = (p: Vec3) =>
+    Math.abs(distance(plan(p)) - flashingClearance) < tiny;
+  joint.forEach((p, i) => {
+    const next = at(joint, i + 1);
+    if (!atBend(p) || !atBend(next)) return;
+    const a = lift(plan(p));
+    const b = lift(plan(next));
+    const cap = ([u, v, z]: Vec3): Vec3 => [
+      u,
+      v,
+      Math.min(top, z + flashingWidth),
+    ];
+    const da = a[2] + flashingWidth - top;
+    const db = b[2] + flashingWidth - top;
+    const t = da / (da - db);
+    const bend: Vec3[] =
+      da * db < 0
+        ? [[a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), top]]
+        : [];
+    lead([a, b, cap(b), ...bend, cap(a)], [x, y, 0]);
+  });
+}
+
+function flashPenetrations(
+  points: Vec3[],
+  penetrations: NonNullable<RoofPlacement["penetrations"]>,
+  lift: (p: Vec2) => Vec3,
+  lead: Sink,
+): void {
+  for (const { outline, bottom, top } of penetrations) {
+    for (const [i, a] of outline.entries()) {
+      const b = at(outline, i + 1);
+      const normal = outward(a, b);
+      const along = unit2([b[0] - a[0], b[1] - a[1]]);
+      const from = ([x, y]: Vec2, [u, v]: Vec2, [dx, dy]: Vec2) =>
+        (x - u) * dx + (y - v) * dy;
+      const distance = (p: Vec2) => from(p, a, normal);
+      let joint = clipFace(
+        points,
+        (p) => distance(plan(p)) - flashingClearance,
+      );
+      joint = clipFace(joint, (p) => from(plan(p), a, along));
+      joint = clipFace(joint, (p) => -from(plan(p), b, along));
+      joint = clipFace(joint, (p) => p[2] + thickness - bottom);
+      joint = clipFace(joint, (p) => top - lift(plan(p))[2]);
+      joint = clipFace(joint, (p) => flashingWidth - distance(plan(p)));
+      upstand(joint, distance, normal, lift, lead, top);
+      lead(
+        joint.map((p) => lift(plan(p))),
+        up,
+      );
+    }
+  }
 }
 
 /**
@@ -282,9 +343,11 @@ function covering(p: RoofPlacement, context: Context): void {
   const overhang = p.dimensions.overhang ?? 0;
   const eaves = eavesOf(p.facets);
   const cuts = wallCutsOf(p);
+  const penetrations = p.penetrations ?? [];
+  const cells = roofMasonry(p);
   // A common vertical lift keeps neighbouring facets joined while clearing the steepest face.
   const flashingLift =
-    cuts.length === 0
+    cuts.length === 0 && penetrations.length === 0
       ? 0
       : flashingClearance *
         Math.max(
@@ -317,7 +380,17 @@ function covering(p: RoofPlacement, context: Context): void {
       );
   }
   for (const facet of p.facets) {
-    cover(facet, eaves, overhang, name, context, cuts, flashingLift);
+    cover(
+      facet,
+      eaves,
+      overhang,
+      name,
+      context,
+      cuts,
+      flashingLift,
+      cells,
+      penetrations,
+    );
   }
 }
 

@@ -1068,10 +1068,12 @@ export function reserveWallFaces(
   const soffits = placements.flatMap((p) =>
     p.group === "roof" && "facets" in p ? roofSoffits(p) : [],
   );
+  const masses = new Set(context.bodies.plan.masses.map((mass) => mass.id));
   const obstructions = shell.pieces.flatMap((piece) => {
     if (
       piece.wallPart === undefined &&
-      (piece.part === "wall" || piece.part === "party")
+      (piece.part === "wall" || piece.part === "party") &&
+      !masses.has(piece.feature)
     )
       return [];
     const buffer = shell.buffers[piece.material];

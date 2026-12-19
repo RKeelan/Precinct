@@ -18,6 +18,7 @@ import type {
   PlacementBase,
   RailingPlacement,
   RoofPlacement,
+  RoofWallBody,
   ShaftPlacement,
   Side,
   SupportPlacement,
@@ -29,6 +30,7 @@ import type {
 import type { Layout as Bodies } from "../bodies/layout.ts";
 import { sliceAt } from "../bodies/layout.ts";
 import { type RoofCut, roofCuts } from "../bodies/roof-abutments.ts";
+import { fixtureEdge } from "../bodies/placement-checks.ts";
 import {
   across,
   covers,
@@ -73,7 +75,8 @@ import {
   sub,
 } from "../model/vector.ts";
 import { thicknessOf } from "../walls/extensions.ts";
-import type { PlanSpace } from "../walls/plan.ts";
+import { boxOf, boxesMeet } from "../walls/box.ts";
+import type { Plan, PlanSpace } from "../walls/plan.ts";
 import { heightAt } from "../walls/profiles.ts";
 import { planeHeight, type RoofSurface } from "../walls/roofs.ts";
 import type { Side as StretchSide, Stretch } from "../walls/types.ts";
@@ -103,12 +106,14 @@ import { stepsOf, windingOf } from "../model/newel.ts";
 import { outlinePoints, pathPoints } from "./facet.ts";
 import { cutsFloor, type PlanShaft } from "./floors.ts";
 import { type HoleFrame, profile } from "./holes.ts";
+import { needsCavityFacets } from "./cavity-geometry.ts";
 import { between } from "./walls.ts";
 import {
   eavesOf,
   facetPlane,
   overhangEdge,
   ROOF_COVER_HEIGHT,
+  roofWallBody,
 } from "./roof-geometry.ts";
 
 /** The 32-bit FNV-1a hash of a string's UTF-8 bytes. */
@@ -800,33 +805,16 @@ function fixturePlacement(
           ? markOf(context, fixture.in)
           : markAt(context, centre, foot, 1);
   } else {
-    const { bodies } = context;
-    const spot = spotOf(bodies, placing.on, placing.edge, placing.at);
-    const stretch = spot && bodies.walls.stretches[spot.stretch];
-    if (spot === undefined || stretch === undefined) {
+    const seat = fixtureEdge(context.bodies, context.placed, holder, fixture);
+    if (seat === undefined) {
       context.unbuilt(fixture.id, "a fixture that is not on a wall");
       return undefined;
     }
-    const wallSide = sideOf(spot, placing.face);
-    const out = across(stretch, spot.at, wallSide);
-    const { point } = stationAt(stretch.edge, spot.at);
-    foot =
-      fixture.base !== undefined
-        ? heightOut(holder.frame, fixture.base)
-        : (spot.space?.floor ?? footOf(stretch, spot.at));
-    const half = thicknessAt(stretch, spot.at, foot + 0.001) / 2;
-    const recess = context.placed.find(
-      (p) =>
-        p.opening.depth !== undefined &&
-        p.spot.stretch === spot.stretch &&
-        p.front === wallSide &&
-        Math.abs(p.spot.at - spot.at) <= p.opening.width / 2,
-    );
-    const back = half - (recess?.opening.depth ?? 0);
-    centre = add(point, scale(out, back + depth / 2));
+    const { face, out } = seat;
+    foot = seat.foot;
+    centre = add(seat.back, scale(out, depth / 2));
     const y = scale(out, -1);
     rotation = degreesOf([y[1], -y[0]]);
-    const face = add(point, scale(out, half));
     const z = heightBeside(context, face, foot, 1);
     side =
       fixture.in !== undefined
@@ -1178,6 +1166,14 @@ function ceilingPlacement(
   const side = markOf(context, space.id);
   const interior = context.bodies.interiors.get(space.id);
   const toHolder = (ring: Ring): Vec2[] => ring.map((p) => inHolder(holder, p));
+  const masonry = context.bodies.plan.masses
+    .filter((mass) => mass.mode === "additive" && boxesMeet(mass.box, plan.box))
+    .map((mass) => ({
+      outline: toHolder(outlinePoints(mass.outline, context.lod)),
+      bottom: heightIn(holder.frame, mass.bottom),
+      top: heightIn(holder.frame, mass.top),
+    }));
+  const cuts = masonry.length ? { masonry } : {};
   if (!ceiling.vault) {
     const { variant } = named(ceiling.kind);
     if (variant === undefined) return undefined;
@@ -1203,6 +1199,7 @@ function ceilingPlacement(
         side,
       ),
       kind: "flat",
+      ...cuts,
       outline,
       top: ceiling.top,
       // As the builder leaves them out of the ceiling: those that reach above it from below it.
@@ -1262,6 +1259,7 @@ function ceilingPlacement(
       side,
     ),
     kind,
+    ...cuts,
     outline,
     springing: ceiling.springing,
     top: ceiling.top,
@@ -1434,6 +1432,67 @@ function roofPlacements(
     facets: placedFacets,
     outline: outlineHolder,
   };
+  const solids = (items: RoofWallBody[]) =>
+    items.flatMap((solid): RoofWallBody[] => {
+      const bottom = heightIn(holder.frame, solid.bottom);
+      const top = heightIn(holder.frame, solid.top);
+      if (top <= bottom + SNAP) return [];
+      if (top <= low || bottom >= high + ROOF_COVER_HEIGHT) return [];
+      const ring = solid.outline.map((p) => inHolder(holder, p));
+      if (
+        [0, 1].some(
+          (axis) =>
+            ring.every(
+              (p) => (p[axis] as number) < (box.min[axis] as number),
+            ) ||
+            ring.every((p) => (p[axis] as number) > (box.max[axis] as number)),
+        )
+      )
+        return [];
+      const { run } = solid;
+      if (run === undefined) return [{ outline: ring, bottom, top }];
+      const start = inHolder(holder, run.start);
+      const localHeight = ({ at, z }: { at: number; z: number }) => ({
+        at,
+        z: heightIn(holder.frame, z),
+      });
+      return [
+        {
+          outline: ring,
+          bottom,
+          top,
+          run: {
+            start,
+            direction: sub(
+              inHolder(holder, add(run.start, run.direction)),
+              start,
+            ),
+            base: run.base.map(localHeight),
+            head: run.head.map(localHeight),
+          },
+        },
+      ];
+    });
+  const penetrations = solids(
+    context.bodies.plan.masses.map((mass) => ({
+      ...mass,
+      outline: outlinePoints(mass.outline, context.lod),
+    })),
+  );
+  if (penetrations.length) placement.penetrations = penetrations;
+  const wallBodies = solids(
+    context.bodies.pieces.flatMap((pieces) =>
+      pieces.map((piece) =>
+        roofWallBody(
+          piece,
+          context.bodies.walls.stretches[piece.body.stretch]?.edge,
+          context.lod,
+          heightOut(holder.frame, high + ROOF_COVER_HEIGHT),
+        ),
+      ),
+    ),
+  );
+  if (wallBodies.length) placement.wallBodies = wallBodies;
   if (cuts.length > 0)
     placement.abutments = cuts.map(
       ({ at, end, limitStart, limitEnd, clearance, flashing }) => ({
@@ -1570,6 +1629,44 @@ function belowAt(context: Context, p: Point, z: number): Side | null {
     }
   }
   return covered ? null : "outside";
+}
+
+/** Curved roof surfaces resolved to the same planes as the roof mesh. */
+export function cavityPlanOf(
+  context: Context,
+  plan = context.bodies.plan,
+): Plan {
+  if (!needsCavityFacets(plan)) return plan;
+  return {
+    ...plan,
+    roofs: plan.roofs.flatMap((surface): RoofSurface[] => {
+      if (surface.planes !== undefined) return [surface];
+      const roof = holderFor(context, surface.id).roofs.get(surface.id);
+      if (roof === undefined) return [surface];
+      return facetsOf(
+        context,
+        roof,
+        surface,
+        outlinePoints(surface.outline, context.lod),
+      ).flatMap(({ points }) => {
+        const plane = facetPlane(points);
+        if (plane === undefined) return [];
+        const outline = pathEdges(
+          points.map(([x, y]) => [x, y]),
+          true,
+        );
+        return [
+          {
+            id: surface.id,
+            outline,
+            box: boxOf(outline),
+            planes: [plane],
+            heightAt: (p: Point) => planeHeight(plane, p),
+          },
+        ];
+      });
+    }),
+  };
 }
 
 /** The facets of a roof's surface, in the plot's frame and z. */

@@ -2,8 +2,8 @@
  * What lies along a stretch, and on which side: the spaces with an edge on it, the spaces whose
  * outline contains it, and the masses and roofs beside or over it.
  *
- * A stretch is cut wherever an edge of a space, or of a roof's or mass's outline, meets it, so the
- * spaces, masses and roofs along it are the same all the way along, and are found at its middle.
+ * A stretch is cut where space and roof outlines meet it, and at mass edges where slab bearing
+ * can change. The surroundings that govern it are found at its middle.
  */
 
 import { type Edge, stationAt } from "../model/edges.ts";
@@ -47,7 +47,7 @@ export function lies(on: Placement, side: Side): boolean {
  * where it lies apart. An outline lies to the left of each of its edges.
  */
 export function placementOf(
-  outline: Edge[],
+  outline: readonly Edge[],
   box: Box,
   middle: Point,
   tangent: Point,

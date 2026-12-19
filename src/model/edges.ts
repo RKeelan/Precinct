@@ -178,7 +178,7 @@ export function withinSweep(arc: Arc, angle: number): boolean {
  * the edges along a direction.
  */
 export function extentAlong(
-  edges: Edge[],
+  edges: readonly Edge[],
   origin: Point,
   axis: Point,
 ): [min: number, max: number] {

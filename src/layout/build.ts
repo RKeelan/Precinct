@@ -34,13 +34,22 @@ import type { BuildingModel } from "../model/types.ts";
 import { triangulate } from "./arrangement.ts";
 import type { Lod } from "./facet.ts";
 import { layOut } from "./index.ts";
-import { clipFace, wallCutsOf } from "./roof-geometry.ts";
+import {
+  clipFace,
+  clearOfMasonry,
+  crossesMasonry,
+  penetrationCells,
+  type PlaneDistance,
+  roofMasonry,
+  wallCutsOf,
+} from "./roof-geometry.ts";
 import { lookInput, thrownMessage } from "./look-input.ts";
 import {
   type Dressing,
   makeDressings,
   validateDressing,
 } from "./wall-dressing.ts";
+import { cross, dot, sub } from "../mesh/vec3.ts";
 
 const white: [number, number, number] = [1, 1, 1];
 
@@ -258,6 +267,10 @@ class Builder {
 
   /** Has the look make a placement, or makes its fallback. */
   place(placement: Placement, lod: Lod): void {
+    const masonry =
+      placement.group === "ceiling"
+        ? (placement.masonry?.flatMap(penetrationCells) ?? [])
+        : [];
     const full =
       placement.variant === undefined
         ? placement.kind
@@ -275,7 +288,7 @@ class Builder {
           if (buffer.indices.length === 0) continue;
           const { start, count } = appendMesh(
             this.#target(material),
-            buffer,
+            clipMesh(buffer, masonry),
             placement.frame,
           );
           this.#add({
@@ -306,7 +319,7 @@ class Builder {
       if (buffer.indices.length === 0) continue;
       const { start, count } = appendMesh(
         this.#target(material),
-        buffer,
+        clipMesh(buffer, masonry),
         placement.frame,
       );
       this.#add({
@@ -347,6 +360,7 @@ class Builder {
       ["outside", outside],
     ];
     const cuts = isRoofSurface(placement) ? wallCutsOf(placement) : [];
+    const cells = isRoofSurface(placement) ? roofMasonry(placement) : [];
     for (const [side, set] of made) {
       for (const [material, buffer] of Object.entries(set)) {
         const message = bufferProblem(buffer, materials.includes(material));
@@ -359,6 +373,17 @@ class Builder {
           return {
             type: "invalid",
             message: `${side} buffer ${material}: crosses a roof's wall cut`,
+          };
+        }
+        if (
+          cells.length &&
+          [...roofTriangles(buffer)].some((triangle) =>
+            crossesMasonry(triangle, cells),
+          )
+        ) {
+          return {
+            type: "invalid",
+            message: `${side} buffer ${material}: crosses a roof's masonry penetration`,
           };
         }
       }
@@ -387,20 +412,80 @@ class Builder {
   }
 }
 
+/** Clips ceiling surfaces while retaining the look's interpolated vertex attributes. */
+function clipMesh(mesh: MeshArrays, cells: PlaneDistance[][]): MeshArrays {
+  if (!cells.length) return mesh;
+  const result: GrowableMesh = {
+    positions: Array.from(mesh.positions),
+    normals: Array.from(mesh.normals),
+    uvs: Array.from(mesh.uvs),
+    colours: Array.from(mesh.colours),
+    indices: [],
+  };
+  for (let i = 0; i < mesh.indices.length; i += 3) {
+    const indices = Array.from(
+      { length: 3 },
+      (_, j) => mesh.indices[i + j] as number,
+    );
+    const triangle = indices.map((j): Vec3 => [
+      mesh.positions[j * 3] as number,
+      mesh.positions[j * 3 + 1] as number,
+      mesh.positions[j * 3 + 2] as number,
+    ]);
+    const polygons = clearOfMasonry(triangle, cells);
+    if (polygons[0] === triangle) {
+      result.indices.push(...indices);
+      continue;
+    }
+    const [a, b, c] = triangle as [Vec3, Vec3, Vec3];
+    const u = sub(b, a);
+    const v = sub(c, a);
+    const n = cross(u, v);
+    const area = dot(n, n);
+    for (const polygon of polygons) {
+      const first = result.positions.length / 3;
+      for (const p of polygon) {
+        const offset = sub(p, a);
+        const y = dot(cross(offset, v), n) / area;
+        const z = dot(cross(u, offset), n) / area;
+        const weights = [1 - y - z, y, z];
+        const interpolate = (values: ArrayLike<number>, width: number) =>
+          Array.from({ length: width }, (_, k) =>
+            indices.reduce(
+              (sum, j, m) =>
+                sum +
+                (values[j * width + k] as number) * (weights[m] as number),
+              0,
+            ),
+          );
+        const normal = interpolate(mesh.normals, 3);
+        const length = Math.sqrt(
+          normal.reduce((sum, value) => sum + value * value, 0),
+        );
+        result.positions.push(...p);
+        result.normals.push(...normal.map((value) => value / length));
+        result.uvs.push(...interpolate(mesh.uvs, 2));
+        result.colours.push(...interpolate(mesh.colours, 3));
+      }
+      for (let j = 1; j + 1 < polygon.length; j++) {
+        const ab = sub(polygon[j] as Vec3, polygon[0] as Vec3);
+        const ac = sub(polygon[j + 1] as Vec3, polygon[0] as Vec3);
+        const twiceArea = cross(ab, ac);
+        if (dot(twiceArea, twiceArea) > 1e-20)
+          result.indices.push(first, first + j, first + j + 1);
+      }
+    }
+  }
+  return result;
+}
+
 /** Tests triangles, including ones that span a bounded cut with every vertex outside its run. */
 function crossesWallCut(
   buffer: MeshBuffer,
   { distance, limits }: ReturnType<typeof wallCutsOf>[number],
 ): boolean {
-  const point = (index: number): Vec3 => [
-    buffer.positions[index * 3] as number,
-    buffer.positions[index * 3 + 1] as number,
-    buffer.positions[index * 3 + 2] as number,
-  ];
   const crosses = ([x, y]: Vec3) => distance([x, y]) < -1e-6;
-  if (limits.length === 0) return buffer.indices.some((i) => crosses(point(i)));
-  for (let i = 0; i < buffer.indices.length; i += 3) {
-    const triangle = buffer.indices.slice(i, i + 3).map(point);
+  for (const triangle of roofTriangles(buffer)) {
     if (!triangle.some(crosses)) continue;
     const withinRun = limits.reduce(
       (face, { signed }) => clipFace(face, ([x, y]) => signed([x, y]) - 1e-6),
@@ -409,6 +494,17 @@ function crossesWallCut(
     if (withinRun.some(crosses)) return true;
   }
   return false;
+}
+
+function* roofTriangles(buffer: MeshBuffer): Generator<Vec3[]> {
+  for (let i = 0; i < buffer.indices.length; i += 3)
+    yield buffer.indices
+      .slice(i, i + 3)
+      .map((index): Vec3 => [
+        buffer.positions[index * 3] as number,
+        buffer.positions[index * 3 + 1] as number,
+        buffer.positions[index * 3 + 2] as number,
+      ]);
 }
 
 function bufferProblem(
@@ -512,6 +608,7 @@ export function fallback(
     return result;
   if (placement.group === "ceiling" && placement.kind === "flat") return result;
   if (isRoofSurface(placement)) {
+    const cells = roofMasonry(placement);
     for (const facet of placement.facets) {
       const triangles = triangulate(facet.points.map((p) => [p[0], p[1]]));
       const under = facet.below === null ? undefined : createMeshBuffer();
@@ -520,8 +617,11 @@ export function fallback(
           (k) => facet.points[triangles[i + k] as number] as Vec3,
         );
         if (!(areaOf(corners) > 1e-12)) continue;
-        side.poly(corners, uv, white, [0, 0, 1]);
-        under?.poly(corners, uv, white, [0, 0, -1]);
+        for (const face of clearOfMasonry(corners, cells)) {
+          if (!(areaOf(face) > 1e-12)) continue;
+          side.poly(face, uv, white, [0, 0, 1]);
+          under?.poly(face, uv, white, [0, 0, -1]);
+        }
       }
       if (under !== undefined && facet.below !== null)
         result.push([facet.below, under]);

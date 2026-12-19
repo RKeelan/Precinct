@@ -403,7 +403,7 @@ A space's clear interior is its outline less half the thickness of whatever stan
 
 A newel stair, a wall passage or a chamber in a wall is a space with `"inWall": true`. Its clear interior may overlap walls, and is cut out of every wall it overlaps. It is tested for overlap against the clear interiors of other spaces and not their outlines, so a passage may lie in the wall between two rooms.
 
-A space of any kind may overlap a [mass](#masses), and is cut out of it.
+A space of any kind may overlap a subtractive [mass](#masses), and is cut out of it.
 
 Where masonry bounds such a space, its edges are `"open"`: the wall or mass it is cut from stands round it, and the edge adds no wall of its own. An edge that stands clear of the masonry states a wall in the usual way.
 
@@ -711,13 +711,16 @@ A mass is solid masonry that is too thick to be a wall: a podium, the body of a 
 
 - `outline` (required): the mass's outline. Unlike a space's, it is the face of the masonry.
 - `bottom`, `top` (required): the heights it stands between.
+- `mode`: `"subtractive"` (the default) or `"additive"`.
 - `construction`: the construction kind of its faces. The default is `masonry`.
 
-Only spaces and openings are cut from a mass. A space that overlaps a mass is cut out of it, with its floor, its ceiling or vault, and any openings on its edges. Nothing else changes a mass's shape.
+A space that overlaps a subtractive mass is cut out of it, with its floor, its ceiling or vault, and any openings on its edges. An additive mass stands in the spaces it overlaps, as with a chimney breast or a freestanding pier. Their floors, ceilings and wall faces end at the mass. Openings are cut through masses of either mode.
 
-A mass may overlap the body of a wall. The two are joined as one solid, and no face is made where one lies within the other. An opening in the wall there is cut on through the mass, square to the edge, to where the masonry ends, as [on an open edge](#spaces-within-walls). The distance between the two faces it reaches is the wall's thickness at the opening.
+A mass may overlap the body of a wall. The two are joined as one solid, and no face is made where one lies within the other. An opening in the wall there is cut on through the mass, square to the edge, to where the masonry ends, as [on an open edge](#spaces-within-walls). The distance between the two faces it reaches is the wall's thickness at the opening. The builder requires one parallel masonry face at each end of the cut across the width and height of the opening.
 
-A level with `"solid": true` is a podium. Under every space that belongs to the level, the builder makes a mass from the level's `from`, or from the ground without it, up to the space's floor. The mass's outline is the space's, grown by half the thickness of whatever stands on each edge. A space on a lower level that lies inside the podium is cut from it, as from any mass.
+Where a mass rises through a roof, the roof covering stops at the mass's faces and flashes the joint. The upstand ends at or below the top of the masonry.
+
+A level with `"solid": true` is a podium. Under every space that belongs to the level, the builder makes a subtractive mass from the level's `from`, or from the ground without it, up to the space's floor. The mass's outline is the space's, grown by half the thickness of whatever stands on each edge. A space on a lower level that lies inside the podium is cut from it.
 
 A bridge is a building made of masses and spaces: a mass for its body, from the river bed to the deck; a space under each arch, cut from the body, with a `barrel` vault and open ends; a mass for each pier and cutwater; and a space with no ceiling for the deck, with low walls on its edges for parapets.
 
@@ -923,7 +926,7 @@ A fixture is a kind placed in a space, on a wall or on a roof: an altar, a heart
 A fixture is placed in one of three ways:
 
 - By `position`, the centre of its footprint, with `rotation`, the direction its front faces, which defaults to 0. It stands on the floor at that position, or on the roof named by `roof`, unless `base` gives the height of its foot.
-- By `on`, `edge` and a [position along the edge](#positions-along-an-edge), with `face` and `base`. It stands against that face of the wall, or against the back of a recess there, with its front away from the wall. `base` defaults to the floor of the space named by `on`.
+- By `on`, `edge` and a [position along the edge](#positions-along-an-edge), with `face` and `base`. It stands against the exposed face of the masonry there, or against the back of a recess in that face, with its front away from the wall. `base` defaults to the floor of the space named by `on`.
 - By `path`, for a fixture that runs along a line: a channel, a gutter, a barrier. `base` gives the height of its foot.
 
 A fixture's dimensions are `width`, across its front; `depth`, from front to back; and `height`. A round fixture has `diameter` in place of `width` and `depth`. A fixture on a path has `width` and `height`, and no `depth`; any other fixture with a `width` has a `depth`. Its bounds are that box or cylinder, standing on its foot. For a fixture standing on a named roof without an explicit `base`, `height` is measured from the roof at the centre of the footprint, and the bounds extend below that point where the roof slopes down beneath the footprint.
