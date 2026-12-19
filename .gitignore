@@ -4,6 +4,9 @@ dist/
 *.tsbuildinfo
 coverage/
 
+# Test scratch directories
+.render-test-*/
+
 # Logs
 *.log
 
