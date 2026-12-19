@@ -189,6 +189,8 @@ The command opens the viewer page in a headless Chromium, Chrome or Edge. The br
 
 A plan of a level is a horizontal section of the plot at a fixed height above the level, drawn as SVG. It shows the spaces the section passes through, with their names; the walls, junction fills and masses it cuts; the openings it passes through, marked by what fills them; and the stairs that serve the level. A straight wall whose top or base varies along its length, as under a gable, is drawn only where it stands at the section's height.
 
+A plan cuts the opening's reveals at the section height and draws the filling as a straight line where that section crosses the filling profile. On a curved wall the filling inset is measured square to the front chord. A small padlock at the centre of the filling line marks a lock. Hovering over it in a browser shows “Locked” and the opening's name or identifier.
+
 A plan is drawn from the building model and the bodies of its walls, without the layout or a look, so any file that validates can be drawn, including one with features the layout does not build yet. `precinct plan` writes one file for each level of the plot, of each building and of each wing.
 
 ## Light

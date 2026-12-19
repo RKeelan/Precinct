@@ -59,7 +59,13 @@ import {
   markBeyondVertical,
 } from "./context.ts";
 import { edgePoints, outlinePoints } from "./facet.ts";
-import { type HoleFrame, holePoint } from "./holes.ts";
+import {
+  type HoleFrame,
+  holePoint,
+  type Reveal,
+  revealsOf,
+  revealTriangles,
+} from "./holes.ts";
 import type { Mapping, Owner, Shell } from "./shell.ts";
 import { constructionAt } from "../walls/construction.ts";
 import { unsupportedUnderside } from "../walls/slabs.ts";
@@ -1360,22 +1366,13 @@ function makeReveals(shell: Shell, frame: HoleFrame): void {
   const top = wallTopAt(frame);
   const open = (p: Point, q: Point) =>
     frame.origin[2] + Math.min(p[1], q[1]) >= top - 1e-6;
-  const lining = (
-    from: Ring,
-    fromY: number,
-    to: Ring,
-    toY: number,
-    side: Side,
-  ) => {
+  const lining = (reveal: Reveal, side: Side) => {
+    const { from, fromY, toY } = reveal;
     if (toY - fromY <= 1e-9) return;
     const n = from.length;
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;
       if (open(from[i] as Point, from[j] as Point)) continue;
-      const a = holePoint(frame, from[i] as Point, fromY);
-      const b = holePoint(frame, from[j] as Point, fromY);
-      const c = holePoint(frame, to[j] as Point, toY);
-      const d = holePoint(frame, to[i] as Point, toY);
       // Towards the hole's axis: to the left of the profile's edge, seen from the front.
       const p = from[i] as Point;
       const q = from[j] as Point;
@@ -1393,10 +1390,10 @@ function makeReveals(shell: Shell, frame: HoleFrame): void {
             : i === 1 || j === 0
               ? "reveal"
               : "head";
-      for (const triangle of [
-        [a, b, c],
-        [a, c, d],
-      ] as [Vec3, Vec3, Vec3][]) {
+      for (const local of revealTriangles(reveal, i)) {
+        const triangle = local.map(([x, y, z]) =>
+          holePoint(frame, [x, z], y),
+        ) as [Vec3, Vec3, Vec3];
         const own = newell(triangle);
         const length = Math.hypot(own[0], own[1], own[2]);
         if (!(length > 1e-12)) continue;
@@ -1420,9 +1417,10 @@ function makeReveals(shell: Shell, frame: HoleFrame): void {
       }
     }
   };
-  const { front, filling, back, inset, depth } = frame;
+  const { front, depth } = frame;
+  const [near, far] = revealsOf(frame);
   if (!frame.through) {
-    lining(front, 0, front, depth, frame.frontMark);
+    lining(near, frame.frontMark);
     const indices = triangulate(front);
     const points = front.map((p) => holePoint(frame, p, depth));
     const triangles: [Vec3, Vec3, Vec3][] = [];
@@ -1448,14 +1446,8 @@ function makeReveals(shell: Shell, frame: HoleFrame): void {
     frame.frontMark === "outside" || frame.backMark === "outside"
       ? "outside"
       : "inside";
-  lining(front, 0, filling, inset, filled ? frame.frontMark : either);
-  lining(
-    filling,
-    inset,
-    back ?? filling,
-    depth,
-    filled ? frame.backMark : either,
-  );
+  lining(near, filled ? frame.frontMark : either);
+  if (far !== undefined) lining(far, filled ? frame.backMark : either);
 }
 
 /** The top of the wall a hole is cut through, at the hole. */

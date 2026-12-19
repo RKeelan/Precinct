@@ -36,7 +36,7 @@ import type * as File from "../format/building.ts";
 import type { Finding } from "../findings.ts";
 import { round } from "./divisions.ts";
 import { circleEdge, type Edge, pathEdges } from "./edges.ts";
-import { baseKind } from "./holders.ts";
+import { baseKind, openingFillingKind } from "./holders.ts";
 import { LEAST_GOING, leastGoing, TURN_CLIMB, windingOf } from "./newel.ts";
 import { pointer, valueAt } from "./pointer.ts";
 import { allHolders, isBuilt } from "./queries.ts";
@@ -256,6 +256,13 @@ function checkOpening(
       written,
       `${opening.path}/entrance`,
       "an entrance cannot be a recess",
+    );
+  }
+  if (opening.lock && openingFillingKind(opening) === undefined) {
+    report(
+      written,
+      `${opening.path}/lock`,
+      "a lock needs a filling across the opening",
     );
   }
   const thickness = statedThickness(holder, opening);
