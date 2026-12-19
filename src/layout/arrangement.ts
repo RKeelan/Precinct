@@ -101,7 +101,13 @@ export function triangulate(outer: Point[], holes: Point[][] = []): number[] {
     starts.push(start);
     start += hole.length;
   }
-  const indices = earcut(points.flat(), starts);
+  // Earcut uses exact comparisons for ordering and orientation. Feed it a nanometre
+  // grid so round-off in the input cannot decide between nearly coincident vertices.
+  // The resulting indices still refer to the original, unrounded points.
+  const indices = earcut(
+    points.flat().map((value) => Math.round(value * 1e9)),
+    starts,
+  );
   for (let i = 0; i + 2 < indices.length; i += 3) {
     const [a, b, c] = [0, 1, 2].map(
       (k) => points[indices[i + k] as number] as Point,
@@ -422,7 +428,9 @@ export function arrange(segments: [Point, Point][]): Face[] {
     if (a > 1e-14) outers.push({ ring, area: a, holes: [] });
     else if (a < -1e-14) inners.push(ring);
   }
-  outers.sort((x, y) => x.area - y.area);
+  // Equal-area cells and triangles retain their traversal order within round-off.
+  const areaRank = (area: number) => Math.round(area * 1e10);
+  outers.sort((x, y) => areaRank(x.area) - areaRank(y.area));
   for (const ring of inners) {
     const [a, b] = ring as [Point, Point, ...Point[]];
     const middle: Point = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
@@ -454,8 +462,9 @@ export function arrange(segments: [Point, Point][]): Face[] {
       const size = ringArea(t);
       if (!(size > 1e-14)) continue;
       triangles.push(t);
-      if (size > best) {
-        best = size;
+      const rank = areaRank(size);
+      if (rank > best) {
+        best = rank;
         sample = [
           (t[0][0] + t[1][0] + t[2][0]) / 3,
           (t[0][1] + t[1][1] + t[2][1]) / 3,

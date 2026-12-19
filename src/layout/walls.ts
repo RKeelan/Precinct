@@ -35,6 +35,7 @@ import {
 } from "../model/vector.ts";
 import {
   pointBeside,
+  boundaryStations,
   arrange,
   inRing,
   type Ring,
@@ -50,7 +51,11 @@ import {
   buildingFor,
   beyondVertical,
   type Context,
+  hasFloor,
+  heightBeside,
   heightsOfChange,
+  massAt,
+  massCutAt,
   regionRings,
   beyondBoundary,
   markBeyondBoundary,
@@ -70,6 +75,12 @@ import {
 import type { Mapping, Owner, Shell } from "./shell.ts";
 import { constructionAt } from "../walls/construction.ts";
 import { unsupportedUnderside } from "../walls/slabs.ts";
+import { sliceAt, topOf } from "../bodies/layout.ts";
+import { topAt } from "../bodies/interiors.ts";
+import { cutsMass, type PlanSpace } from "../walls/plan.ts";
+import { boxesMeet } from "../walls/box.ts";
+import { planeHeight } from "../walls/roofs.ts";
+import { cavityRoofLimits, cavityRoofRings } from "./cavity-geometry.ts";
 
 /** Texture coordinates by the two axes that lie most nearly in a face. */
 export function mappingFor(normal: Vec3): Mapping {
@@ -84,6 +95,8 @@ export function mappingFor(normal: Vec3): Mapping {
 
 /** What a face of a solid belongs to, before its mark is known. */
 interface Maker {
+  mass?: true;
+  cut?: PlanSpace;
   facingSpace?: string;
   body?: Body;
   facet?: CurvedFacet;
@@ -865,6 +878,50 @@ export function makeWalls(
         gathered.level(fill.top).up.push({ ring, maker });
     }
   }
+  for (const mass of bodies.plan.masses) {
+    const ring = outlinePoints(mass.outline, context.lod);
+    const maker: Maker = {
+      buffer: `construction:${mass.construction}`,
+      feature: mass.id,
+      mass: true,
+    };
+    for (const [i, a] of ring.entries()) {
+      gathered.side(
+        a,
+        ring[(i + 1) % ring.length] as Point,
+        constant(mass.bottom, mass.top),
+        maker,
+      );
+    }
+    gathered.level(mass.bottom).down.push({ ring, maker });
+    gathered.level(mass.top).up.push({ ring, maker });
+  }
+  for (const space of bodies.plan.spaces) {
+    const masses = bodies.plan.masses.filter(
+      (mass) =>
+        cutsMass(space, mass) &&
+        mass.top > space.floor &&
+        boxesMeet(mass.box, space.box),
+    );
+    if (!masses.length) continue;
+    const highest = Math.max(...masses.map((mass) => mass.top));
+    const ceiling = space.space.ceiling;
+    const liningTop =
+      typeof ceiling === "object" && ceiling.vault
+        ? ceiling.springing + space.datum
+        : highest;
+    for (const slice of bodies.interiors.get(space.id)?.slices ?? []) {
+      const ring = outlinePoints(slice.outline, context.lod);
+      for (const [i, a] of ring.entries()) {
+        gathered.side(
+          ring[(i + 1) % ring.length] as Point,
+          a,
+          constant(slice.base, Math.min(topOf(slice), liningTop)),
+          { feature: space.id, buffer: "construction:masonry", cut: space },
+        );
+      }
+    }
+  }
   // The sides of the earth stand on the plot's outline, from the earth's bottom to the ground, and
   // are divided with the walls' faces that lie in the same planes.
   const bottom = context.bottom;
@@ -1113,13 +1170,64 @@ function writePlane(
   // Below the ground, it divides at the plot's outline, where the earth gives way to the open air.
   if (zMin < -1e-6) divide(context.plot, Math.min(zMax, 0));
   // A side of the earth divides where masonry passes through it, at the masonry's sides and foot.
-  if (plane.faces.some((f) => f.maker.part === "earth")) {
+  const massPlane = plane.faces.some((f) => f.maker.mass || f.maker.cut);
+  const plan = context.cavityPlan;
+  const roofed = plan.spaces.filter((s) => s.space.ceiling === "roof");
+  if (massPlane && roofed.length) {
+    const a = onPlane(plane, uMin);
+    const limits = new Set(roofed.flatMap((s) => cavityRoofLimits(plan, s)));
+    for (const roof of plan.roofs) {
+      const ring = outlinePoints(roof.outline, context.lod);
+      const width = uMax - uMin;
+      const cuts = [
+        0,
+        ...boundaryStations(a, plane.direction, [ring]).filter(
+          (u) => u > 0 && u < width,
+        ),
+        width,
+      ].sort((a, b) => a - b);
+      for (let i = 1; i < cuts.length; i++) {
+        const u = uMin + (cuts[i - 1] as number);
+        const v = uMin + (cuts[i] as number);
+        if (
+          v - u <= 1e-7 ||
+          !holdsAt(context, roof.outline, onPlane(plane, (u + v) / 2))
+        )
+          continue;
+        divide(ring);
+        for (const surface of roof.planes ?? []) {
+          const za = planeHeight(surface, onPlane(plane, u));
+          const zb = planeHeight(surface, onPlane(plane, v));
+          for (const height of limits) {
+            if ((height - za) * (height - zb) >= 0) continue;
+            const at = u + ((v - u) * (height - za)) / (zb - za);
+            segments.push([
+              [at, zMin],
+              [at, zMax],
+            ]);
+          }
+          if (Math.max(za, zb) < zMin || Math.min(za, zb) > zMax) continue;
+          segments.push([
+            [u, za],
+            [v, zb],
+          ]);
+        }
+      }
+    }
+  }
+  if (massPlane || plane.faces.some((f) => f.maker.part === "earth")) {
     const { pieces, fills } = context.bodies;
     for (const piece of pieces.flat()) {
-      if (divide(outlinePoints(piece.outline, context.lod))) across(piece.base);
+      if (divide(outlinePoints(piece.outline, context.lod)) || massPlane) {
+        across(piece.base);
+        if (massPlane) across(piece.top);
+      }
     }
     for (const fill of fills) {
-      if (divide(outlinePoints(fill.outline, context.lod))) across(fill.base);
+      if (divide(outlinePoints(fill.outline, context.lod)) || massPlane) {
+        across(fill.base);
+        if (massPlane) across(fill.top ?? Infinity);
+      }
     }
   }
   const visible: VisibleFace[] = [];
@@ -1130,7 +1238,62 @@ function writePlane(
     // sample near one end of a narrow face, such as a short facet of a curved wall, would probe
     // past that end, into whatever meets the face there.
     const u = middleAcross(face.triangles, face.sample);
-    const holding = plane.faces.filter((f) => inRing(face.sample, f.ring));
+    const at = onPlane(plane, u);
+    const backing = (facing: number) =>
+      pointBeside(at, scale(l, -facing), regionRings(context, z));
+    const holding = plane.faces.flatMap((f) => {
+      if (!inRing(face.sample, f.ring)) return [];
+      const { cut } = f.maker;
+      if (cut === undefined) {
+        if (!context.bodies.plan.masses.length || f.maker.part === "earth")
+          return [f];
+        const p = backing(f.facing);
+        const carved = f.maker.mass
+          ? massAt(context, p, z, at) === undefined
+          : massCutAt(context, p, z, undefined, at) !== undefined;
+        return carved ? [] : [f];
+      }
+      const p = backing(f.facing);
+      if (z >= topAt(plan, cut, at)) return [];
+      const mass = massAt(context, p, z, at);
+      const wall =
+        cut.space.inWall && mass === undefined
+          ? context.bodies.pieces
+              .flat()
+              .find(
+                (piece) =>
+                  piece.base < z &&
+                  z < piece.top &&
+                  inRing(p, outlinePoints(piece.outline, context.lod)),
+              )
+          : undefined;
+      if (wall !== undefined)
+        return [
+          {
+            ...f,
+            maker: {
+              feature: wall.body.name,
+              buffer: `construction:${wall.body.construction}`,
+            },
+          },
+        ];
+      return mass === undefined
+        ? z < 0 &&
+          inRing(p, context.plot) &&
+          beyondBoundary(context, at, scale(l, -f.facing), z).is === "hidden"
+          ? [{ ...f, maker: { feature: cut.id, buffer: "earth" } }]
+          : []
+        : [
+            {
+              ...f,
+              maker: {
+                feature: mass.id,
+                buffer: `construction:${mass.construction}`,
+                mass: true as const,
+              },
+            },
+          ];
+    });
     // A face of masonry stands for the side of the earth that lies in it.
     const first = holding.find((f) => f.maker.part !== "earth") ?? holding[0];
     if (first === undefined) continue;
@@ -1143,7 +1306,6 @@ function writePlane(
       continue;
     }
     const normal: Point = [l[0] * first.facing, l[1] * first.facing];
-    const at = onPlane(plane, u);
     const to3 = (p: Point): Vec3 => {
       const q = onPlane(plane, p[0]);
       return [q[0], q[1], p[1]];
@@ -1155,7 +1317,15 @@ function writePlane(
       writeEarth(context, shell, first.maker, at, normal, z, triangles);
       continue;
     }
-    const mark = markBeyondBoundary(context, at, normal, z, at);
+    const mark = markBeyondBoundary(
+      context,
+      at,
+      normal,
+      z,
+      at,
+      undefined,
+      massPlane ? at : undefined,
+    );
     if (mark === undefined) continue;
     const n3: Vec3 = [normal[0], normal[1], 0];
     const owner: Owner = {
@@ -1255,6 +1425,18 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
   const rings = [...level.up, ...level.down].map((f) => f.ring);
   rings.push(...level.open);
   const { plan } = context.bodies;
+  const atMass = plan.masses.some(
+    (m) => m.bottom <= z + 1e-6 && z <= m.top + 1e-6,
+  );
+  if (atMass) {
+    rings.push(...regionRings(context, z, true));
+    for (const mass of plan.masses) {
+      if (mass.bottom <= z + 1e-6 && z <= mass.top + 1e-6)
+        rings.push(
+          ...cavityRoofRings(context.cavityPlan, mass.box, z, context.lod),
+        );
+    }
+  }
   // Where a slab steps at a support, a wall cap can be exposed on just one side.
   if (level.up.length > 0) {
     for (const lower of plan.spaces) {
@@ -1289,28 +1471,44 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
   }
   for (const face of arrange(segments)) {
     const p = face.sample;
-    const up = level.up.find((f) => inRing(p, f.ring));
-    const down = level.down.find((f) => inRing(p, f.ring));
+    const visible = (f: LevelFace, inward: 1 | -1) =>
+      inRing(p, f.ring) &&
+      (!f.maker.mass ||
+        massAt(context, p, heightBeside(context, p, z, inward)) !== undefined);
+    const up = level.up.find((f) => visible(f, -1));
+    const down = level.down.find((f) => visible(f, 1));
     if ((up === undefined) === (down === undefined)) continue;
     if (up !== undefined && level.open.some((r) => inRing(p, r))) continue;
     let side: Side;
     let maker: Maker;
     if (up !== undefined) {
-      if (beyondVertical(context, p, z, 1).is === "hidden") continue;
-      side = "outside";
+      const above = beyondVertical(context, p, z, 1);
+      if (above.is === "hidden") continue;
+      if (
+        (up.maker.mass ||
+          (atMass && massAt(context, p, heightBeside(context, p, z, -1)))) &&
+        plan.spaces.some((s) => {
+          const slice = sliceAt(context.bodies.interiors.get(s.id), z + 1e-5);
+          return (
+            !s.ofPlot &&
+            hasFloor(s) &&
+            Math.abs(s.floor - z) <= 1e-6 &&
+            slice !== undefined &&
+            holdsAt(context, slice.outline, p)
+          );
+        })
+      )
+        continue;
+      side = up.maker.mass && above.is === "space" ? above.side : "outside";
       maker = up.maker;
     } else {
       maker = (down as LevelFace).maker;
-      const resting =
-        plan.spaces.some(
-          (s) =>
-            s.ceilingTop !== undefined &&
-            Math.abs(s.ceilingTop - z) <= 1e-6 &&
-            holdsAt(context, s.outline, p),
-        ) ||
-        plan.masses.some(
-          (m) => Math.abs(m.top - z) <= 1e-6 && holdsAt(context, m.outline, p),
-        );
+      const resting = plan.spaces.some(
+        (s) =>
+          s.ceilingTop !== undefined &&
+          Math.abs(s.ceilingTop - z) <= 1e-6 &&
+          holdsAt(context, s.outline, p),
+      );
       if (resting) continue;
       const mark = markBeyondVertical(context, p, z, -1);
       if (mark === undefined) continue;

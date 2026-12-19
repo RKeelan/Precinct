@@ -63,6 +63,22 @@ describe("parseBuilding", () => {
     expect(parseBuilding(house).ok).toBe(true);
   });
 
+  test("rejects an unknown mass mode", () => {
+    const input = changedHouse((file) => {
+      file.plot.masses = {
+        pier: {
+          outline: { rect: [1, 1, 1, 1] },
+          bottom: 0,
+          top: 2,
+          mode: "solid",
+        },
+      };
+    });
+    expect(findingsOf(input)).toContainEqual(
+      expect.objectContaining({ path: "/plot/masses/pier/mode" }),
+    );
+  });
+
   test("ignores a byte order mark", () => {
     expect(
       parseBuilding(String.fromCharCode(0xfeff) + JSON.stringify(house)).ok,

@@ -40,12 +40,19 @@ export interface PlanSpace {
 }
 
 export interface PlanMass {
-  id: Id;
-  mass: Mass;
-  outline: Edge[];
-  box: Box;
-  bottom: number;
-  top: number;
+  readonly id: Id;
+  readonly path: string;
+  readonly construction: Mass["construction"];
+  readonly outline: readonly Edge[];
+  readonly box: Box;
+  readonly bottom: number;
+  readonly top: number;
+  readonly mode: Mass["mode"];
+}
+
+/** Whether the mass gives way to this space's clear interior. */
+export function cutsMass(space: PlanSpace, mass: PlanMass): boolean {
+  return !space.ofPlot && mass.mode === "subtractive";
 }
 
 export interface PlanWall {
@@ -106,7 +113,9 @@ export function planOf(model: BuildingModel): Plan {
       const outline = toPlot(mass.outline.edges);
       masses.push({
         id: mass.id,
-        mass,
+        path: mass.path,
+        construction: mass.construction,
+        mode: mass.mode,
         outline,
         box: boxOf(outline),
         bottom: mass.bottom + datum,

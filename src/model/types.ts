@@ -326,6 +326,7 @@ export interface Mass extends Feature {
   outline: Outline;
   bottom: number;
   top: number;
+  mode: File.MassMode;
   construction: File.ConstructionKind;
 }
 

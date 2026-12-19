@@ -398,11 +398,14 @@ export interface WallParapet {
   side: "left" | "right" | "both";
 }
 
+export type MassMode = "subtractive" | "additive";
+
 export interface Mass {
   name?: string;
   outline: Outline;
   bottom: Height;
   top: Height;
+  mode?: MassMode;
   construction?: ConstructionKind;
 }
 

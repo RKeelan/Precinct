@@ -683,6 +683,10 @@
         "outline": { "$ref": "#/$defs/outline" },
         "bottom": { "$ref": "#/$defs/height" },
         "top": { "$ref": "#/$defs/height" },
+        "mode": {
+          "enum": ["subtractive", "additive"],
+          "default": "subtractive"
+        },
         "construction": { "$ref": "#/$defs/constructionKind" }
       }
     },

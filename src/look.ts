@@ -310,6 +310,8 @@ export interface FlatCeilingPlacement extends PlacementBase {
   top: number;
   /** The outlines in plan of the shafts that pass through the ceiling. */
   holes: Vec2[][];
+  /** Additive masonry volumes in the placement frame. */
+  masonry?: RoofPenetration[];
 }
 
 export interface VaultPlacement extends PlacementBase {
@@ -319,6 +321,8 @@ export interface VaultPlacement extends PlacementBase {
   outline: Vec2[];
   springing: number;
   top: number;
+  /** Additive masonry volumes in the placement frame. */
+  masonry?: RoofPenetration[];
   /** The direction of a barrel vault's axis, in degrees. */
   axis?: number;
   /** The edges of `outline` that make up a half-dome's open side. */
@@ -347,7 +351,28 @@ export interface RoofPlacement extends PlacementBase {
     /** Endpoints of the exposed joint, excluding ends closed by side walls. */
     flashing: [Vec2, Vec2];
   }[];
+  /** Vertical masonry penetrations in the placement frame. */
+  penetrations?: RoofPenetration[];
+  /** Wall bodies that the covering and its overhang must clear. */
+  wallBodies?: RoofWallBody[];
   apex?: Vec3;
+}
+
+export interface RoofPenetration {
+  /** The anticlockwise perimeter of the masonry in plan. */
+  outline: Vec2[];
+  bottom: number;
+  top: number;
+}
+
+export interface RoofWallBody extends RoofPenetration {
+  /** The wall's base and head at stations along a straight centreline. */
+  run?: {
+    start: Vec2;
+    direction: Vec2;
+    base: { at: number; z: number }[];
+    head: { at: number; z: number }[];
+  };
 }
 
 /** One planar polygon of a roof's surface. */

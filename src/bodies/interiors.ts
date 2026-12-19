@@ -23,12 +23,43 @@ import { coincide, TOLERANCE } from "../model/tolerance.ts";
 import type { Id } from "../model/types.ts";
 import { cross, dot, type Point, scale, sub } from "../model/vector.ts";
 import { holds } from "../walls/box.ts";
-import type { Plan, PlanSpace } from "../walls/plan.ts";
+import {
+  cutsMass,
+  type Plan,
+  type PlanMass,
+  type PlanSpace,
+} from "../walls/plan.ts";
 import { highest, lowest } from "../walls/profiles.ts";
 import type { Walls } from "../walls/types.ts";
 import { type EndFaces, join } from "./join.ts";
 import { thicknessOf } from "../walls/extensions.ts";
 import type { ClearInterior, InteriorSlice } from "./types.ts";
+import { sliceAt } from "./layout.ts";
+
+/** The clear interior that removes masonry at this point and height. */
+export function cavityAt(
+  plan: Plan,
+  interiors: ReadonlyMap<Id, ClearInterior>,
+  p: Point,
+  z: number,
+  mass?: PlanMass,
+  contains: (outline: readonly Edge[], p: Point) => boolean = (
+    outline,
+    point,
+  ) => placePoint(point, outline) === "inside",
+  heightPoint = p,
+): PlanSpace | undefined {
+  return plan.spaces.find((space) => {
+    if (!(mass === undefined ? space.space.inWall : cutsMass(space, mass)))
+      return false;
+    const slice = sliceAt(interiors.get(space.id), z);
+    return (
+      slice !== undefined &&
+      contains(slice.outline, p) &&
+      z < topAt(plan, space, heightPoint)
+    );
+  });
+}
 
 /** One length of a space's outline that runs along one stretch. */
 interface Length {
@@ -60,7 +91,7 @@ export function lengthsBySpace(walls: Walls): Map<Id, Map<number, Length[]>> {
 }
 
 /** The lengths of a space's outline in order, each whole edge where no stretch runs along it. */
-function lengthsOf(
+export function lengthsOf(
   space: PlanSpace,
   byEdge: Map<number, Length[]> | undefined,
 ): Length[] {
@@ -127,7 +158,7 @@ export function highestTop(plan: Plan, space: PlanSpace): number {
 }
 
 /** The thickness that stands on a stretch through a range of heights: the greatest there. */
-function thicknessIn(
+export function thicknessIn(
   walls: Walls,
   stretch: number,
   base: number,
@@ -150,6 +181,32 @@ function thicknessIn(
 
 /** The outline less half each thickness, the faces meeting at each corner by the junction rule. */
 export function inset(lengths: Length[], halves: number[]): Edge[] {
+  // Mitre the continuous face before introducing stations where it does not change thickness.
+  // Otherwise a short length can end inside the mitre of a corner on the same face.
+  const runs: Length[] = [];
+  const widths: number[] = [];
+  for (const [i, length] of lengths.entries()) {
+    const previous = runs.at(-1);
+    const half = halves[i] ?? 0;
+    if (
+      previous &&
+      Math.abs((widths.at(-1) ?? 0) - half) < 1e-9 &&
+      coincide(previous.edge.end, length.edge.start) &&
+      inLine(previous.edge, length.edge)
+    ) {
+      runs[runs.length - 1] = {
+        ...previous,
+        edge: segment(previous.edge.start, length.edge.end),
+      };
+    } else {
+      runs.push(length);
+      widths.push(half);
+    }
+  }
+  return insetRuns(runs, widths);
+}
+
+function insetRuns(lengths: Length[], halves: number[]): Edge[] {
   const faces = lengths.map((l, k) => offsetEdge(l.edge, halves[k] ?? 0));
   const n = lengths.length;
   const starts = faces.map(() => 0);
@@ -217,12 +274,6 @@ function tidied(edges: Edge[]): Edge[] {
   ) {
     closed.push(segment(last.end, first.start));
   }
-  const inLine = (a: Edge, b: Edge) =>
-    a.shape === "segment" &&
-    b.shape === "segment" &&
-    Math.abs(cross(sub(a.end, a.start), sub(b.end, b.start))) <=
-      1e-9 * a.length * b.length &&
-    dot(sub(a.end, a.start), sub(b.end, b.start)) > 0;
   const merged: Edge[] = [];
   for (const edge of closed) {
     const previous = merged[merged.length - 1];
@@ -244,6 +295,16 @@ function tidied(edges: Edge[]): Edge[] {
     merged[0] = segment(tail.start, head.end);
   }
   return merged;
+}
+
+function inLine(a: Edge, b: Edge): boolean {
+  return (
+    a.shape === "segment" &&
+    b.shape === "segment" &&
+    Math.abs(cross(sub(a.end, a.start), sub(b.end, b.start))) <=
+      1e-9 * a.length * b.length &&
+    dot(sub(a.end, a.start), sub(b.end, b.start)) > 0
+  );
 }
 
 /** The clear interior of a space. */

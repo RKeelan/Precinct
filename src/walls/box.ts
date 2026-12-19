@@ -11,7 +11,7 @@ export interface Box {
   max: Point;
 }
 
-export function boxOf(edges: Edge[]): Box {
+export function boxOf(edges: readonly Edge[]): Box {
   const [minX, maxX] = extentAlong(edges, [0, 0], [1, 0]);
   const [minY, maxY] = extentAlong(edges, [0, 0], [0, 1]);
   return { min: [minX, minY], max: [maxX, maxY] };
@@ -38,6 +38,6 @@ export function inBox(box: Box, p: Point): boolean {
 }
 
 /** Whether a point lies within an outline, on its edges or inside it. */
-export function holds(outline: Edge[], box: Box, p: Point): boolean {
+export function holds(outline: readonly Edge[], box: Box, p: Point): boolean {
   return inBox(box, p) && placePoint(p, outline) !== "outside";
 }

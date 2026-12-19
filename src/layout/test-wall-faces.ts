@@ -2,6 +2,7 @@ import type { Layout, Look, Model, Vec3, WallFace } from "../look.ts";
 import plain from "../looks/plain/index.ts";
 import type { BuildingModel } from "../model/types.ts";
 import { exactJsonDigest } from "../test-golden.ts";
+import { checkMesh, checkPieces } from "../mesh/data.ts";
 import { checkOrder, sourceOf } from "./test-order.ts";
 import { inRing, ringArea, ringSegments } from "./arrangement.ts";
 import { buildLayout } from "./build.ts";
@@ -12,6 +13,7 @@ import { checkCoverage, randomOf } from "./test-coverage.ts";
 import { checkReliefIntersections, faceFrame } from "./test-intersections.ts";
 import { baselineUpdateHint, shellDigest } from "./test-shell-baselines.ts";
 import { rectangle } from "./wall-faces.ts";
+import { checkMassIsolation, checkRoofMasonry } from "./test-masonry.ts";
 
 const tolerance = 2e-5;
 const checked = new WeakMap<BuildingModel, Set<Lod>>();
@@ -35,7 +37,17 @@ export function layOutAsFarAsBuilt(
   const levels = checked.get(model) ?? new Set<Lod>();
   if (compareOrdinary) checkOrdinaryShell(model, result.layout);
   if (!levels.has(lod)) {
+    const problems = [
+      ...checkPieces(result.layout),
+      ...Object.values(result.layout.buffers).flatMap((buffer) =>
+        checkMesh(buffer),
+      ),
+    ];
+    if (problems.length > 0)
+      throw new Error(`${model.id} (${lod}): ${JSON.stringify(problems)}`);
     checkWallFaces(result.layout, model.id);
+    checkRoofMasonry(model, result.layout, result.unbuilt);
+    if (lod === "full") checkMassIsolation(model);
     checkOrder(model, lod, result);
     checkDressings(result.layout, model.id, 1409);
     levels.add(lod);

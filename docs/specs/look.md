@@ -559,6 +559,7 @@ A ceiling kind is made in its holder's frame.
 - `open`: the edges of `outline` with nothing standing on them between `springing` and `top`. Each has `edge`, its number, and `side`, the mark of what lies beyond it.
 - `oculus`: the polygon of the hole at the crown.
 - `holes`: for `flat`, the outline in plan of each shaft that passes through the ceiling. The builder leaves them out of the ceiling, and the kind keeps out of them.
+- `masonry`: additive masses that may meet the ceiling, each with an anticlockwise `outline` in plan and `bottom` and `top` heights in the placement frame. The builder removes the parts of the ceiling kind's mesh within these volumes.
 
 The bounds of a vault are the clear interior from `springing` to `top`. The builder makes the walls round that volume and the slab or mass over it. The kind makes the underside, which meets the walls and spans the whole clear interior, and a face over each edge in `open`, from the underside up to `top`. Together these close the volume above the underside.
 
@@ -613,6 +614,7 @@ A roof kind is made in its holder's frame.
     - `below`: the mark of what its underside faces, or `null` where nothing is open to the underside.
 - `outline`: the roof's outline, as a polygon in plan, trimmed to its abutment faces.
 - `abutments`: where present, the wall cuts in plan, each with `start` and `end` points. `limitStart` and `limitEnd` mark ends where the straight roof side continues beyond the cut. `flashing` gives the two endpoints of the exposed joint in the direction of the cut, excluding ends closed by side walls. `clearance` is the guaranteed height of solid wall above the roof surface along that exposed joint, in metres.
+- `penetrations` and `wallBodies`: masonry volumes the covering must clear, each with an anticlockwise `outline` in plan and `bottom` and `top` heights. A wall body with a `run` also has `base` and `head` height profiles measured along the centreline from its `start` in its `direction`. The roof kind flashes the vertical joints along `penetrations`.
 - `apex`: the apex, as a `Vec3`, for a roof that has one.
 
 The height of the eaves is that of the facet's points. The builder uses the roof's eaves height for a slope that has no height of its own. `dimensions.overhang` defaults to 0. The placement's bounds include the extension of the facets along the eaves, including their drop below the eaves.

@@ -90,7 +90,7 @@ function primitive(glb: Glb, material: string): Json {
   return mesh.primitives[0];
 }
 
-test("GLB goldens ignore near-zero normal round-off and retain geometry", async () => {
+test("GLB goldens ignore normal round-off and detect position and index changes", async () => {
   const bytes = await writeGltf(hall());
   const expected = glbDigest(bytes);
   const { json, bin } = parseGlb(bytes);
@@ -105,7 +105,7 @@ test("GLB goldens ignore near-zero normal round-off and retain geometry", async 
   view.setFloat32(component, -4e-16, true);
   expect(glbDigest(bytes)).toBe(expected);
   expect(view.getFloat32(component, true)).toBe(Math.fround(-4e-16));
-  view.setFloat32(component, 1e-5, true);
+  view.setFloat32(component, 2e-5, true);
   expect(glbDigest(bytes)).not.toBe(expected);
   view.setFloat32(component, 0, true);
 
@@ -118,6 +118,34 @@ test("GLB goldens ignore near-zero normal round-off and retain geometry", async 
   const index = offset(indices);
   view.setUint16(index, view.getUint16(index, true) + 1, true);
   expect(glbDigest(bytes)).not.toBe(expected);
+});
+
+test("GLB goldens survive one float32 ULP per coordinate and detect a removed triangle", async () => {
+  const model = hall();
+  const expected = glbDigest(await writeGltf(model));
+  for (const { positions } of Object.values(model.buffers)) {
+    const bits = new Uint32Array(
+      positions.buffer,
+      positions.byteOffset,
+      positions.length,
+    );
+    for (let i = 0; i < bits.length; i++) bits[i] = (bits[i] as number) + 1;
+  }
+  expect(glbDigest(await writeGltf(model))).toBe(expected);
+
+  const roof = model.pieces.find(({ part }) => part === "roof") as Piece;
+  const tile = model.buffers.tile as MeshData;
+  const shortened = {
+    ...model,
+    pieces: model.pieces.map((p) =>
+      p === roof ? { ...p, count: p.count - 3 } : p,
+    ),
+    buffers: {
+      ...model.buffers,
+      tile: { ...tile, indices: tile.indices.slice(0, -3) },
+    },
+  };
+  expect(glbDigest(await writeGltf(shortened))).not.toBe(expected);
 });
 
 function piece(

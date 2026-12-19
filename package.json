@@ -39,6 +39,7 @@
   "scripts": {
     "baselines": "bun scripts/update-shell-baselines.ts",
     "generate": "bun scripts/generate-validators.ts",
+    "golden:pieces": "bun scripts/golden-pieces.ts",
     "build": "bun scripts/build.ts",
     "check": "bun run generate && bun check --no-script && bun check --no-script -p packages/viewer",
     "prepack": "bun run build",

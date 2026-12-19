@@ -44,6 +44,8 @@ import {
   hasFloor,
   holdsAt,
   markOf,
+  massAt,
+  massCutAt,
   solidAt,
   slabBearing,
   slabSupportRings,
@@ -239,7 +241,15 @@ function writeFloor(
 ): void {
   const areas = areasOf(space, context.lod);
   const side = markOf(context, space.id);
-  const boundaries = [...rings, ...areas.map((a) => a.ring)];
+  const heights = [space.floor, ...areas.map((area) => area.floor)];
+  const masses = context.bodies.plan.masses.filter((mass) =>
+    heights.some((z) => mass.bottom <= z && z < mass.top),
+  );
+  const boundaries = [
+    ...rings,
+    ...areas.map((a) => a.ring),
+    ...masses.map((mass) => outlinePoints(mass.outline, context.lod)),
+  ];
   const segments = ringSegments(boundaries);
   const vertices: Point[] = [];
   for (const face of arrange(segments)) {
@@ -247,6 +257,14 @@ function writeFloor(
     if (!keep(face.sample)) continue;
     const area = areaAt(areas, face.sample);
     const height = area?.floor ?? space.floor;
+    if (
+      massAt(
+        context,
+        face.sample,
+        heightBeside(context, face.sample, height, 1),
+      )
+    )
+      continue;
     const feature = area?.area.id ?? base.feature;
     visit?.({
       space: space.id,
@@ -366,10 +384,24 @@ export function makeFloors(
             s.ring.some((p) => inRing(p, ring)),
         );
         for (const face of arrange(
-          ringSegments([ring, ...through.map((s) => s.ring)]),
+          ringSegments([
+            ring,
+            ...through.map((s) => s.ring),
+            ...plan.masses
+              .filter((mass) => mass.bottom < top && top <= mass.top)
+              .map((mass) => outlinePoints(mass.outline, context.lod)),
+          ]),
         )) {
           if (!inRing(face.sample, ring)) continue;
           if (through.some((s) => inRing(face.sample, s.ring))) continue;
+          if (
+            massAt(
+              context,
+              face.sample,
+              heightBeside(context, face.sample, top, -1),
+            )
+          )
+            continue;
           writeFlat(
             shell,
             { buffer: "ceiling", feature: space.id, part: "ceiling", side },
@@ -594,7 +626,7 @@ function makeUnderside(
     if (meets(r)) rings.push(r);
   }
   for (const mass of plan.masses) {
-    if (mass.top > space.floor + 1e-6 || mass.top < lowest - 1e-6) continue;
+    if (!spans(mass.bottom, mass.top)) continue;
     const r = outlinePoints(mass.outline, lod);
     if (meets(r)) rings.push(r);
   }
@@ -852,11 +884,9 @@ export function makeGround(
       removed.push(outlinePoints(fill.outline, lod));
     }
   }
-  for (const mass of plan.masses) {
-    if (through(mass.bottom, mass.top)) {
-      removed.push(outlinePoints(mass.outline, lod));
-    }
-  }
+  const masses = plan.masses
+    .filter((mass) => through(mass.bottom, mass.top))
+    .map((mass) => ({ mass, ring: outlinePoints(mass.outline, lod) }));
   for (const space of plan.spaces) {
     if (space.ofPlot && Math.abs(space.floor) > 1e-6) {
       context.unbuilt(
@@ -876,11 +906,21 @@ export function makeGround(
       const ring = outlinePoints(slice?.outline ?? space.outline, lod);
       return { space, ring, size: Math.abs(ringArea(ring)) };
     });
-  const holes = groundShafts(context, shell, shafts, removed);
+  const covered = (p: Point) =>
+    removed.some((r) => inRing(p, r)) ||
+    masses.some(
+      ({ mass, ring }) =>
+        inRing(p, ring) &&
+        massCutAt(
+          context,
+          p,
+          heightBeside(context, p, 0, mass.top > 0 ? 1 : -1),
+          mass,
+        ) === undefined,
+    );
+  const holes = groundShafts(context, shell, shafts, covered);
   const inPlot = (p: Point) =>
-    inRing(p, plot) &&
-    !removed.some((r) => inRing(p, r)) &&
-    !holes.some((r) => inRing(p, r));
+    inRing(p, plot) && !covered(p) && !holes.some((r) => inRing(p, r));
   const carrierOf = (p: Point) => {
     let best: (typeof carried)[number] | undefined;
     for (const c of carried) {
@@ -901,7 +941,13 @@ export function makeGround(
     feature: model.id,
     part: "ground",
   };
-  const rings = [plot, ...removed, ...holes, ...carried.map((c) => c.ring)];
+  const rings = [
+    plot,
+    ...removed,
+    ...masses.map(({ ring }) => ring),
+    ...holes,
+    ...carried.map((c) => c.ring),
+  ];
   for (const face of arrange(ringSegments(rings))) {
     if (!inPlot(face.sample) || carrierOf(face.sample) !== undefined) continue;
     writeFlat(
@@ -949,7 +995,7 @@ function groundShafts(
   context: Context,
   shell: Shell,
   shafts: PlanShaft[],
-  removed: Ring[],
+  covered: (p: Point) => boolean,
 ): Ring[] {
   const { plan } = context.bodies;
   const holes: Ring[] = [];
@@ -963,7 +1009,7 @@ function groundShafts(
       [0, 0],
     );
     // Where a building's floor is cut instead, the ground is not met.
-    if (removed.some((r) => inRing(centre, r))) continue;
+    if (covered(centre)) continue;
     const below = plan.spaces
       .filter(
         (s) =>

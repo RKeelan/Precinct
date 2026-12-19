@@ -12,10 +12,19 @@
  */
 
 import { layoutOf } from "../bodies/derive.ts";
+import { topAt } from "../bodies/interiors.ts";
+import { arrange, inRing, ringSegments } from "../layout/arrangement.ts";
+import { outlinePoints } from "../layout/facet.ts";
+import {
+  cavityRoofRings,
+  needsCavityFacets,
+} from "../layout/cavity-geometry.ts";
+import { contextOf } from "../layout/context.ts";
+import { cavityPlanOf } from "../layout/placements.ts";
+import type { Vec3 } from "../look.ts";
 import type { Layout } from "../bodies/layout.ts";
 import { sliceAt, topOf } from "../bodies/layout.ts";
 import { type Placed, placeAll } from "../bodies/opening-checks.ts";
-import { arrange, inRing } from "../layout/arrangement.ts";
 import {
   holePoint,
   holeShape,
@@ -24,18 +33,19 @@ import {
   revealsOf,
   revealTriangles,
 } from "../layout/holes.ts";
-import type { Vec3 } from "../look.ts";
 import { type Edge, segment, stationAt } from "../model/edges.ts";
 import { edgeToPlot } from "../model/frames.ts";
 import { openingFillingKind } from "../model/holders.ts";
 import { allHolders, heightToPlot, toPlot } from "../model/queries.ts";
 import type { BuildingModel, Holder, Level, Stair } from "../model/types.ts";
+import { overlap } from "../model/region.ts";
 import { add, dot, left, type Point, scale, sub } from "../model/vector.ts";
 import { heightAt, type Knot } from "../walls/profiles.ts";
-import { coincide } from "../model/tolerance.ts";
+import { coincide, TOLERANCE } from "../model/tolerance.ts";
 import type { BodyPiece } from "../bodies/outlines.ts";
-import { boxOf, holds } from "../walls/box.ts";
+import { boxOf, boxesMeet, holds } from "../walls/box.ts";
 import { deriveWalls } from "../walls/derive.ts";
+import { cutsMass } from "../walls/plan.ts";
 
 /** The height above a level at which its plan cuts the building. */
 export const CUT = 1.2;
@@ -78,7 +88,10 @@ export interface LevelPlan {
  */
 export function drawPlans(model: BuildingModel): LevelPlan[] {
   const walls = deriveWalls(model).walls;
-  const { layout } = layoutOf(model, walls, () => {});
+  const derived = layoutOf(model, walls, () => {}).layout;
+  const layout = needsCavityFacets(derived.plan)
+    ? { ...derived, plan: cavityPlanOf(contextOf(model, "full"), derived.plan) }
+    : derived;
   const placed = placeAll(layout);
   const plotEdges = model.plot.outline.edges.map((e) =>
     edgeToPlot(model.plot.frame, e),
@@ -131,9 +144,8 @@ interface Section {
 
 /**
  * The parts of a section, as SVG elements, or nothing where the section passes through nothing.
- * Masses are drawn over spaces and walls over masses, and spaces within walls over both, since
- * such a space is cut from the walls and masses it overlaps. The bodies and fills are drawn as one
- * path, so that where they meet no seam shows.
+ * Masses are drawn over rooms, with the interiors of their cuts masked out. Passages are
+ * drawn over walls, with standing masses masked out. Wall bodies and fills share one path.
  */
 function section(
   layout: Layout,
@@ -143,9 +155,10 @@ function section(
 ): Section | undefined {
   const at = (range: { base: number; top?: number }) =>
     range.base <= z && z < topOf(range);
-  const masses = layout.plan.masses
-    .filter((m) => m.bottom <= z && z < m.top)
-    .map((m) => m.outline);
+  const massBodies = layout.plan.masses.filter(
+    (m) => m.bottom <= z && z < m.top,
+  );
+  const masses = massBodies.map((m) => m.outline);
   const rooms = layout.plan.spaces.flatMap((space) => {
     const slice = sliceAt(layout.interiors.get(space.id), z);
     if (slice === undefined || space.floor > z) return [];
@@ -153,6 +166,7 @@ function section(
     return [
       {
         name: space.space.name ?? space.id,
+        space,
         outline: slice.outline,
         inWall: space.space.inWall,
         area: (max[0] - min[0]) * (max[1] - min[1]),
@@ -173,6 +187,42 @@ function section(
   const solids = [...masses, ...walls];
   const room = (r: { outline: Edge[] }) =>
     `<path d="${view.path(r.outline)}" fill="${ROOM}" stroke="${LINE}" stroke-width="0.5"/>`;
+  const masked = (id: string, path: string, outlines: (readonly Edge[])[]) =>
+    outlines.length === 0
+      ? path
+      : `<mask id="${id}"><rect width="100%" height="100%" fill="white"/>${outlines.map((o) => `<path d="${view.path(o)}" fill="black"/>`).join("")}</mask><g mask="url(#${id})">${path}</g>`;
+  const roomSection = (
+    r: (typeof rooms)[number],
+    boundary: { outline: readonly Edge[]; box: ReturnType<typeof boxOf> },
+  ) => {
+    if (r.space.space.ceiling !== "roof")
+      return z < topAt(layout.plan, r.space, r.space.box.min)
+        ? [r.outline]
+        : [];
+    const room = outlinePoints(r.outline, "full");
+    const solid = outlinePoints(boundary.outline, "full");
+    const above = layout.plan.spaces
+      .filter(
+        (s) =>
+          !s.ofPlot &&
+          s.floor > r.space.floor + TOLERANCE &&
+          boxesMeet(s.box, r.space.box),
+      )
+      .map((s) => outlinePoints(s.outline, "full"));
+    const roof = cavityRoofRings(layout.plan, boundary.box, z, "full", r.space);
+    const segments = ringSegments([room, solid, ...above, ...roof]);
+    return arrange(segments).flatMap(({ sample, triangles }) =>
+      inRing(sample, room) &&
+      inRing(sample, solid) &&
+      z < topAt(layout.plan, r.space, sample)
+        ? triangles.map(closed)
+        : [],
+    );
+  };
+  const meets = (
+    r: (typeof rooms)[number],
+    mass: (typeof massBodies)[number],
+  ) => boxesMeet(r.space.box, mass.box) && overlap(r.outline, mass.outline);
   const labels = rooms.map(({ name, outline }) => {
     // An outline that holds the whole room, such as a yard round a building or the mass a stair
     // is cut from, does not stand in the way of its name.
@@ -186,12 +236,34 @@ function section(
   return {
     rooms: [
       ...rooms.filter((r) => !r.inWall).map(room),
-      ...masses.map(
-        (m) =>
-          `<path d="${view.path(m)}" fill="${MASS}" stroke="${WALL}" stroke-width="0.5"/>`,
+      ...massBodies.map((mass, i) =>
+        masked(
+          `mass-cut-${i}`,
+          `<path d="${view.path(mass.outline)}" fill="${MASS}" stroke="${WALL}" stroke-width="0.5"/>`,
+          rooms
+            .filter((r) => cutsMass(r.space, mass) && meets(r, mass))
+            .flatMap((r) => roomSection(r, mass)),
+        ),
       ),
     ],
-    passages: rooms.filter((r) => r.inWall).map(room),
+    passages: rooms
+      .filter((r) => r.inWall)
+      .map((r, i) =>
+        masked(
+          `passage-cut-${i}`,
+          r.space.space.ceiling === "roof"
+            ? `<path d="${roomSection(r, {
+                outline: r.outline,
+                box: r.space.box,
+              })
+                .map((o) => view.path(o))
+                .join(" ")}" fill="${ROOM}"/>`
+            : room(r),
+          massBodies
+            .filter((m) => !cutsMass(r.space, m) && meets(r, m))
+            .map((m) => m.outline),
+        ),
+      ),
     walls:
       walls.length === 0
         ? []
@@ -295,7 +367,10 @@ function closed(points: Point[]): Edge[] {
  * clear of every other outline, the one furthest from any that does not. Where there is none, the
  * middle of the outline's box.
  */
-function labelPoint(outline: Edge[], others: Edge[][]): Point {
+function labelPoint(
+  outline: Edge[],
+  others: readonly (readonly Edge[])[],
+): Point {
   const box = boxOf(outline);
   const middle = scale(add(box.min, box.max), 0.5);
   const boxes = others.map((o) => ({ outline: o, box: boxOf(o) }));
@@ -336,7 +411,7 @@ function labelPoint(outline: Edge[], others: Edge[][]): Point {
 }
 
 /** Whether an outline holds every corner of another. */
-function holdsAll(outer: Edge[], inner: Edge[]): boolean {
+function holdsAll(outer: readonly Edge[], inner: readonly Edge[]): boolean {
   const box = boxOf(outer);
   return inner.every((e) => holds(outer, box, e.start));
 }
@@ -655,7 +730,7 @@ export class View {
   }
 
   /** The SVG path of a list of edges, closed where `closed` is true. */
-  path(edges: Edge[], closed = true): string {
+  path(edges: readonly Edge[], closed = true): string {
     const first = edges[0];
     if (first === undefined) return "";
     const parts = [`M ${this.point(first.start).join(",")}`];

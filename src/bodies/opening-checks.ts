@@ -41,6 +41,7 @@ import {
   across,
   covers,
   masonryAt,
+  masonryFace,
   masonryReach,
   opposite,
   sideOf,
@@ -67,6 +68,8 @@ export interface Placed {
   /** Whether it is cut from masonry on an open edge, rather than through a wall on its edge. */
   masonry: boolean;
   thickness: number;
+  /** Signed extent across a straight wall, measured to the left of its centreline. */
+  extent?: readonly [right: number, left: number];
   centre: Point;
 }
 
@@ -94,11 +97,18 @@ export function placeAll(layout: Layout): Placed[] {
       const z = sill + Math.min(opening.height / 2, 0.01);
       const masonry = band === undefined;
       const out = across(stretch, spot.at, opposite(spot.near));
-      const thickness = masonry
+      const wallThickness = masonry
         ? masonryReach(layout, centre, out, z)
         : band === undefined
           ? 0
           : thicknessOf(band);
+      const halfWall = wallThickness / 2;
+      const reach = (side: Side) =>
+        masonry
+          ? halfWall
+          : masonryFace(layout, stretch, spot.at, side, z, halfWall);
+      const right = reach("right");
+      const left = reach("left");
       placed.push({
         opening,
         holder,
@@ -110,7 +120,9 @@ export function placeAll(layout: Layout): Placed[] {
         high,
         front: sideOf(spot, opening.face),
         masonry,
-        thickness,
+        thickness: right + left,
+        extent:
+          right === halfWall && left === halfWall ? undefined : [-right, left],
         centre,
       });
     }
@@ -118,8 +130,16 @@ export function placeAll(layout: Layout): Placed[] {
   return placed;
 }
 
+/** Distance from the centreline to the opening's front, towards its front side. */
+export function openingFace(p: Placed): number {
+  if (p.masonry) return p.front === p.spot.near ? 0 : p.thickness;
+  return p.front === "left"
+    ? (p.extent?.[1] ?? p.thickness / 2)
+    : -(p.extent?.[0] ?? -p.thickness / 2);
+}
+
 /** The foot of the walls on a stretch at a distance along it: the lowest base of what stands there. */
-function footOf(stretch: Stretch, at: number): number {
+export function footOf(stretch: Stretch, at: number): number {
   const bases = stretch.bands
     .filter((b) => b.stands.is !== "open")
     .map((b) => heightAt(b.base, at));
@@ -136,10 +156,11 @@ function cutOutline(p: Placed) {
   // Offsets across the stretch, to its left. Where the cut opens on a face, it runs on a little
   // past it, so that a wall built against that face in front of the hole meets it.
   const [from, to] = depths(p);
-  const half = p.thickness / 2;
+  const half = p.extent?.[1] ?? p.thickness / 2;
+  const right = p.extent?.[0] ?? -half;
   const high = from <= TOLERANCE ? half + BEYOND : half - from - TOLERANCE;
   const low =
-    to >= p.thickness - TOLERANCE ? -half - BEYOND : half - to + TOLERANCE;
+    to >= p.thickness - TOLERANCE ? right - BEYOND : half - to + TOLERANCE;
   const centre = (o: number) => add(p.centre, scale(across, o));
   return pathEdges(
     [

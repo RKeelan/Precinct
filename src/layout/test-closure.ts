@@ -43,10 +43,14 @@ export function trianglesOf(
   return triangles;
 }
 
-/** The edges that the faces do not close, to within `tolerance`. */
+/**
+ * The edges that the faces do not close, to within `tolerance`.
+ * The predicate selects edges to report. Every edge can contribute to closing a selected edge.
+ */
 export function openEdges(
   triangles: { corners: [Vec3, Vec3, Vec3]; piece: Piece }[],
   tolerance = 1e-4,
+  check: (edge: OpenEdge) => boolean = () => true,
 ): OpenEdge[] {
   const edges: OpenEdge[] = [];
   for (const { corners, piece } of triangles) {
@@ -72,6 +76,7 @@ export function openEdges(
   const open: OpenEdge[] = [];
   for (let i = 0; i < edges.length; i++) {
     const edge = edges[i] as OpenEdge;
+    if (!check(edge)) continue;
     const box = boxes[i] as number[];
     const d: Vec3 = [
       edge.b[0] - edge.a[0],
@@ -134,10 +139,11 @@ export function openEdges(
 export function shellGaps(
   built: { buffers: Record<string, MeshData>; pieces: readonly Piece[] },
   tolerance = 1e-4,
+  check?: (edge: OpenEdge) => boolean,
 ): OpenEdge[] {
   const triangles = trianglesOf(
     built.buffers,
     built.pieces.filter((p) => p.part !== "roof"),
   );
-  return openEdges(triangles, tolerance);
+  return openEdges(triangles, tolerance, check);
 }

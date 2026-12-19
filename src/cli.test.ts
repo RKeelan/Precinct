@@ -685,7 +685,7 @@ describe("precinct build", () => {
       join(scratch, "church"),
     );
     expect(stderr).toStartWith("The layout does not build these yet:");
-    expect(stderr).toContain("stair-turret: a mass");
+    expect(stderr).toContain("stair-door-foot: a hole in a curved wall");
     expect(code).toBe(1);
   });
 
@@ -836,7 +836,7 @@ describe("main", () => {
     );
     expect(err).toHaveLength(1);
     expect(err[0]).toStartWith("The layout does not build these yet:");
-    expect(err[0]).toContain("stair-turret: a mass");
+    expect(err[0]).toContain("stair-door-foot: a hole in a curved wall");
     expect(code).toBe(1);
     expect(await Bun.file(join(folder, "parish-church.glb")).exists()).toBe(
       false,
