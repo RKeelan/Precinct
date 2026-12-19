@@ -220,6 +220,22 @@ export function holePoint(frame: HoleShape, p: Vec2, y: number): Vec3 {
   return [plan[0], plan[1], frame.origin[2] + p[1]];
 }
 
+/** The profiles removed from the wall faces, with each face's direction around the wall. */
+export function holeFaces(
+  shape: HoleShape,
+): { points: Vec3[]; along: Point }[] {
+  const { front, back, depth, x } = shape;
+  const faces = [
+    { points: front.map((p) => holePoint(shape, p, 0)), along: x },
+  ];
+  if (back !== undefined)
+    faces.push({
+      points: back.map((p) => holePoint(shape, p, depth)),
+      along: scale(x, -1),
+    });
+  return faces;
+}
+
 export interface Reveal {
   from: Vec2[];
   to: Vec2[];

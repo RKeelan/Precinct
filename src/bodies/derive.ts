@@ -18,6 +18,8 @@ import type { Layout } from "./layout.ts";
 import { checkOpenings, cutOf, placeAll } from "./opening-checks.ts";
 import { bodyPieces } from "./outlines.ts";
 import { checkCourses, checkFootprints } from "./placement-checks.ts";
+import { allHolders } from "../model/queries.ts";
+import { roofCuts } from "./roof-abutments.ts";
 import { checkInteriorsClear, checkSpaceOverlaps } from "./space-checks.ts";
 import type { Bodies } from "./types.ts";
 import { checkBodyOverlaps, checkSpans } from "./wall-checks.ts";
@@ -63,6 +65,16 @@ export function deriveBodies(
   checkBodyOverlaps(layout);
   checkSpans(layout, spanless);
   const placed = all("opening") ? placeAll(layout) : [];
+  const surfaces = new Map(
+    layout.plan.roofs.map((surface) => [surface.id, surface]),
+  );
+  for (const holder of allHolders(model)) {
+    for (const roof of holder.roofs.values()) {
+      const surface = surfaces.get(roof.id);
+      if (surface && roof.abutments !== undefined)
+        roofCuts(layout, roof, surface, placed);
+    }
+  }
   if (all("opening")) {
     checkOpenings(layout, placed, all("support"));
     checkEntrances(layout, placed);

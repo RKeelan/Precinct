@@ -337,6 +337,16 @@ export interface RoofPlacement extends PlacementBase {
   facets: Facet[];
   /** The roof's outline, in plan. */
   outline: Vec2[];
+  /** Wall joints and their guaranteed height of solid backing above the roof surface. */
+  abutments?: {
+    start: Vec2;
+    end: Vec2;
+    limitStart: boolean;
+    limitEnd: boolean;
+    clearance: number;
+    /** Endpoints of the exposed joint, excluding ends closed by side walls. */
+    flashing: [Vec2, Vec2];
+  }[];
   apex?: Vec3;
 }
 
@@ -351,7 +361,15 @@ export interface Facet {
 }
 
 export type FacetEdge =
-  "eaves" | "verge" | "ridge" | "hip" | "valley" | "seam" | "wall" | "cut";
+  | "eaves"
+  | "verge"
+  | "ridge"
+  | "hip"
+  | "valley"
+  | "seam"
+  | "wall"
+  | "wall-return"
+  | "cut";
 
 export interface DormerPlacement extends PlacementBase {
   group: "roof";

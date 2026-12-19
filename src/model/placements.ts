@@ -683,6 +683,9 @@ function resolveDormer(
   if (roof.slopes !== undefined && roof.slopes[dormer.edge] === null) {
     scope.report("/edge", `edge ${dormer.edge} of the roof has no slope`);
   }
+  if (roof.abutments?.includes(dormer.edge)) {
+    scope.report("/edge", `edge ${dormer.edge} abuts a wall`);
+  }
   const places = placeAlong(scope, owner, dormer.edge, dormer);
   if (places === undefined || scope.failed) return [];
   const edgeLength = roof.outline.edges[dormer.edge]?.length ?? 0;

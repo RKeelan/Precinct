@@ -353,7 +353,7 @@ The builder makes the following parts of the shell, using the materials and wall
 
 The earth is the solid of the ground beneath the plot. Its sides stand on the plot's outline, from its bottom up to the ground, and face out of the plot. Its bottom is flat, faces down, covers the whole outline, and lies 1 m below the lowest of the feet of walls and junction fills, the bottoms of masses, the undersides of floor slabs and the floors that lie below the ground, or 1 m below the ground where nothing lies below it. The earth gives way to the masonry and the spaces in it, and the builder makes no face between the earth and the masonry or floor slabs it touches. A side of the earth runs across a floor slab that reaches the outline, and gives way to masonry that lies on the outline or passes through it. Beyond the outline is the open air, so a face or foot of masonry on the outline or beyond it shows, except across a space's open edge on the outline below the ground. There the earth closes the space, and the side of the earth across the edge has a second face, back to back with it, towards the space. The earth, with the masonry and slabs it touches, is therefore a closed solid.
 
-The builder also fixes every surface that kinds meet. It finds the surface of each roof and cuts it where roofs overlap and where a wall rises through one. It cuts the volume a vault takes up out of whatever lies over the space.
+The builder also fixes every surface that kinds meet. It finds the surface of each roof and cuts it where roofs overlap and at stated wall abutments. It cuts the volume a vault takes up out of whatever lies over the space.
 
 Before a look sees it, the builder turns every curve into straight segments: the outline of a round space, a curved wall, the head of a hole, a cone or a dome. The shell and the placements use the same points, so a kind that follows the points it is given meets the shell without a gap.
 
@@ -607,10 +607,12 @@ A roof kind is made in its holder's frame.
         - `verge`: any other edge on the outline, as at a gable or round a flat roof;
         - `ridge`, `hip`, `valley`: where it meets another facet of this roof or of another;
         - `seam`: where it meets the next facet of one curved surface;
-        - `wall`: where it is cut off at the face of a wall;
+        - `wall`: where it is cut off at the face of a wall. The roof kind flashes this joint along its full length, up the wall and back over the covering. Successive segments can lie on different slopes;
+        - `wall-return`: an end of a cut where a wall backs only part of a straight side. The wall closes the return;
         - `cut`: the rim of an oculus or a shaft.
     - `below`: the mark of what its underside faces, or `null` where nothing is open to the underside.
-- `outline`: the roof's outline, as a polygon in plan.
+- `outline`: the roof's outline, as a polygon in plan, trimmed to its abutment faces.
+- `abutments`: where present, the wall cuts in plan, each with `start` and `end` points. `limitStart` and `limitEnd` mark ends where the straight roof side continues beyond the cut. `flashing` gives the two endpoints of the exposed joint in the direction of the cut, excluding ends closed by side walls. `clearance` is the guaranteed height of solid wall above the roof surface along that exposed joint, in metres.
 - `apex`: the apex, as a `Vec3`, for a roof that has one.
 
 The height of the eaves is that of the facet's points. The builder uses the roof's eaves height for a slope that has no height of its own. `dimensions.overhang` defaults to 0. The placement's bounds include the extension of the facets along the eaves, including their drop below the eaves.
@@ -618,6 +620,8 @@ The height of the eaves is that of the facet's points. The builder uses the roof
 The kind makes the covering on every facet, and dresses each edge as its type requires. Under a facet whose `below` is not `null`, it makes the underside, and may make the roof's timbers. A facet's upper side is marked `outside`.
 
 The covering and the timbers keep within the bounds the building format gives a roof kind. Beyond the outline, the covering lies only in a strip along an `eaves` edge: within `overhang` of the edge, measured square to it, and ending square where it meets an edge other than an eaves. Where two `eaves` edges meet, of one facet or of two, their strips share an outer corner on the bisector of the two outward normals. The outer corner is where the offset edges would meet, limited to four times `overhang` from the original corner along that bisector.
+
+At a `wall` edge, the covering reaches the face. The covering, overhangs, timbers and flashing stay on the roof side of that face along the cut. The plain look uses lead flashing, with a 0.15 m upstand and a strip extending up to 0.15 m across the covering. The upstand stands 5 mm off the wall and the apron stands at least 5 mm off the covering, measured perpendicular to each surface. The look reports an unsupported joint if the available wall height or the roof covering's 0.5 m height limit cannot accommodate the flashing.
 
 A dormer has a frame of its own, with its origin at the middle of the foot of its front.
 

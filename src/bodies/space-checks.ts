@@ -18,8 +18,9 @@ import type { Edge } from "../model/edges.ts";
 import { overlap, placePoint } from "../model/region.ts";
 import { meetings } from "../model/shape.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
-import { boxOf } from "../walls/box.ts";
+import { type Box, boxOf } from "../walls/box.ts";
 import type { PlanSpace } from "../walls/plan.ts";
+import { planeHeight } from "../walls/roofs.ts";
 import { pointsOver, topAt } from "./interiors.ts";
 import { boxesMeet, type Layout, shared, topOf } from "./layout.ts";
 
@@ -124,15 +125,20 @@ export function checkInteriorsClear(layout: Layout): void {
       base: number,
       top: number,
       outline: Edge[],
-      box: { min: [number, number]; max: [number, number] },
+      box: Box,
     ) =>
       !hit.has(name) &&
-      slices.some(
-        (s) =>
+      slices.some((s) => {
+        const section = boxOf(s.outline);
+        const low = Math.max(s.base, base);
+        return (
           shared(s.base, topOf(s), base, top) > TOLERANCE &&
-          boxesMeet(boxOf(s.outline), box) &&
-          overlap(s.outline, outline),
-      );
+          boxesMeet(section, box) &&
+          overlap(s.outline, outline) &&
+          (space.space.ceiling !== "roof" ||
+            roofMayReach(layout, outline, box, section, low + TOLERANCE))
+        );
+      });
     for (const [index, body] of layout.bodies.entries()) {
       const plots = ofPlot(layout, body.stretch);
       if (body.derived ? space.ofPlot !== plots : space.ofPlot || !plots) {
@@ -165,6 +171,36 @@ export function checkInteriorsClear(layout: Layout): void {
       );
     }
   }
+}
+
+/** Bounds the local ceiling height over the intersection of the masonry and interior slice. */
+function roofMayReach(
+  layout: Layout,
+  outline: Edge[],
+  masonry: Box,
+  section: Box,
+  height: number,
+): boolean {
+  return layout.plan.roofs.some((roof) => {
+    if (!boxesMeet(roof.box, masonry)) return false;
+    const x0 = Math.max(masonry.min[0], section.min[0], roof.box.min[0]);
+    const x1 = Math.min(masonry.max[0], section.max[0], roof.box.max[0]);
+    const y0 = Math.max(masonry.min[1], section.min[1], roof.box.min[1]);
+    const y1 = Math.min(masonry.max[1], section.max[1], roof.box.max[1]);
+    if (x1 <= x0 || y1 <= y0) return false;
+    // Each plane bounds the surface from above. Curved surfaces keep the slice's bound.
+    return (
+      (roof.planes?.every(
+        (plane) =>
+          planeHeight(plane, [
+            plane.gradient[0] >= 0 ? x1 : x0,
+            plane.gradient[1] >= 0 ? y1 : y0,
+          ]) > height,
+      ) ??
+        true) &&
+      overlap(roof.outline, outline)
+    );
+  });
 }
 
 /**

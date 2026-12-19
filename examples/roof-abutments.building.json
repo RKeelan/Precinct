@@ -1,0 +1,76 @@
+{
+  "$schema": "../schema/building-v1.json",
+  "version": 1,
+  "id": "roof-abutments",
+  "types": {
+    "walls": {
+      "stone": { "construction": "masonry", "thickness": 0.3 },
+      "framed": { "construction": "timber-frame", "thickness": 0.18 }
+    },
+    "openings": { "door": { "kind": "door", "width": 1, "height": 2 } }
+  },
+  "defaults": { "wall": "stone" },
+  "plot": {
+    "outline": { "rect": [0, 0, 20, 16] },
+    "frontage": [0],
+    "surface": "earth"
+  },
+  "buildings": {
+    "range": {
+      "origin": [2, 2],
+      "levels": { "ground": 0 },
+      "spaces": {
+        "hipped-room": {
+          "level": "ground",
+          "outline": { "rect": [6, 6, 5.3, 5] },
+          "edges": ["framed", "framed", "framed", null],
+          "ceiling": "roof"
+        },
+        "room": {
+          "level": "ground",
+          "outline": { "rect": [2, 1, 3, 4] },
+          "edges": { "wall": "stone", "top": 3 },
+          "ceiling": { "kind": "flat", "top": 2.7 }
+        }
+      },
+      "openings": {
+        "entry": {
+          "on": "room",
+          "edge": 0,
+          "at": 1.5,
+          "type": "door",
+          "entrance": true
+        }
+      },
+      "walls": {
+        "high-wall": {
+          "path": [
+            [6, 0],
+            [6, 12]
+          ],
+          "construction": "masonry",
+          "thickness": 0.6,
+          "top": 7
+        }
+      },
+      "roofs": {
+        "lean-to": {
+          "kind": "pitched.tile",
+          "outline": { "rect": [2, 1, 4, 4] },
+          "eaves": 3,
+          "slopes": [null, null, null, 30],
+          "abutments": [1],
+          "overhang": 0.25
+        },
+        "hipped": {
+          "kind": "pitched.slate",
+          "over": "hipped-room",
+          "eaves": 3,
+          "slopes": [40, 40, 40, 40],
+          "abutments": [3],
+          "overhang": 0.25
+        }
+      }
+    }
+  }
+}

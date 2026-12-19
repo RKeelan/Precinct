@@ -25,6 +25,17 @@ export function faceFrame({
 const tolerance = 2e-6;
 type Triangle = [Vec3, Vec3, Vec3];
 
+/** Whether two triangles overlap with positive area in a shared plane. */
+export function coplanarOverlap(a: Triangle, b: Triangle): boolean {
+  const n = cross(sub(b[1], b[0]), sub(b[2], b[0]));
+  const size = Math.hypot(...n);
+  return (
+    size > tolerance * tolerance &&
+    a.every((p) => Math.abs(dot(n, sub(p, b[0]))) <= tolerance * size) &&
+    cuts(a, b)
+  );
+}
+
 function mix(a: Vec3, b: Vec3, t: number): Vec3 {
   return [
     a[0] + t * (b[0] - a[0]),

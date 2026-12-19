@@ -596,6 +596,17 @@ function resolveRoof(scope: Scope, roof: File.Roof): Roof {
   if ("over" in roof) resolved.over = roof.over;
   const kind = baseKind(roof.kind);
   const count = outline.edges.length;
+  if (roof.abutments !== undefined) {
+    resolved.abutments = roof.abutments;
+    for (const [i, edge] of roof.abutments.entries()) {
+      if (outline.edges[edge]?.shape !== "segment") {
+        scope.report(
+          `/abutments/${i}`,
+          "an abutment needs a straight outline edge",
+        );
+      }
+    }
+  }
   if ("slopes" in roof) {
     if (roof.slopes.length !== count && count > 0) {
       scope.report(

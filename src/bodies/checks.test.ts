@@ -153,6 +153,63 @@ describe("the checks that need the bodies", () => {
     );
   });
 
+  test("a junction fill at the eaves overlaps a room only if its local ceiling reaches the fill", () => {
+    const house: Partial<BuildingEntry> = {
+      spaces: {
+        tower: {
+          level: "ground",
+          outline: { rect: [6, 9, 4, 5] },
+          ceiling: "roof",
+        },
+        annex: {
+          level: "ground",
+          outline: { rect: [10, 9, 5, 5] },
+          ceiling: "roof",
+        },
+        hall: {
+          level: "ground",
+          outline: { rect: [8, 4, 7, 5] },
+          ceiling: "roof",
+          edges: ["stone", "stone", null, "stone"],
+        },
+      },
+      roofs: {
+        "tower-roof": { kind: "flat", over: "tower", eaves: 8 },
+        "annex-roof": {
+          kind: "pitched",
+          over: "annex",
+          eaves: 3.5,
+          slopes: [null, 35, null, null],
+        },
+        "hall-roof": {
+          kind: "pitched",
+          over: "hall",
+          eaves: 3.5,
+          slopes: [55, 55, 55, 55],
+        },
+      },
+    };
+    const finding = expect.stringContaining(
+      "the space's clear interior overlaps the fill of a junction",
+    );
+    expect(bodyFindings(room(house))).not.toContainEqual(finding);
+    expect(
+      bodyFindings(
+        room({
+          ...house,
+          roofs: {
+            ...house.roofs,
+            raised: {
+              kind: "flat",
+              outline: { rect: [10.05, 8.82, 0.1, 0.1] },
+              eaves: 7.4,
+            },
+          },
+        }),
+      ),
+    ).toContainEqual(finding);
+  });
+
   test("a space in a wall overlaps another's clear interior", () => {
     expect(
       bodyFindings(

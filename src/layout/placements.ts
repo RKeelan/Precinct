@@ -28,6 +28,7 @@ import type {
 } from "../look.ts";
 import type { Layout as Bodies } from "../bodies/layout.ts";
 import { sliceAt } from "../bodies/layout.ts";
+import { type RoofCut, roofCuts } from "../bodies/roof-abutments.ts";
 import {
   across,
   covers,
@@ -48,6 +49,7 @@ import {
 import { baseKind } from "../model/holders.ts";
 import { allHolders } from "../model/queries.ts";
 import { distanceAlong, distanceTo, within } from "../model/region.ts";
+import { TOLERANCE } from "../model/tolerance.ts";
 import type {
   Ceiling,
   Course,
@@ -76,11 +78,13 @@ import { heightAt } from "../walls/profiles.ts";
 import { planeHeight, type RoofSurface } from "../walls/roofs.ts";
 import type { Side as StretchSide, Stretch } from "../walls/types.ts";
 import {
+  arrange,
   pointBeside,
   boundaryStations,
   inRing,
   type Ring,
   ringArea,
+  ringSegments,
   SNAP,
   triangulate,
 } from "./arrangement.ts";
@@ -761,7 +765,7 @@ function fixturePlacement(
                 [width / 2, depth / 2],
                 [-width / 2, depth / 2],
               ];
-          const outline = outlinePoints(surface.outline, context.lod);
+          const { outline } = roofFootprint(context, roof, surface);
           const frame = frameFrom(centre, rotation, foot);
           if (
             !within(
@@ -1367,8 +1371,8 @@ function roofPlacements(
   const surface = context.bodies.plan.roofs.find((r) => r.id === roof.id);
   if (surface === undefined) return [];
   const placements: Placement[] = [];
-  const outline = outlinePoints(surface.outline, context.lod);
-  const facets = facetsOf(context, roof, surface, outline);
+  const { outline, base, cuts } = roofFootprint(context, roof, surface);
+  const facets = facetsOf(context, roof, surface, base, cuts, outline);
   checkCuts(context, roof, surface, outline);
   const toHolder = (p: Vec3): Vec3 => {
     const q = inHolder(holder, [p[0], p[1]]);
@@ -1430,6 +1434,20 @@ function roofPlacements(
     facets: placedFacets,
     outline: outlineHolder,
   };
+  if (cuts.length > 0)
+    placement.abutments = cuts.map(
+      ({ at, end, limitStart, limitEnd, clearance, flashing }) => ({
+        start: inHolder(holder, at),
+        end: inHolder(holder, end),
+        limitStart,
+        limitEnd,
+        clearance,
+        flashing: [
+          inHolder(holder, flashing[0]),
+          inHolder(holder, flashing[1]),
+        ],
+      }),
+    );
   const kind = baseKind(roof.kind);
   if (
     roof.apex !== undefined &&
@@ -1560,6 +1578,8 @@ function facetsOf(
   roof: Roof,
   surface: RoofSurface,
   outline: Ring,
+  cuts: RoofCut[] = [],
+  cutOutline = outline,
 ): Facet[] {
   const kind = baseKind(roof.kind);
   const below = (points: Vec3[]): Side | null => {
@@ -1575,6 +1595,12 @@ function facetsOf(
   };
   if (surface.planes !== undefined) {
     const planes = surface.planes;
+    const boundary = cuts.some(
+      ({ limitStart, limitEnd, offset }) =>
+        (limitStart || limitEnd) && offset > SNAP,
+    )
+      ? pathEdges(cutOutline, true)
+      : [];
     // The outline edge each plane rises from, where it rises from one.
     const owners: (number | undefined)[] =
       kind === "pitched"
@@ -1591,29 +1617,35 @@ function facetsOf(
           : surface.outline.map((_, i) => i);
     const facets: Facet[] = [];
     planes.forEach((plane, i) => {
-      let ring: Ring = outline;
+      let facetOutline: Ring = outline;
       planes.forEach((other, j) => {
-        if (j === i || ring.length < 3) return;
+        if (j === i || facetOutline.length < 3) return;
         const gradient = sub(plane.gradient, other.gradient);
         const constant = plane.constant - other.constant;
-        ring = clipBelow(ring, gradient, constant);
+        facetOutline = clipBelow(facetOutline, gradient, constant);
       });
-      if (ring.length < 3 || Math.abs(ringArea(ring)) <= 1e-9) return;
-      const points: Vec3[] = ring.map((p) => [
-        p[0],
-        p[1],
-        planeHeight(plane, p),
-      ]);
-      const owner = owners[i];
-      const edges: FacetEdge[] = ring.map((p, k) => {
-        const q = ring[(k + 1) % ring.length] as Point;
-        const on = outlineEdgeOf(surface.outline, p, q);
-        if (on !== undefined) return on === owner ? "eaves" : "verge";
-        const za = planeHeight(plane, p);
-        const zb = planeHeight(plane, q);
-        return Math.abs(za - zb) <= 1e-6 ? "ridge" : "hip";
-      });
-      facets.push({ points, edges, below: below(points) });
+      if (facetOutline.length < 3 || Math.abs(ringArea(facetOutline)) <= 1e-9)
+        return;
+      for (const ring of trimPartialRuns(facetOutline, cuts)) {
+        const points: Vec3[] = ring.map((p) => [
+          p[0],
+          p[1],
+          planeHeight(plane, p),
+        ]);
+        const owner = owners[i];
+        const edges: FacetEdge[] = ring.map((p, k) => {
+          const q = ring[(k + 1) % ring.length] as Point;
+          if (cuts.some((cut) => onWallRun(cut, p) && onWallRun(cut, q)))
+            return "wall";
+          const on = outlineEdgeOf(surface.outline, p, q);
+          if (on !== undefined) return on === owner ? "eaves" : "verge";
+          if (outlineEdgeOf(boundary, p, q) !== undefined) return "wall-return";
+          const za = planeHeight(plane, p);
+          const zb = planeHeight(plane, q);
+          return Math.abs(za - zb) <= 1e-6 ? "ridge" : "hip";
+        });
+        facets.push({ points, edges, below: below(points) });
+      }
     });
     return facets;
   }
@@ -1636,6 +1668,69 @@ function facetsOf(
     const side: FacetEdge = curved ? "seam" : "hip";
     return { points, edges: ["eaves", side, side], below: below(points) };
   });
+}
+
+function roofFootprint(context: Context, roof: Roof, surface: RoofSurface) {
+  const cuts = roofCuts(context.bodies, roof, surface, context.placed);
+  let outline = outlinePoints(surface.outline, context.lod);
+  for (const { at, inward, limitStart, limitEnd } of cuts) {
+    if (limitStart || limitEnd) continue;
+    outline = clipBelow(outline, scale(inward, -1), dot(at, inward));
+  }
+  const base = outline;
+  const trimmed = trimPartialRuns(base, cuts);
+  outline = trimmed[0] ?? [];
+  if (
+    trimmed.length !== 1 ||
+    cuts.length !== (roof.abutments?.length ?? 0) ||
+    (cuts.length > 0 &&
+      cuts.some(
+        (cut) =>
+          !outline.some((p, i) => {
+            const q = outline[(i + 1) % outline.length] as Point;
+            return onWallRun(cut, p) && onWallRun(cut, q);
+          }),
+      ))
+  )
+    context.unbuilt(roof.id, "an abutment without a continuous wall cut");
+  return { outline, base, cuts };
+}
+
+/** Removes the strip under each wall without trimming adjoining unmarked edges. */
+function trimPartialRuns(outline: Ring, cuts: RoofCut[]): Ring[] {
+  let rings = [outline];
+  for (const { at, end, inward, limitStart, limitEnd, offset } of cuts) {
+    if (!(limitStart || limitEnd) || offset <= SNAP) continue;
+    const along = normalise(sub(end, at));
+    const stations = outline.map((p) => dot(sub(p, at), along));
+    const start = limitStart
+      ? at
+      : add(at, scale(along, Math.min(...stations) - TOLERANCE));
+    const finish = limitEnd
+      ? end
+      : add(at, scale(along, Math.max(...stations) + TOLERANCE));
+    // Extend slightly past the authored line to let the arrangement separate the notch.
+    const outside = scale(inward, -offset - TOLERANCE);
+    const notch = [start, finish, add(finish, outside), add(start, outside)];
+    rings = rings.flatMap((ring) =>
+      arrange(ringSegments([ring, notch])).flatMap(({ outer, sample }) =>
+        inRing(sample, ring) && !inRing(sample, notch) ? [outer] : [],
+      ),
+    );
+  }
+  return rings;
+}
+
+function onWallRun(
+  { at, end, inward, limitStart, limitEnd }: RoofCut,
+  p: Point,
+): boolean {
+  if (Math.abs(dot(sub(p, at), inward)) >= 1e-6) return false;
+  const along = normalise(sub(end, at));
+  return (
+    (!limitStart || dot(sub(p, at), along) >= -1e-6) &&
+    (!limitEnd || dot(sub(end, p), along) >= -1e-6)
+  );
 }
 
 /** The facets of a dome: rings of quadrilaterals up to the crown, or to the rim of its oculus. */
