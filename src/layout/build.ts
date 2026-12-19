@@ -50,6 +50,7 @@ import {
   validateDressing,
 } from "./wall-dressing.ts";
 import { cross, dot, sub } from "../mesh/vec3.ts";
+import { checkOrdinaryPerimeter } from "./wall-perimeter.ts";
 
 const white: [number, number, number] = [1, 1, 1];
 
@@ -113,6 +114,7 @@ class Builder {
   copyShell(layout: Layout): void {
     const dressings: Dressing[] = [];
     for (const record of layout.wallFaces ?? []) {
+      checkOrdinaryPerimeter(layout, record);
       const { face } = record;
       const entry = this.#construction(face.construction);
       if (
@@ -143,7 +145,6 @@ class Builder {
       }
     }
     const made = makeDressings(
-      layout,
       dressings,
       this.#look,
       ({ record: { face } }, reason) =>

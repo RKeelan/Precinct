@@ -966,6 +966,8 @@ interface Layout {
 interface LayoutWallFace {
   face: WallFace;
   pieces: number[];
+  ordinaryPerimeter: [Vec3, Vec3][];
+  ordinaryPerimeterSource: string;
 }
 
 interface LayoutPiece extends Piece {
@@ -1059,6 +1061,8 @@ The builder lays the ordinary shell's texture coordinates out in metres: along a
 
 `layOut` uses no look. The optional `visitFloor` callback receives each floor region as the builder lays it out. Each shell buffer is named for what gives its faces their material, as `construction:masonry.rubble`, `surface:earth`, `ceiling` or `earth`. Its texture coordinates are in metres. `placements` holds every placement `build` would pass to a look.
 
-`wallFaces` describes the surfaces eligible for dressing. Each record's `pieces` are indices into `Layout.pieces`. The layout includes the ordinary shell in full, including the triangles indexed by those records.
+`wallFaces` describes the surfaces eligible for dressing. Each record's `face` describes the surface, and its `pieces` are indices into `Layout.pieces`. The layout includes the ordinary shell in full, including the triangles indexed by those records.
+
+`ordinaryPerimeter` holds the boundary segments of the record's ordinary pieces as `layOut` produced them, in world coordinates at mesh precision, with internal seams removed. `ordinaryPerimeterSource` records the perimeter and the indexed geometry it describes so `buildLayout` can check their consistency. A caller that changes the ordinary pieces or their geometry must recompute the layout rather than reuse the record.
 
 A piece of a wall or its openings gives its `wallPart` where the construction can supply a material for that part. This leaves its `feature`, `part` and `side` unchanged. A sill, for example, has `wallPart` `sill` and `part` `reveal`, and belongs to the opening.

@@ -1,7 +1,6 @@
 /** Subdivides a plane of dressed wall faces and closes the changes in projection. */
 import type {
   LayoutWallFace,
-  Layout,
   Look,
   MeshBuffer,
   MissingKind,
@@ -24,6 +23,7 @@ import {
 } from "./arrangement.ts";
 import { lookInput, thrownMessage } from "./look-input.ts";
 import { edgeKey, lineSegments } from "./wall-faces.ts";
+import { samePerimeter } from "./wall-perimeter.ts";
 import { mappingFor } from "./walls.ts";
 
 export interface Dressing {
@@ -125,7 +125,6 @@ interface Covering {
 
 /** A failed surface leaves the group, so its neighbours return to the ordinary plane there. */
 export function makeDressings(
-  ordinary: Pick<Layout, "pieces" | "buffers">,
   dressings: Dressing[],
   look: Look,
   fail: Failure,
@@ -158,7 +157,7 @@ export function makeDressings(
   for (const plane of planes) {
     let surfaces = plane.members.map((dressing) => surfaceOf(plane, dressing));
     while (surfaces.length > 0) {
-      const { made, failed } = subdivide(plane, surfaces, ordinary, look, fail);
+      const { made, failed } = subdivide(plane, surfaces, look, fail);
       if (failed.size === 0) {
         for (const [surface, buffers] of made)
           result.set(surface.dressing.record, buffers);
@@ -194,7 +193,6 @@ function surfaceOf(plane: Plane, dressing: Dressing): Surface {
 
 /** Check the seam at the ordinary wall plane, including every subdivision vertex. */
 function sameRoundedPerimeter(
-  layout: Pick<Layout, "pieces" | "buffers">,
   surface: Surface,
   perimeter: [Point, Point][],
 ): boolean {
@@ -205,122 +203,15 @@ function sameRoundedPerimeter(
     Math.fround(origin[1] + sin * (x - surface.at[0])),
     Math.fround(origin[2] + (z - surface.at[1])),
   ];
-  type Edge = [Vec3, Vec3];
-  const edges = new Map<string, Edge>();
-  for (const index of surface.dressing.record.pieces) {
-    const piece = layout.pieces[index];
-    const buffer =
-      piece === undefined ? undefined : layout.buffers[piece.material];
-    if (piece === undefined || buffer === undefined) return false;
-    const vertex = (i: number): Vec3 => {
-      const at = 3 * (buffer.indices[i] as number);
-      return [
-        buffer.positions[at],
-        buffer.positions[at + 1],
-        buffer.positions[at + 2],
-      ] as Vec3;
-    };
-    for (let i = piece.start; i < piece.start + piece.count; i += 3) {
-      const a = vertex(i),
-        b = vertex(i + 1),
-        c = vertex(i + 2);
-      for (const [p, q] of [
-        [a, b],
-        [b, c],
-        [c, a],
-      ] as Edge[]) {
-        if (p.toString() === q.toString()) continue;
-        if (!edges.delete(`${q}/${p}`)) edges.set(`${p}/${q}`, [p, q]);
-      }
-    }
-  }
-  const remaining = [...edges.values()];
-  const ordinary = remaining.flatMap(([a, b]) => {
-    const line = edgeLine(a, b);
-    const { first, last } = line;
-    if (last - first <= SNAP) return [];
-    let at = first;
-    const boundary: Edge[] = [];
-    for (const [p, q] of line.intervals(remaining, true)) {
-      const start = line.station(p);
-      if (start > last - SNAP) break;
-      if (start > at + SNAP) boundary.push([line.point(at), p]);
-      at = Math.max(at, line.station(q));
-    }
-    if (at < last - SNAP) boundary.push([line.point(at), b]);
-    return boundary;
-  });
-  const replacement = perimeter.map(([a, b]): Edge => [rounded(a), rounded(b)]);
-  return (
-    ordinary.length > 0 &&
-    ordinary.every((edge) => covered(edge, replacement)) &&
-    replacement.every((edge) => covered(edge, ordinary))
+  return samePerimeter(
+    surface.dressing.record.ordinaryPerimeter,
+    perimeter.map(([a, b]) => [rounded(a), rounded(b)]),
   );
-}
-
-/** Directed collinear segments may subdivide an edge at different stations. */
-function edgeLine(a: Vec3, b: Vec3) {
-  const axis = sub(b, a);
-  const dimension =
-    Math.abs(axis[0]) >= Math.abs(axis[1]) &&
-    Math.abs(axis[0]) >= Math.abs(axis[2])
-      ? 0
-      : Math.abs(axis[1]) >= Math.abs(axis[2])
-        ? 1
-        : 2;
-  const coord = (p: Vec3) => p[dimension];
-  const sign = Math.sign(coord(axis));
-  const station = (p: Vec3) => sign * coord(p);
-  const first = station(a),
-    last = station(b);
-  const atStation = (p: Vec3, q: Vec3, at: number): Vec3 => {
-    if (station(q) - at < at - station(p)) [p, q] = [q, p];
-    const t = (at - station(p)) / (station(q) - station(p));
-    return [
-      p[0] + t * (q[0] - p[0]),
-      p[1] + t * (q[1] - p[1]),
-      p[2] + t * (q[2] - p[2]),
-    ];
-  };
-  const intervals = (edges: [Vec3, Vec3][], reverse = false) => {
-    const overlaps: [Vec3, Vec3][] = [];
-    for (const edge of edges) {
-      const p = edge[reverse ? 1 : 0];
-      const q = edge[reverse ? 0 : 1];
-      const lo = Math.max(station(p), first);
-      const hi = Math.min(station(q), last);
-      if (hi <= lo) continue;
-      if (
-        Math.hypot(...sub(atStation(p, q, lo), atStation(a, b, lo))) <= SNAP &&
-        Math.hypot(...sub(atStation(p, q, hi), atStation(a, b, hi))) <= SNAP
-      )
-        overlaps.push([p, q]);
-    }
-    return overlaps.sort(([p], [q]) => station(p) - station(q));
-  };
-  return {
-    first,
-    last,
-    station,
-    intervals,
-    point: (at: number) => atStation(a, b, at),
-  };
-}
-
-function covered([a, b]: [Vec3, Vec3], edges: [Vec3, Vec3][]): boolean {
-  const line = edgeLine(a, b);
-  let end = line.first;
-  for (const [p, q] of line.intervals(edges)) {
-    if (line.station(p) > end + SNAP) break;
-    end = Math.max(end, line.station(q));
-  }
-  return end >= line.last - SNAP;
 }
 
 function subdivide(
   plane: Plane,
   surfaces: Surface[],
-  ordinary: Pick<Layout, "pieces" | "buffers">,
   look: Look,
   fail: Failure,
 ) {
@@ -510,7 +401,7 @@ function subdivide(
       if (issue !== undefined) problem(surface, new Error(issue));
     }
     if (
-      !sameRoundedPerimeter(ordinary, surface, [
+      !sameRoundedPerimeter(surface, [
         ...(perimeters.get(surface)?.values() ?? []),
       ])
     )

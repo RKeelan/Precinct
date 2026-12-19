@@ -504,6 +504,10 @@ export interface LayoutWallFace {
   face: WallFace;
   /** Indices of the ordinary face's pieces in the layout. */
   pieces: number[];
+  /** Boundary of the ordinary mesh at float32 precision, with source seams removed. */
+  ordinaryPerimeter: [Vec3, Vec3][];
+  /** Snapshot tying the perimeter to its ordinary pieces. */
+  ordinaryPerimeterSource: string;
 }
 
 export interface LayoutPiece extends Piece {

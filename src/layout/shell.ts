@@ -14,6 +14,7 @@ import type {
 } from "../look.ts";
 import { freezeMesh, type GrowableMesh } from "../mesh/data.ts";
 import { cross, dot, sub } from "../mesh/vec3.ts";
+import { type SeamSpan, ordinaryPerimeter } from "./wall-perimeter.ts";
 
 /** What a face of the shell belongs to. */
 export interface Owner {
@@ -54,10 +55,22 @@ const white = [1, 1, 1];
 export class Shell {
   private readonly groups = new Map<string, Group>();
   private readonly dividedReveals = new Set<string>();
+  private readonly wallSpans = new Map<number, SeamSpan[]>();
 
   /** Shares edge subdivisions between a divided reveal and the surrounding shell. */
   shareRevealEdges(feature: string): void {
     this.dividedReveals.add(feature);
+  }
+
+  addWallSpans(face: number | undefined, spans: () => SeamSpan[]): void {
+    if (face === undefined) return;
+    const list = this.wallSpans.get(face) ?? [];
+    for (const span of spans()) list.push(span);
+    this.wallSpans.set(face, list);
+  }
+
+  wallPerimeter(face: number) {
+    return ordinaryPerimeter(this.wallSpans.get(face) ?? []);
   }
 
   private group(owner: Owner): Group {

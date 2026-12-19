@@ -99,7 +99,7 @@ function recorded(layout: Layout) {
       ]),
     ),
   };
-  buildLayout({ ...layout, buffers: {}, placements: [], pieces: [] }, look);
+  buildLayout({ ...layout, placements: [] }, look);
   return inputs;
 }
 

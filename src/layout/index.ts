@@ -44,6 +44,7 @@ import { makeWalls } from "./walls.ts";
 import { reserveWallFaces } from "./wall-faces.ts";
 import { regionRings } from "./context.ts";
 import { boundaryStations } from "./arrangement.ts";
+import { wallFaceRecord } from "./wall-perimeter.ts";
 
 /** Thrown where a file uses something the layout does not build yet. */
 export class UnbuiltError extends Error {
@@ -109,7 +110,9 @@ export function layOutAsFarAsBuilt(
   const { buffers, pieces, facePieces } = finished;
   const wallFaces = faces.flatMap((face, i) => {
     const pieces = facePieces.get(i);
-    return pieces === undefined ? [] : [{ face, pieces }];
+    return pieces === undefined
+      ? []
+      : [wallFaceRecord(finished, face, pieces, shell.wallPerimeter(i))];
   });
   return {
     layout: { lod, buffers, pieces, placements, wallFaces },
