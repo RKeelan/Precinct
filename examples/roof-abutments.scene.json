@@ -1,0 +1,25 @@
+{
+  "$schema": "../schema/scene-v1.json",
+  "version": 1,
+  "id": "roof-abutment-details",
+  "building": "roof-abutments.building.json",
+  "cameras": {
+    "lean-to": {
+      "view": "free",
+      "frame": "range",
+      "position": [0, 0],
+      "height": 7,
+      "target": [4.8, 3],
+      "targetHeight": 4.8
+    },
+    "hipped": {
+      "view": "free",
+      "frame": "range",
+      "position": [10.4, 8.5],
+      "height": 9,
+      "target": [6.3, 8.5],
+      "targetHeight": 3.55,
+      "fov": 30
+    }
+  }
+}

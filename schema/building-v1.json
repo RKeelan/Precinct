@@ -958,6 +958,12 @@
         "over": { "$ref": "#/$defs/id" },
         "outline": { "$ref": "#/$defs/outline" },
         "eaves": { "$ref": "#/$defs/height" },
+        "abutments": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/index" },
+          "minItems": 1,
+          "uniqueItems": true
+        },
         "slopes": {
           "type": "array",
           "minItems": 1,

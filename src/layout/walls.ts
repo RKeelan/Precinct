@@ -62,6 +62,7 @@ import { edgePoints, outlinePoints } from "./facet.ts";
 import {
   type HoleFrame,
   holePoint,
+  holeFaces,
   type Reveal,
   revealsOf,
   revealTriangles,
@@ -1005,24 +1006,16 @@ function openToSky(frame: HoleFrame): Ring | undefined {
 
 /** Adds a hole's profiles to the planes of the faces it is cut through. */
 function addHole(gathered: Gathered, frame: HoleFrame): void {
-  const add = (profile: Ring, y: number, outward: 1 | -1) => {
-    const points = profile.map((p) => holePoint(frame, p, y));
+  for (const { points, along } of holeFaces(frame)) {
     const a: Point = [points[0]?.[0] ?? 0, points[0]?.[1] ?? 0];
-    // A segment along the face, with the face's outward normal on its right.
-    const along: Point = [frame.x[0] * outward, frame.x[1] * outward];
     const found = gathered.planes.of(a, [a[0] + along[0], a[1] + along[1]]);
-    if (found === undefined) return;
+    if (found === undefined) continue;
     found.plane.holes.push({
       frame,
       ring: points.map((p): Point => [uOf(found.plane, [p[0], p[1]]), p[2]]),
       facing: found.facing,
     });
-  };
-  // Seen from the front, x runs to the right and the front faces −y, so a segment along +x has
-  // the front's outward normal on its right; at the back, along −x.
-  add(frame.front, 0, 1);
-  if (frame.through && frame.back !== undefined)
-    add(frame.back, frame.depth, -1);
+  }
 }
 
 /** Divides a plane's faces and writes what shows. */

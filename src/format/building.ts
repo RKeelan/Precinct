@@ -487,6 +487,7 @@ export type AttachedSupport = {
 export type Roof = {
   name?: string;
   eaves: Height;
+  abutments?: number[];
   /** When `true`, the roof is a floor in the open. */
   walkable?: boolean;
   parapet?: RoofParapet;

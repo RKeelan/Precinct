@@ -923,7 +923,22 @@ const cases: Case[] = [
   ...[
     roof("pitched", gable),
     roof("pitched", gable, 0, "slate"),
-    roof("flat", flatRoof, 0, "lead"),
+    {
+      ...roof("flat", flatRoof, 0, "lead"),
+      abutments: [
+        {
+          start: [6, 4],
+          end: [0, 4],
+          limitStart: false,
+          limitEnd: false,
+          clearance: 0.5,
+          flashing: [
+            [6, 4],
+            [0, 4],
+          ],
+        },
+      ],
+    } satisfies RoofPlacement,
     roof("pyramid", pyramid),
     roof("spire", pyramid, 0),
     roof("pitched", skew, 0.3, undefined, "-skew"),

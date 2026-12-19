@@ -411,6 +411,7 @@ export interface Roof extends Feature {
   over?: Id;
   outline: Outline;
   eaves: number;
+  abutments?: number[];
   /** For `pitched`, one entry for each edge. */
   slopes?: (Slope | null)[];
   rise?: number;

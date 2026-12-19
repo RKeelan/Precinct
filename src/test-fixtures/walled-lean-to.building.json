@@ -1,0 +1,53 @@
+{
+  "$schema": "../../schema/building-v1.json",
+  "version": 1,
+  "id": "walled-lean-to",
+  "types": {
+    "walls": { "stone": { "construction": "masonry", "thickness": 0.6 } }
+  },
+  "defaults": { "wall": "stone" },
+  "plot": {
+    "outline": { "rect": [0, 0, 20, 16] },
+    "frontage": [0],
+    "surface": "earth"
+  },
+  "buildings": {
+    "range": {
+      "origin": [0, 0],
+      "levels": { "ground": 0 },
+      "spaces": {
+        "tower": {
+          "level": "ground",
+          "outline": { "rect": [3, 2, 4, 10] },
+          "ceiling": "roof"
+        },
+        "annex": {
+          "level": "ground",
+          "outline": { "rect": [7, 5, 4, 4] },
+          "ceiling": "roof"
+        }
+      },
+      "openings": {
+        "entry": {
+          "on": "tower",
+          "edge": 0,
+          "at": 2,
+          "kind": "door",
+          "width": 1,
+          "height": 2,
+          "entrance": true
+        }
+      },
+      "roofs": {
+        "tower-roof": { "kind": "flat", "over": "tower", "eaves": 6 },
+        "lean-to": {
+          "kind": "pitched.tile",
+          "over": "annex",
+          "eaves": 3,
+          "slopes": [null, 35, null, null],
+          "abutments": [3]
+        }
+      }
+    }
+  }
+}

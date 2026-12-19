@@ -34,6 +34,7 @@ import type { BuildingModel } from "../model/types.ts";
 import { triangulate } from "./arrangement.ts";
 import type { Lod } from "./facet.ts";
 import { layOut } from "./index.ts";
+import { clipFace, wallCutsOf } from "./roof-geometry.ts";
 import { lookInput, thrownMessage } from "./look-input.ts";
 import {
   type Dressing,
@@ -345,6 +346,7 @@ class Builder {
       ["inside", inside],
       ["outside", outside],
     ];
+    const cuts = isRoofSurface(placement) ? wallCutsOf(placement) : [];
     for (const [side, set] of made) {
       for (const [material, buffer] of Object.entries(set)) {
         const message = bufferProblem(buffer, materials.includes(material));
@@ -353,6 +355,12 @@ class Builder {
             type: "invalid",
             message: `${side} buffer ${material}: ${message}`,
           };
+        if (cuts.some((cut) => crossesWallCut(buffer, cut))) {
+          return {
+            type: "invalid",
+            message: `${side} buffer ${material}: crosses a roof's wall cut`,
+          };
+        }
       }
     }
     return made;
@@ -377,6 +385,30 @@ class Builder {
       missing: this.#missing,
     };
   }
+}
+
+/** Tests triangles, including ones that span a bounded cut with every vertex outside its run. */
+function crossesWallCut(
+  buffer: MeshBuffer,
+  { distance, limits }: ReturnType<typeof wallCutsOf>[number],
+): boolean {
+  const point = (index: number): Vec3 => [
+    buffer.positions[index * 3] as number,
+    buffer.positions[index * 3 + 1] as number,
+    buffer.positions[index * 3 + 2] as number,
+  ];
+  const crosses = ([x, y]: Vec3) => distance([x, y]) < -1e-6;
+  if (limits.length === 0) return buffer.indices.some((i) => crosses(point(i)));
+  for (let i = 0; i < buffer.indices.length; i += 3) {
+    const triangle = buffer.indices.slice(i, i + 3).map(point);
+    if (!triangle.some(crosses)) continue;
+    const withinRun = limits.reduce(
+      (face, { signed }) => clipFace(face, ([x, y]) => signed([x, y]) - 1e-6),
+      triangle,
+    );
+    if (withinRun.some(crosses)) return true;
+  }
+  return false;
 }
 
 function bufferProblem(

@@ -13,6 +13,60 @@ import {
 
 type Edge = [Vec2, Vec2];
 
+/** Signed plan distances from the wall cuts, positive on the roof side. */
+export function wallCutsOf(roof: RoofPlacement) {
+  if (roof.abutments !== undefined)
+    return roof.abutments.map(
+      ({ start, end, limitStart, limitEnd, clearance, flashing }) => {
+        const along = normalise(sub(end, start));
+        const inward = scale(right(along), -1);
+        const distance = (p: Vec2) => dot(sub(p, start), inward);
+        const fromStart = (p: Vec2) => dot(sub(p, start), along);
+        const toEnd = (p: Vec2) => dot(sub(end, p), along);
+        return {
+          inward,
+          distance,
+          clearance,
+          flashingLimits: [
+            (p: Vec2) => dot(sub(p, flashing[0]), along),
+            (p: Vec2) => dot(sub(flashing[1], p), along),
+          ],
+          limits: [
+            ...(limitStart ? [{ signed: fromStart, inward: along }] : []),
+            ...(limitEnd ? [{ signed: toEnd, inward: scale(along, -1) }] : []),
+          ],
+        };
+      },
+    );
+  const planes: { inward: Vec2; offset: number }[] = [];
+  for (const { points, edges } of roof.facets) {
+    for (const [i, edge] of edges.entries()) {
+      if (edge !== "wall") continue;
+      const [ax, ay] = points[i] as Vec3;
+      const [bx, by] = points[(i + 1) % points.length] as Vec3;
+      const origin: Vec2 = [ax, ay];
+      const inward = scale(outward([origin, [bx, by]]), -1);
+      const offset = dot(origin, inward);
+      // A wall cut can span multiple roof facets.
+      if (
+        !planes.some(
+          (p) =>
+            distance(p.inward, inward) < 1e-8 &&
+            Math.abs(p.offset - offset) < 1e-6,
+        )
+      )
+        planes.push({ inward, offset });
+    }
+  }
+  return planes.map(({ inward, offset }) => ({
+    inward,
+    distance: (p: Vec2) => dot(p, inward) - offset,
+    clearance: 0,
+    flashingLimits: [] as ((p: Vec2) => number)[],
+    limits: [] as { signed: (p: Vec2) => number; inward: Vec2 }[],
+  }));
+}
+
 /** The height allowed for a covering above the roof surface. */
 export const ROOF_COVER_HEIGHT = 0.5;
 
@@ -40,10 +94,25 @@ export function clipCover(
   limit: number,
   sign: number,
 ): Vec3[] {
+  return clipFace(
+    points,
+    (p) => (p[axis] - limit) * sign,
+    (p) => {
+      p[axis] = limit;
+    },
+  );
+}
+
+/** The part of a face where a linear signed distance is nonnegative. */
+export function clipFace(
+  points: Vec3[],
+  signed: (p: Vec3) => number,
+  snap?: (p: Vec3) => void,
+): Vec3[] {
   return points.flatMap((a, i): Vec3[] => {
     const b = points[(i + 1) % points.length] as Vec3;
-    const d = (a[axis] - limit) * sign;
-    const e = (b[axis] - limit) * sign;
+    const d = signed(a);
+    const e = signed(b);
     const kept = d >= 0 ? [a] : [];
     if (d * e < 0) {
       const t = d / (d - e);
@@ -52,7 +121,7 @@ export function clipCover(
         a[1] + (b[1] - a[1]) * t,
         a[2] + (b[2] - a[2]) * t,
       ];
-      p[axis] = limit;
+      snap?.(p);
       kept.push(p);
     }
     return kept;

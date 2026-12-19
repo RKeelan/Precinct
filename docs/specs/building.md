@@ -740,6 +740,7 @@ A roof is a feature of its own over an outline, separate from the ceilings of th
 - `over` or `outline` (required): the roof's outline. `over` names a space or a mass, whose outline the roof takes. Like a space's, the outline runs on wall centrelines, except over a mass, where it is the face of the masonry.
 - `eaves` (required): the height of the roof's surface along its outline.
 - `slopes`: for `pitched`, one entry for each edge of the outline: a pitch in degrees, `null` for an edge with no slope, or `{ "pitch": 45, "eaves": 5.2 }` for a slope that starts from a height of its own. Only a straight edge slopes, and at least one does. The outline of a pitched roof is convex, so a range that turns a corner has a roof on each arm.
+- `abutments`: the zero-based numbers of edges that meet higher walls. Each marked edge runs along a straight wall's centreline or its roof-facing face. Adjacent unmarked edges can continue on the same line. The builder finds a continuous, coplanar face along the exposed joint, which may span several wall stretches and bands. At a roof corner, a solid wall under the adjacent roof edge can close the end of the joint. An opening through the backing face interrupts the run if it intersects the cut. The roof has a convex, straight-edged outline and a surface made of planes. A sloping edge can also be an abutment, including on a hipped roof.
 - `rise`: for `pyramid`, `cone`, `spire` and `dome`, the height of the apex above `eaves`.
 - `apex`: for `pyramid`, `cone` and `spire`, the plan position of the apex. The default is the centroid of the outline's area.
 - `oculus`: for `dome`, the diameter of an opening at its crown.
@@ -759,7 +760,7 @@ The roof's surface is fixed by the file, so that walls can rise to it:
 These surfaces are whole, and the tops of walls and of spaces are found from them as they are. The builder then cuts them:
 
 - Where two roofs overlap in plan with no floor between their surfaces, the higher surface is the roof and the lower is cut away under it. This gives the valley where two ridges cross and the end of a ridge closed by an apse roof. Where a floor lies between the two, both stand.
-- A roof is cut off at the face of any wall that rises above it, as a lean-to is against a higher wall.
+- At each stated abutment, a roof is cut off at the face of the higher wall, as a lean-to is against a higher wall. The cut follows the intersection of the roof's planes and the wall face. The covering ends at the cut, and the roof kind flashes the joint between the faces of any side walls that close its ends. The slopes keep their stated pitches and eaves heights.
 
 The kind's covering lies above the surface and the timbers of an open roof below it. Neither moves the surface.
 
@@ -1019,7 +1020,7 @@ A vault's bounds are the space's clear interior from `springing` to `top`.
 
 ### Roof kinds
 
-- `pitched`, `flat`, `pyramid`, `cone`, `spire`, `dome`: see [Roofs](#roofs). Variants name the covering: `pitched.tile`, `flat.lead`. The covering lies on the roof's surface or within 0.5 m above it. Beyond the outline it lies only in the overhang strips along the eaves, with the mitre limit described in the [look interface](look.md#roofs). Timbers lie below the surface, within the outline, and no lower than the lowest eaves.
+- `pitched`, `flat`, `pyramid`, `cone`, `spire`, `dome`: see [Roofs](#roofs). Variants name the covering: `pitched.tile`, `flat.lead`. The covering and flashing lie on the roof's surface or within 0.5 m above it. Beyond the cut outline the covering lies only in the overhang strips along the eaves, with the mitre limit described in the [look interface](look.md#roofs). Timbers lie below the surface, within the cut outline, and no lower than the lowest eaves.
 - `dormer`: a dormer. `width`, `height`. Its bounds run back from its front to the roof's surface.
 - `parapet`: a parapet on a roof or a wall. `height`, `thickness`. Its bounds are a strip of its thickness inward from the face it is flush with, from its foot up by `height`.
 
@@ -1146,6 +1147,8 @@ Openings and placements:
 Roofs, shafts, masses and stairs:
 
 - A slope on a curved edge, a `slopes` list whose length is not the number of the outline's edges, a pitched roof whose outline is not convex, or a `dome` or `cone` on an outline that is not a circle.
+- An abutment on a roof without a convex, straight-edged outline and a surface made of planes, or without a unique continuous wall face rising above the roof along the exposed joint.
+- A dormer placed on an abutment edge.
 - A dormer on an edge with no slope, or beyond the slope.
 - A shaft whose `to` is not above its `from`, a shaft that passes through a vault, or a mass whose `top` is not above its `bottom`.
 - A stair that does not arrive at each height it serves, a `flight` or `ladder` that serves more or fewer than two heights, a `ladder` whose path has more than one segment, `serves` out of order, or `exits` that do not number the same as `serves`.

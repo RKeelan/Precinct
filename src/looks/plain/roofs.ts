@@ -14,7 +14,14 @@ import type {
 } from "../../look.ts";
 import type { RoofBaseKind } from "../../format/building.ts";
 import { newell } from "../../mesh/vec3.ts";
-import { eavesOf, overhangEdge } from "../../layout/roof-geometry.ts";
+import {
+  clipFace,
+  eavesOf,
+  facetPlane,
+  overhangEdge,
+  ROOF_COVER_HEIGHT,
+  wallCutsOf,
+} from "../../layout/roof-geometry.ts";
 import {
   all,
   at,
@@ -52,6 +59,31 @@ const byKind: Record<RoofBaseKind, string> = {
 
 /** The thickness of a covering above the roof's surface. */
 const thickness = 0.08;
+const flashingWidth = 0.15;
+/** Separation from the masonry and the covering, measured normal to each face. */
+const flashingClearance = 0.005;
+type WallCuts = ReturnType<typeof wallCutsOf>;
+
+/** Keeps the parts of a face outside the space removed by each wall cut. */
+function clearOfCuts(polygon: Vec3[], cuts: WallCuts): Vec3[][] {
+  return cuts.reduce<Vec3[][]>(
+    (faces, { distance, limits }) =>
+      faces.flatMap((face) => {
+        let middle = face;
+        const kept: Vec3[][] = [];
+        for (const { signed: limit } of limits) {
+          if (middle.every((p) => limit(plan(p)) <= tiny))
+            return [...kept, middle].filter((points) => points.length >= 3);
+          if (middle.some((p) => limit(plan(p)) < -tiny))
+            kept.push(clipFace(middle, (p) => -limit(plan(p))));
+          middle = clipFace(middle, (p) => limit(plan(p)));
+        }
+        kept.push(clipFace(middle, (p) => distance(plan(p)) + 1e-9));
+        return kept.filter((points) => points.length >= 3);
+      }),
+    [polygon],
+  );
+}
 
 /** The outward normal in plan of the edge from `a` to `b` of a polygon that runs anticlockwise. */
 function outward(a: Vec2, b: Vec2): Vec2 {
@@ -74,6 +106,8 @@ function cover(
   overhang: number,
   name: string,
   context: Context,
+  cuts: WallCuts,
+  flashingLift: number,
 ): void {
   const points = facet.points;
   const origin = points[0] as Vec3;
@@ -84,9 +118,15 @@ function cover(
   const lift =
     (dz: number) =>
     (q: Vec2): Vec3 => [q[0], q[1], surface(q) + dz];
+  const flash = lift(thickness + flashingLift);
   const inPlan = points.map(plan);
-  const outside = into(material(context.outside, name));
-  const soffit = into(material(context.outside, "timber"));
+  const clipped =
+    (sink: Sink): Sink =>
+    (polygon, facing) => {
+      for (const face of clearOfCuts(polygon, cuts)) sink(face, facing);
+    };
+  const outside = clipped(into(material(context.outside, name)));
+  const soffit = clipped(into(material(context.outside, "timber")));
   const edgeFace: EdgeFace = (a, b, [fx, fy]) =>
     outside(
       [lift(0)(a), lift(0)(b), lift(thickness)(b), lift(thickness)(a)],
@@ -97,11 +137,22 @@ function cover(
     const b = at(inPlan, i + 1);
     const edge = facet.edges[i];
     if (edge === "eaves" && overhang > 0) {
-      strip(a, b, eaves, overhang, lift, outside, soffit, edgeFace);
+      const corners = strip(
+        a,
+        b,
+        eaves,
+        overhang,
+        lift,
+        outside,
+        soffit,
+        edgeFace,
+      );
+      capStrip(corners, cuts, edgeFace);
     } else if (edge === "eaves" || edge === "verge" || edge === "cut") {
       edgeFace(a, b, outward(a, b));
     }
   });
+  if (cuts.length > 0) flashFacet(points, cuts, flash, context);
   if (facet.below !== null) {
     plane(
       into(material(context[facet.below], "timber")),
@@ -110,6 +161,55 @@ function cover(
       down,
     );
   }
+}
+
+function flashFacet(
+  points: Vec3[],
+  cuts: WallCuts,
+  lift: (p: Vec2) => Vec3,
+  context: Context,
+): void {
+  const lead = into(material(context.outside, "lead"));
+  const inset = cuts.reduce(
+    (face, { distance, limits }) =>
+      limits.length > 0
+        ? face
+        : clipFace(face, (p) => distance(plan(p)) - flashingClearance),
+    points,
+  );
+  cuts.forEach(({ inward: [x, y], distance, flashingLimits }, i) => {
+    let joint = clipFace(inset, (p) => distance(plan(p)) - flashingClearance);
+    for (const signed of flashingLimits)
+      joint = clipFace(joint, (p) => signed(plan(p)));
+    // The upstand starts at the apron bend, including where the bend crosses a hip.
+    const atBend = (p: Vec3) =>
+      Math.abs(distance(plan(p)) - flashingClearance) < tiny;
+    joint.forEach((p, j) => {
+      const next = at(joint, j + 1);
+      if (!atBend(p) || !atBend(next)) return;
+      const a = lift(plan(p));
+      const b = lift(plan(next));
+      lead(
+        [
+          a,
+          b,
+          [b[0], b[1], b[2] + flashingWidth],
+          [a[0], a[1], a[2] + flashingWidth],
+        ],
+        [x, y, 0],
+      );
+    });
+    const apron = clipFace(joint, (p) => flashingWidth - distance(plan(p)));
+    const previous = cuts.slice(0, i).map((cut) => ({
+      ...cut,
+      distance: (p: Vec2) => cut.distance(p) - flashingWidth,
+    }));
+    for (const face of clearOfCuts(apron, previous))
+      lead(
+        face.map((p) => lift(plan(p))),
+        up,
+      );
+  });
 }
 
 /**
@@ -126,7 +226,7 @@ function strip(
   outside: Sink,
   soffit: Sink,
   edgeFace: EdgeFace,
-): void {
+): Vec2[] {
   const normal = outward(a, b);
   const { a2, b2, before, after } = overhangEdge(a, b, eaves, overhang);
   outside([a, b, b2, a2].map(lift(thickness)), up);
@@ -135,14 +235,89 @@ function strip(
   const along = unit2([b[0] - a[0], b[1] - a[1]]);
   if (!before) edgeFace(a, a2, [-along[0], -along[1]]);
   if (!after) edgeFace(b2, b, along);
+  return [a, b, b2, a2];
+}
+
+/** Closes the vertical faces introduced when cuts remove part of an overhang strip. */
+function capStrip(strip: Vec2[], cuts: WallCuts, edgeFace: EdgeFace): void {
+  const ground = strip.map((p): Vec3 => [...p, 0]);
+  for (const { inward, distance, limits } of cuts) {
+    const boundaries = [
+      {
+        value: distance,
+        facing: [-inward[0], -inward[1]] satisfies Vec2,
+        limits: limits.map(({ signed }) => signed),
+      },
+      ...limits.map(({ signed: value, inward: facing }) => ({
+        value,
+        facing,
+        limits: [
+          (p: Vec2) => -distance(p),
+          ...limits
+            .map(({ signed }) => signed)
+            .filter((other) => other !== value),
+        ],
+      })),
+    ];
+    for (const { value, facing, limits } of boundaries) {
+      if (
+        !strip.some((p) => value(p) < -tiny) ||
+        !strip.some((p) => value(p) > tiny)
+      )
+        continue;
+      let ring = clipFace(ground, (p) => value(plan(p)));
+      for (const limit of limits) ring = clipFace(ring, (p) => limit(plan(p)));
+      for (const [i, p] of ring.entries()) {
+        const a = plan(p);
+        const b = plan(at(ring, i + 1));
+        if (Math.abs(value(a)) < tiny && Math.abs(value(b)) < tiny)
+          edgeFace(a, b, facing);
+      }
+    }
+  }
 }
 
 function covering(p: RoofPlacement, context: Context): void {
   const name = coverings[p.variant ?? ""] ?? byKind[p.kind];
   const overhang = p.dimensions.overhang ?? 0;
   const eaves = eavesOf(p.facets);
+  const cuts = wallCutsOf(p);
+  // A common vertical lift keeps neighbouring facets joined while clearing the steepest face.
+  const flashingLift =
+    cuts.length === 0
+      ? 0
+      : flashingClearance *
+        Math.max(
+          1,
+          ...p.facets.map(({ points }) => {
+            const normal = newell(points);
+            return normal[2] > tiny ? Math.hypot(...normal) / normal[2] : 1;
+          }),
+        );
+  const flashingHeight = thickness + flashingLift + flashingWidth;
+  if (cuts.length > 0 && flashingHeight > ROOF_COVER_HEIGHT)
+    throw new Error(
+      "unsupported roof abutment: flashing exceeds the 0.5 m covering height",
+    );
+  for (const { inward, clearance } of cuts) {
+    const bendRise =
+      flashingClearance *
+      Math.max(
+        0,
+        ...p.facets.map(({ points }) => {
+          const gradient = facetPlane(points)?.gradient;
+          return gradient
+            ? gradient[0] * inward[0] + gradient[1] * inward[1]
+            : 0;
+        }),
+      );
+    if (clearance < flashingHeight + bendRise)
+      throw new Error(
+        "unsupported roof abutment: the wall has insufficient solid height for flashing",
+      );
+  }
   for (const facet of p.facets) {
-    cover(facet, eaves, overhang, name, context);
+    cover(facet, eaves, overhang, name, context, cuts, flashingLift);
   }
 }
 
