@@ -1,0 +1,18 @@
+or {
+    `mkdtemp($prefix)`,
+    `mkdtempSync($prefix)`,
+    `$fs.mkdtemp($prefix)`,
+    `$fs.mkdtempSync($prefix)`
+} as $call where {
+    $prefix <: contains or {
+        `import.meta.dir`,
+        `import.meta.dirname`,
+        `import.meta.url`,
+        `__dirname`,
+        `process.cwd()`
+    },
+    register_diagnostic(
+        span = $call,
+        message = "Create test scratch directories under tmpdir() from node:os."
+    )
+}

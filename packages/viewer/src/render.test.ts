@@ -1,13 +1,14 @@
 import { afterAll, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { encodePng } from "../../../src/gltf/png.ts";
 import { render } from "./render.ts";
 import { serve } from "./server.ts";
 
 const example = resolve(import.meta.dir, "../../../examples/house.scene.json");
-const scratch = mkdtempSync(join(import.meta.dir, ".render-test-"));
+const scratch = mkdtempSync(join(tmpdir(), ".render-test-"));
 // One transparent pixel.
 const png = Buffer.from(await encodePng(new Uint8Array(4), 1, 1));
 
