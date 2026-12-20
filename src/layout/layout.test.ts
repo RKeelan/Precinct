@@ -25,6 +25,8 @@ import {
 import { resolve } from "./test-order.ts";
 import type { BuildingModel } from "../model/types.ts";
 import { build, buildLayout } from "./build.ts";
+import { inRing } from "./arrangement.ts";
+import { buildExteriors } from "./exterior.ts";
 import { layOutAsFarAsBuilt as partialLayout } from "./index.ts";
 import { resolve as resolveFile } from "../model/resolve.ts";
 import { houseWithHalfCellar } from "./test-shell-baselines.ts";
@@ -73,7 +75,7 @@ async function expectGolden(
 const houseModel = modelOf(house);
 const houseLayout = layOut(houseModel, "full");
 const churchDigest =
-  "74badf8a8b6f11ee85378e6eff8a953152b460f02f81fb4fd5e274eb96ab8a8d";
+  "1242a88f52dff64c0f41505c915b79cb9b0d8c29fd9a8d2a780c206ab6746647";
 
 /** The triangles of a piece, as their corners and the normal of their first corner. */
 function trianglesOf(
@@ -862,6 +864,121 @@ describe("the parish church", () => {
 
   test("builds the whole church at full detail", () => {
     expect(unbuilt).toEqual([]);
+  });
+
+  test("keeps the whole churchyard within both exterior budgets", async () => {
+    const { near, mid } = buildExteriors(churchModel, plain);
+    const openings = layout.placements.filter(
+      (p): p is OpeningPlacement =>
+        p.group === "opening" && p.side === "outside",
+    );
+    expect(openings).toHaveLength(30);
+    for (const [drawing, triangles, materials] of [
+      [near, 6000, 12],
+      [mid, 400, 8],
+    ] as const) {
+      expect(
+        drawing.pieces.reduce((n, p) => n + p.count / 3, 0),
+      ).toBeLessThanOrEqual(triangles);
+      expect(Object.keys(drawing.buffers).length).toBeLessThanOrEqual(
+        materials,
+      );
+      expect(drawing.pieces.every((p) => p.side === "outside")).toBe(true);
+      expect(drawing.pieces.filter((p) => p.part === "support")).toHaveLength(
+        17,
+      );
+      expect(checkPieces(drawing)).toEqual([]);
+      // A horizontal sightline just above each aisle roof crosses the
+      // exposed mitre where the sloping wall meets the nave.
+      const walls = drawing.pieces
+        .filter((p) => p.part === "wall")
+        .flatMap((p) => trianglesOf(drawing.buffers, p));
+      for (const [x, side] of [
+        [11.4, -1],
+        [11.4, 1],
+        [29.1, 1],
+      ] as const) {
+        expect(
+          walls.some(
+            ({ corners, normal }) =>
+              normal[1] * side > 0 &&
+              corners.every(([, y]) => (y - 18.8) * side > 0) &&
+              inRing(
+                [x, 8.91],
+                corners.map(([u, , z]) => [u, z]),
+              ),
+          ),
+        ).toBe(true);
+      }
+      const features = new Set(drawing.pieces.map((p) => p.feature));
+      for (const f of [
+        "churchyard-wall",
+        "churchyard",
+        "gate-path",
+        "churchyard-cross",
+        "west-buttress-south",
+        "west-buttress-north",
+        "spire-cross",
+        "belfry-string",
+        "stair-turret",
+        "turret-cap",
+        "main-roof",
+        "tower-spire",
+        ...openings.map((p) => p.feature),
+      ])
+        expect(features.has(f), f).toBe(true);
+      for (const f of ["high-altar", "bell", "tower-newel", "belfry-hatch"])
+        expect(features.has(f), f).toBe(false);
+      const glb = await writeGltf(drawing, {});
+      const validation = await validateBytes(glb);
+      expect(validation.issues.numErrors).toBe(0);
+    }
+    const backed = openings.filter(
+      (p) => p.kind === "window" || p.kind === "louvre",
+    );
+    const caps = near.pieces.filter((p) => p.part === "cap");
+    expect(caps).toHaveLength(backed.length);
+    for (const p of backed) {
+      const cap = caps.find((c) => c.feature === p.feature);
+      if (!cap || !p.hole.back) throw new Error(p.feature);
+      expect(cap.count / 3).toBe(p.hole.back.length - 2);
+      const angle = (p.frame.rotation * Math.PI) / 180;
+      const [ox, oy] = p.frame.origin;
+      for (const { corners } of trianglesOf(near.buffers, cap))
+        for (const [x, y] of corners)
+          expect(
+            (y - oy) * Math.cos(angle) - (x - ox) * Math.sin(angle),
+          ).toBeCloseTo(p.hole.depth, 4);
+    }
+    expect(
+      mid.pieces.some(
+        (p) => p.part === "reveal" && p.feature !== "churchyard-gate",
+      ),
+    ).toBe(false);
+    expect(
+      Object.values(mid.materials).every((m) => (m.opacity ?? 1) === 1),
+    ).toBe(true);
+  });
+
+  test("reports a missing exterior fitting by level and identifier", () => {
+    const look: Look = {
+      ...plain,
+      kinds: {
+        ...plain.kinds,
+        fixture: {
+          ...plain.kinds.fixture,
+          "finial.cross": {
+            make(p, context, buffers) {
+              if (context.lod === "full")
+                plain.kinds.fixture?.finial?.make(p, context, buffers);
+            },
+          },
+        },
+      },
+    };
+    expect(() => buildExteriors(churchModel, look)).toThrow(
+      "Missing mid exterior fixture spire-cross",
+    );
   });
 
   test("cuts the eight bays and clerestory windows through both faces", () => {

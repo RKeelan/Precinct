@@ -69,9 +69,17 @@ export const supports: Record<SupportBaseKind, Kind<SupportPlacement>> = {
       [-size(p, "projection"), height],
     ]);
   }),
-  buttress: support((p, sink) => {
+  buttress: support((p, sink, sides) => {
     const height = size(p, "height");
     const projection = size(p, "projection");
+    if (sides === 6) {
+      attached(sink, p, [
+        [0, 0],
+        [0, height],
+        [-projection, 0],
+      ]);
+      return;
+    }
     const weathering = Math.min(projection, height / 3);
     attached(sink, p, [
       [0, 0],

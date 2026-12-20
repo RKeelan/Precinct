@@ -24,6 +24,7 @@ import {
   material,
   plane,
   prism,
+  size,
   rods,
   type Sink,
   sided,
@@ -224,7 +225,13 @@ function filling(
     make(input, context) {
       const p = copyPlacement(input);
       if (context.lod === "reduced") {
-        panel(p, context, name);
+        panel(
+          p,
+          context,
+          context.exterior && (p.kind === "gate" || p.kind === "louvre")
+            ? "door"
+            : name,
+        );
         return;
       }
       full(p, sided(context, name, toFront, p.side, p.back), context);
@@ -272,6 +279,16 @@ const window: Kind<OpeningPlacement> = {
     const p = copyPlacement(input);
     const pane = p.variant === "shuttered" ? "door" : "glass";
     if (context.lod === "reduced") {
+      if (p.hole.surface && p.hole.head === "pointed") {
+        const w = size(p, "width") / 2,
+          h = size(p, "height");
+        p.hole.filling = [
+          [-w, 0],
+          [w, 0],
+          [w, h],
+          [-w, h],
+        ];
+      }
       panel(p, context, pane, pane === "glass" ? "glazing" : pane);
       return;
     }

@@ -101,7 +101,8 @@ function stack(
 const fixture: Kind<FixturePlacement> = {
   make(input, context, buffers) {
     const p = copyPlacement(input);
-    if (context.lod === "reduced" && small.has(p.kind)) return;
+    if (context.lod === "reduced" && small.has(p.kind) && !context.exterior)
+      return;
     const sink = into(material(buffers, materials[p.kind]));
     const height = size(p, "height");
     if (p.kind === "chimney" && p.roofSurface?.length) {

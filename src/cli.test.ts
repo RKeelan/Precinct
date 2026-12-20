@@ -510,7 +510,7 @@ describe("precinct validate", () => {
     const { stderr, code } = await run(...args);
     expect(stderr.trim().split("\n")).toEqual([
       "Usage: precinct validate <file>",
-      "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>]",
+      "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>] [--exteriors]",
       "       precinct plan <file> --out <folder>",
       "       precinct serve <path>... [--host <address>] [--port <n>] [--look <module>] [--texture-size <pixels>]",
       "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>] [--texture-size <pixels>]",
@@ -540,6 +540,24 @@ test.each([
 );
 
 describe("precinct build", () => {
+  test("writes both exteriors and reports their costs", async () => {
+    const folder = mkdtempSync(join(scratch, "exteriors-"));
+    const { stdout, stderr, code } = await run(
+      "build",
+      "examples/parish-church.building.json",
+      "--exteriors",
+      "--out",
+      folder,
+    );
+    expect(stderr).toBe("");
+    expect(code).toBe(0);
+    for (const level of ["near", "mid"]) {
+      const path = join(folder, `parish-church.${level}.glb`);
+      expect(stdout).toContain(path);
+      expect(await Bun.file(path).slice(0, 4).text()).toBe("glTF");
+    }
+    expect(stdout.match(/triangles, \d+ materials/g)).toHaveLength(2);
+  });
   test("writes the selected look's material and caps its texture size", async () => {
     const folder = join(scratch, "custom-look");
     const { stdout, stderr, code } = await run(
@@ -899,7 +917,7 @@ describe("main", () => {
     const { err, code } = await runMain("unknown");
     expect(err).toEqual([
       "Usage: precinct validate <file>",
-      "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>]",
+      "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>] [--exteriors]",
       "       precinct plan <file> --out <folder>",
       "       precinct serve <path>... [--host <address>] [--port <n>] [--look <module>] [--texture-size <pixels>]",
       "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>] [--texture-size <pixels>]",

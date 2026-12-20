@@ -9,8 +9,8 @@ import { layoutOf } from "../bodies/derive.ts";
 import { type Layout as Bodies, sliceAt } from "../bodies/layout.ts";
 import { type Placed, placeAll } from "../bodies/opening-checks.ts";
 import { cavityAt, topAt } from "../bodies/interiors.ts";
-import { highest, lowest } from "../walls/profiles.ts";
-import { overlap } from "../model/region.ts";
+import { heightAt, highest, lowest } from "../walls/profiles.ts";
+import { distanceAlong, overlap } from "../model/region.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
 import { type Edge, stationAt } from "../model/edges.ts";
 import { edgeToPlot } from "../model/frames.ts";
@@ -875,7 +875,17 @@ function masonryAtPoint(
   for (const pieces of cut?.space.inWall ? [] : context.bodies.pieces) {
     for (const piece of pieces) {
       if (holds(piece.outline)) {
-        ranges.push([piece.base, piece.top]);
+        // A piece's bounds span its whole length. At a sloping junction the
+        // shorter wall hides its neighbour only up to the local roof line.
+        const { body } = piece;
+        const edge = context.bodies.walls.stretches[body.stretch]?.edge;
+        if (edge?.shape === "segment" && body.top) {
+          const at = distanceAlong(edge, heightPoint);
+          ranges.push([
+            Math.max(piece.base, heightAt(body.base, at)),
+            Math.min(piece.top, heightAt(body.top, at)),
+          ]);
+        } else ranges.push([piece.base, piece.top]);
       }
     }
   }

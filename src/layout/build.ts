@@ -69,7 +69,7 @@ export function build(building: BuildingModel, look: Look, lod: Lod): Model {
 
 /** Builds a model from a layout with a look. */
 export function buildLayout(layout: Layout, look: Look): Model {
-  const builder = new Builder(look);
+  const builder = new Builder(look, layout.exterior);
   builder.copyShell(layout);
   for (const placement of layout.placements)
     builder.place(placement, layout.lod);
@@ -84,7 +84,9 @@ class Builder {
   readonly #reported = new Set<string>();
   #lastShellBuffer?: string;
 
-  constructor(look: Look) {
+  readonly #exterior: boolean;
+  constructor(look: Look, exterior = false) {
+    this.#exterior = exterior;
     this.#look = look;
   }
 
@@ -368,7 +370,7 @@ class Builder {
     try {
       kind.make(
         lookInput(placement),
-        { lod, inside, outside },
+        { lod, inside, outside, ...(this.#exterior ? { exterior: true } : {}) },
         placement.side === "inside" ? inside : outside,
       );
     } catch (error) {
@@ -576,7 +578,11 @@ function isRoofSurface(
 }
 
 /** The triangles from `start` to `start + count` of a mesh, with the vertices they use. */
-function slice(source: MeshArrays, start: number, count: number): GrowableMesh {
+export function slice(
+  source: MeshArrays,
+  start: number,
+  count: number,
+): GrowableMesh {
   const part: GrowableMesh = {
     positions: [],
     normals: [],

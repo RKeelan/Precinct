@@ -12,6 +12,7 @@ import { isTextureSize, MAX_TEXTURE_SIZE, writeGltf } from "./gltf/write.ts";
 import type { BuildingModel } from "./model/types.ts";
 import { drawPlans } from "./plan/index.ts";
 import { build, formatMissingKind } from "./layout/build.ts";
+import { buildExteriors } from "./layout/exterior.ts";
 import { UnbuiltError } from "./layout/index.ts";
 import type { Look } from "./look.ts";
 import plain from "./looks/plain/index.ts";
@@ -20,7 +21,7 @@ import * as scene from "./scene/index.ts";
 
 const usage = [
   "Usage: precinct validate <file>",
-  "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>]",
+  "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>] [--exteriors]",
   "       precinct plan <file> --out <folder>",
   "       precinct serve <path>... [--host <address>] [--port <n>] [--look <module>] [--texture-size <pixels>]",
   "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>] [--texture-size <pixels>]",
@@ -46,6 +47,7 @@ export async function main(
         options.out,
         look ?? plain,
         options.textureSize,
+        options.exteriors,
         out,
         err,
       );
@@ -90,12 +92,20 @@ export async function main(
 
 function buildOptions(
   args: string[],
-): { out: string; look?: string; textureSize?: number } | undefined {
+):
+  | { out: string; look?: string; textureSize?: number; exteriors: boolean }
+  | undefined {
+  let exteriors = false;
   let out: string | undefined;
   let look: string | undefined;
   let textureSize: number | undefined;
-  for (let i = 0; i < args.length; i += 2) {
-    const [flag, value] = [args[i], args[i + 1]];
+  for (let i = 0; i < args.length;) {
+    const flag = args[i++];
+    if (flag === "--exteriors" && !exteriors) {
+      exteriors = true;
+      continue;
+    }
+    const value = args[i++];
     if (!value || value.startsWith("--")) return undefined;
     if (flag === "--out" && out === undefined) out = value;
     else if (flag === "--look" && look === undefined) look = value;
@@ -107,7 +117,7 @@ function buildOptions(
       textureSize = Number(value);
     else return undefined;
   }
-  return out === undefined ? undefined : { out, look, textureSize };
+  return out === undefined ? undefined : { out, look, textureSize, exteriors };
 }
 
 function validTextureSize(value: string): boolean {
@@ -229,13 +239,44 @@ async function buildFile(
   folder: string,
   look: Look,
   textureSize: number | undefined,
+  exteriors: boolean,
   out: (line: string) => void,
   err: (line: string) => void,
 ): Promise<number> {
   const building = await readModel(file, out, err);
   if (typeof building === "number") return building;
+  const ensureFolder = () => {
+    if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory())
+      mkdirSync(resolvePath(folder), { recursive: true });
+  };
   let bytes: Uint8Array;
   try {
+    if (exteriors) {
+      const pair = buildExteriors(building, look);
+      const assets = [];
+      for (const level of ["near", "mid"] as const) {
+        const drawing = pair[level];
+        const path = join(
+          folder,
+          `${basename(file, ".building.json")}.${level}.glb`,
+        );
+        const count = drawing.pieces.reduce((n, p) => n + p.count / 3, 0);
+        assets.push({
+          path,
+          count,
+          materials: Object.keys(drawing.buffers).length,
+          bytes: await writeGltf(drawing, { textureSize }),
+        });
+      }
+      ensureFolder();
+      for (const asset of assets) {
+        await Bun.write(asset.path, asset.bytes);
+        out(
+          `Wrote ${asset.path} (${asset.count} triangles, ${asset.materials} materials)`,
+        );
+      }
+      return 0;
+    }
     const model = build(building, look, "full");
     for (const missing of model.missing) {
       out(formatMissingKind(missing));
@@ -248,7 +289,7 @@ async function buildFile(
     return 1;
   }
   const path = join(folder, `${basename(file, ".building.json")}.glb`);
-  mkdirSync(folder, { recursive: true });
+  ensureFolder();
   await Bun.write(path, bytes);
   out(`Wrote ${path}`);
   return 0;

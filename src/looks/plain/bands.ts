@@ -46,7 +46,8 @@ const courses: Record<CourseBaseKind, { projection: number; height: number }> =
 export const course: Kind<CoursePlacement> = {
   make(input, context, buffers) {
     const p = copyPlacement(input);
-    if (context.lod === "reduced") return;
+    const flat = context.lod === "reduced";
+    if (flat && !context.exterior) return;
     const { projection, height } = courses[p.kind];
     const sink = all(into(material(buffers, "dressed-stone")));
     for (const run of p.runs) {
@@ -57,10 +58,22 @@ export const course: Kind<CoursePlacement> = {
         ? heights.map((z) => p.base ?? z - height)
         : heights;
       const top = plinth ? heights : heights.map((z) => z + height);
-      band(sink, points.map(plan), -projection, 0, bottom, top, {
-        closed,
-        omit: plinth ? ["hi", "bottom"] : ["hi"],
-      });
+      band(
+        sink,
+        points.map(plan),
+        flat ? -0.025 : -projection,
+        0,
+        bottom,
+        top,
+        {
+          closed,
+          omit: flat
+            ? ["hi", "bottom", "top"]
+            : plinth
+              ? ["hi", "bottom"]
+              : ["hi"],
+        },
+      );
     }
   },
 };

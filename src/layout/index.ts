@@ -10,6 +10,7 @@
  * what of it is not built.
  */
 
+import { allHolders } from "../model/queries.ts";
 import type { Layout } from "../look.ts";
 import {
   masonryFace,
@@ -80,9 +81,25 @@ export function layOutAsFarAsBuilt(
   lod: Lod,
   visitFloor?: VisitFloor,
 ): { layout: Layout; unbuilt: Unbuilt[] } {
+  return makeLayout(building, lod, false, visitFloor);
+}
+
+/** An exterior can keep the wall intact behind surface representations of enclosed openings. */
+export function exteriorLayout(building: BuildingModel, lod: Lod): Layout {
+  const { layout, unbuilt } = makeLayout(building, lod, true);
+  if (unbuilt.length) throw new UnbuiltError(unbuilt);
+  return { ...layout, exterior: true };
+}
+
+function makeLayout(
+  building: BuildingModel,
+  lod: Lod,
+  exterior: boolean,
+  visitFloor?: VisitFloor,
+) {
   const context = contextOf(building, lod);
   context.cavityPlan = cavityPlanOf(context);
-  if (lod === "reduced") {
+  if (lod === "reduced" && !exterior) {
     context.unbuilt(building.id, "the caps of the reduced level of detail");
   }
   const shell = new Shell();
@@ -97,13 +114,65 @@ export function layOutAsFarAsBuilt(
       );
       return false;
     });
+  const cuts = cutFrames(context, frames).filter((f) => {
+    if (!exterior || f.frontMark === f.backMark || !f.through) return true;
+    if (
+      f.frontMark !== "outside" ||
+      !onStraight(f.placed) ||
+      !f.placed.opening.kind
+    ) {
+      context.unbuilt(
+        f.placed.opening.id,
+        "an exterior opening without a straight, outward-facing filling",
+      );
+    }
+    return lod === "full";
+  });
   const shafts = planShafts(context);
   const placements = makePlacements(context, frames, shafts);
+  if (exterior) {
+    for (const h of allHolders(building)) {
+      for (const r of h.roofs.values())
+        if (r.oculus || r.overhang || r.walkable || r.dormers.size)
+          context.unbuilt(
+            r.id,
+            "an exterior roof with an oculus, overhang, walkable surface or dormer",
+          );
+      for (const s of h.spaces.values()) {
+        if (
+          typeof s.ceiling === "object" &&
+          s.ceiling.vault &&
+          s.ceiling.oculus
+        )
+          context.unbuilt(s.id, "an exterior oculus");
+        if (h.sort !== "plot" && !context.enclosed.has(s.id))
+          context.unbuilt(s.id, "an open room in an enclosed exterior");
+      }
+    }
+    for (const { shaft } of shafts) {
+      if (
+        !placements.some(
+          (p) =>
+            p.feature === shaft.id &&
+            p.group === "shaft" &&
+            p.side === "inside" &&
+            p.back === "inside",
+        )
+      )
+        context.unbuilt(shaft.id, "an exterior or unfilled shaft");
+    }
+    for (const p of placements)
+      if (
+        p.group === "arcade" &&
+        (p.side === "outside" || p.back === "outside")
+      )
+        context.unbuilt(p.feature, "an outdoor arcade in an enclosed exterior");
+  }
   setSlabRoofs(context, placements);
   const faces = makeWalls(
     context,
     shell,
-    cutFrames(context, frames),
+    cuts,
     placements.filter((p) => p.group === "arcade"),
   );
   makeFloors(context, shell, shafts, visitFloor);

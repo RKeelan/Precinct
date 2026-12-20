@@ -211,6 +211,8 @@ export interface Kind<P extends Placement = Placement> {
 }
 
 export interface Context {
+  /** A drawing of the exterior. Keep small visible features at both levels. */
+  exterior?: boolean;
   lod: "full" | "reduced";
   inside: MeshBuffers;
   outside: MeshBuffers;
@@ -269,6 +271,8 @@ export interface OpeningPlacement extends PlacementBase {
   group: "opening";
   kind: OpeningBaseKind;
   hole: {
+    /** A surface representation on a solid wall in a reduced exterior. */
+    surface?: true;
     /** The hole's profile at the front face, in x and z. */
     front: Vec2[];
     /** The hole's profile at the filling, in x and z. */
@@ -493,6 +497,7 @@ export interface MeshBuffer {
 
 /** The shell and the placements of a building, made without a look. */
 export interface Layout {
+  exterior?: boolean;
   lod: "full" | "reduced";
   buffers: Record<string, MeshData>;
   pieces: LayoutPiece[];
@@ -513,6 +518,11 @@ export interface LayoutWallFace {
 export interface LayoutPiece extends Piece {
   /** The cut or exposed surface that supplies this construction piece's material. */
   wallPart?: WallPart;
+}
+
+export interface ExteriorPair {
+  near: Model;
+  mid: Model;
 }
 
 export interface Model {
