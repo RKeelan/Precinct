@@ -1,0 +1,135 @@
+{
+  "$schema": "../schema/scene-v1.json",
+  "version": 1,
+  "id": "public-baths-views",
+  "name": "Roman public baths",
+  "building": "public-baths.building.json",
+  "light": {
+    "time": "14:30"
+  },
+  "cameras": {
+    "street": {
+      "view": "free",
+      "position": [-12, -28],
+      "height": 17,
+      "target": [17, 13],
+      "targetHeight": 2.4,
+      "fov": 36,
+      "name": "Street and shopfronts"
+    },
+    "court": {
+      "view": "free",
+      "position": [10, 6.5],
+      "height": 1.7,
+      "target": [11, 21],
+      "targetHeight": 2.4,
+      "fov": 66,
+      "name": "Garden court"
+    },
+    "roofs": {
+      "view": "free",
+      "position": [41, 39],
+      "height": 32,
+      "target": [18, 16],
+      "targetHeight": 2,
+      "fov": 48,
+      "name": "Roof cistern and heating block"
+    },
+    "changing": {
+      "view": "free",
+      "position": [17.32, 22.1],
+      "height": 1.6,
+      "target": [12, 25.4],
+      "targetHeight": 1.93,
+      "fov": 78,
+      "name": "Changing room"
+    },
+    "cold": {
+      "view": "free",
+      "position": [8.13, 24.5],
+      "height": 2.3,
+      "target": [5.6, 24.5],
+      "targetHeight": 0.34,
+      "fov": 81,
+      "name": "Cold plunge"
+    },
+    "warm": {
+      "view": "free",
+      "position": [19, 20.6],
+      "height": 1.58,
+      "target": [21, 25.5],
+      "targetHeight": 1.65,
+      "fov": 71,
+      "name": "Warm room"
+    },
+    "hot": {
+      "view": "free",
+      "position": [21, 9.96],
+      "height": 2.28,
+      "target": [21, 18],
+      "targetHeight": 1.35,
+      "fov": 51,
+      "name": "Hot bath"
+    },
+    "labrum": {
+      "view": "free",
+      "position": [22.9, 14],
+      "height": 1.64,
+      "target": [21, 8],
+      "targetHeight": 1.63,
+      "fov": 62,
+      "name": "Labrum"
+    },
+    "furnace": {
+      "view": "free",
+      "position": [27.51, 13.55],
+      "height": 2.64,
+      "target": [25.45, 16.4],
+      "targetHeight": 1.28,
+      "fov": 80,
+      "name": "Furnace and boilers"
+    },
+    "service": {
+      "view": "free",
+      "position": [30, -7],
+      "height": 8,
+      "target": [26, 14],
+      "targetHeight": 3.8,
+      "fov": 42,
+      "name": "Service court"
+    },
+    "dome": {
+      "view": "free",
+      "position": [7, 24.5],
+      "height": 0.61,
+      "target": [5.34, 24.5],
+      "targetHeight": 3.85,
+      "fov": 86,
+      "name": "Painted dome"
+    },
+    "boilers": {
+      "view": "free",
+      "position": [27.58, 22.47],
+      "height": 2.25,
+      "target": [25.2, 18],
+      "targetHeight": 1.35,
+      "fov": 62,
+      "name": "Boilers"
+    },
+    "small": {
+      "view": "free",
+      "position": [31.4, 23.42],
+      "height": 1.64,
+      "target": [31, 27.8],
+      "targetHeight": 1.87,
+      "fov": 83,
+      "name": "Second changing room"
+    },
+    "plan": {
+      "view": "floor-plan",
+      "of": "baths",
+      "level": "ground",
+      "name": "Ground plan"
+    }
+  }
+}
