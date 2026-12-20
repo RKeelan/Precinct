@@ -1,0 +1,90 @@
+{
+  "$schema": "../schema/scene-v1.json",
+  "version": 1,
+  "id": "temple-views",
+  "name": "Roman podium temple",
+  "building": "podium-temple.building.json",
+  "light": {
+    "time": "14:30"
+  },
+  "cameras": {
+    "street": {
+      "view": "free",
+      "position": [-15, -13],
+      "height": 14,
+      "target": [6, 11],
+      "targetHeight": 4,
+      "fov": 44,
+      "name": "From the street"
+    },
+    "front": {
+      "view": "free",
+      "position": [6, -11],
+      "height": 1.7,
+      "target": [6, 8],
+      "targetHeight": 5.8,
+      "fov": 46,
+      "name": "Temple front"
+    },
+    "east": {
+      "view": "free",
+      "position": [29, 5],
+      "height": 8,
+      "target": [6, 14],
+      "targetHeight": 5.3,
+      "fov": 39,
+      "name": "East flank"
+    },
+    "rear": {
+      "view": "free",
+      "position": [-11, 41],
+      "height": 7,
+      "target": [6, 18],
+      "targetHeight": 5.5,
+      "fov": 45,
+      "name": "Rear and vault entrance"
+    },
+    "altar": {
+      "view": "free",
+      "position": [3.4, -1],
+      "height": 1.65,
+      "target": [6, 5],
+      "targetHeight": 2.7,
+      "fov": 66,
+      "name": "Altar and steps"
+    },
+    "porch": {
+      "view": "free",
+      "position": [6, 7.9],
+      "height": 4,
+      "target": [6, 15.5],
+      "targetHeight": 5.6,
+      "fov": 70,
+      "name": "Porch"
+    },
+    "cella": {
+      "view": "free",
+      "position": [6, 16.1],
+      "height": 4,
+      "target": [6, 23],
+      "targetHeight": 5.1,
+      "fov": 66,
+      "name": "Cella"
+    },
+    "vault": {
+      "view": "free",
+      "position": [6, 24.7],
+      "height": 1.45,
+      "target": [6, 17],
+      "targetHeight": 1,
+      "fov": 80,
+      "name": "Podium vault"
+    },
+    "plan": {
+      "view": "floor-plan",
+      "of": "temple",
+      "level": "podium",
+      "name": "Temple plan"
+    }
+  }
+}

@@ -163,7 +163,15 @@ export function arcadeBays(
           springing + (widest > 0 ? (rise * Math.max(0, span)) / widest : 0),
       };
     });
-    arcades.push({ name, space: spaceId, edge: edgeNumber, springing, bays });
+    arcades.push({
+      name,
+      space: spaceId,
+      edge: edgeNumber,
+      freeStart: startFace === undefined,
+      freeEnd: endFace === undefined,
+      springing,
+      bays,
+    });
   }
   return { arcades, spanless };
 }

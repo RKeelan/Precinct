@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { validateBytes } from "gltf-validator";
 import church from "../../examples/parish-church.building.json";
+import temple from "../../examples/podium-temple.building.json";
 import priory from "../../examples/priory.building.json";
 import house from "../../examples/house.building.json";
 import { parseBuilding } from "../format/parse.ts";
@@ -855,6 +856,94 @@ describe("a look's kind that fails", () => {
         },
       },
     ]);
+  });
+});
+
+describe("the Roman podium temple", () => {
+  const model = modelOf(temple);
+
+  test("eight columns carry the porch and the vault ends in masonry above the springing", () => {
+    const { layout, unbuilt } = partialLayout(model, "full");
+    expect(unbuilt).toEqual([]);
+    const columns = layout.placements.filter(
+      (p) => p.group === "support" && p.kind === "column",
+    );
+    expect(columns).toHaveLength(8);
+    expect(
+      columns
+        .filter((p) => p.frame.origin[1] === 8)
+        .map((p) => p.frame.origin[0])
+        .sort((a, b) => a - b),
+    ).toEqual([2, 4.4, 7.6, 10]);
+    const full = buildLayout(layout, plain);
+    expect(full.missing).toEqual([]);
+    const faces = full.pieces.flatMap((p) => trianglesOf(full.buffers, p));
+    expect(
+      faces.some(
+        ({ corners, normal }) =>
+          normal[1] > 0.99 &&
+          corners.every(([, y]) => y === 17) &&
+          inRing(
+            [6, 2],
+            corners.map(([x, , z]) => [x, z]),
+          ),
+      ),
+    ).toBe(true);
+  });
+
+  test("the porch corners stand clear and both exterior drawings retain the approach", () => {
+    const { near, mid } = buildExteriors(model, plain);
+    for (const [drawing, budget, materials] of [
+      [near, 6000, 12],
+      [mid, 400, 8],
+    ] as const) {
+      const features = new Set(drawing.pieces.map((p) => p.feature));
+      for (const name of [
+        "west-steps",
+        "east-steps",
+        "west-gate",
+        "east-gate",
+        "street-altar",
+        "porch-steps",
+        "cella-door",
+        "vault-door",
+        "temple-roof",
+      ])
+        expect(features.has(name), name).toBe(true);
+      expect(features.has("cult-shrine")).toBe(false);
+      const faces = drawing.pieces
+        .filter((p) => p.part === "wall" || p.part === "reveal")
+        .flatMap((p) => trianglesOf(drawing.buffers, p));
+      for (const x of [2, 10]) {
+        expect(
+          faces.some(
+            ({ corners }) =>
+              corners.every(([, y]) => Math.abs(y - 7.6) < 0.001) &&
+              inRing(
+                [x, 5],
+                corners.map(([u, , z]) => [u, z]),
+              ),
+          ),
+        ).toBe(false);
+        for (const z of [2.4, 9]) {
+          const cover = faces.filter(
+            ({ corners }) =>
+              corners.every((q) => Math.abs(q[2] - z) < 0.001) &&
+              inRing(
+                [x + 0.13, 8.05],
+                corners.map(([u, v]) => [u, v]),
+              ),
+          );
+          expect(cover).toHaveLength(1);
+        }
+      }
+      expect(
+        drawing.pieces.reduce((sum, p) => sum + p.count / 3, 0),
+      ).toBeLessThanOrEqual(budget);
+      expect(Object.keys(drawing.buffers).length).toBeLessThanOrEqual(
+        materials,
+      );
+    }
   });
 });
 

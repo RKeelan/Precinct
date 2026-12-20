@@ -197,6 +197,9 @@ export interface ArcadeBays {
   /** The space that states the arcade, and its edge. */
   space: Id;
   edge: number;
+  /** Whether each end stands free, even if a wall and a support have the same width. */
+  freeStart: boolean;
+  freeEnd: boolean;
   /** The height the openings spring from, in the plot's z. */
   springing: number;
   bays: Bay[];

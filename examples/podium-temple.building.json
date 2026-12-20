@@ -1,0 +1,358 @@
+{
+  "$schema": "../schema/building-v1.json",
+  "version": 1,
+  "id": "podium-temple",
+  "name": "Roman podium temple",
+  "types": {
+    "walls": {
+      "marble": {
+        "construction": "masonry.marble",
+        "thickness": 0.8
+      },
+      "beam": {
+        "construction": "masonry.entablature",
+        "thickness": 0.8
+      }
+    },
+    "openings": {
+      "statue-niche": {
+        "width": 1.2,
+        "height": 2.3,
+        "depth": 0.45,
+        "head": "round"
+      }
+    }
+  },
+  "defaults": {
+    "wall": "marble",
+    "surface": "stone.flags"
+  },
+  "plot": {
+    "outline": {
+      "rect": [0, 0, 12, 27]
+    },
+    "frontage": [0, 1],
+    "surface": "stone.lava"
+  },
+  "buildings": {
+    "temple": {
+      "origin": [0, 0],
+      "levels": {
+        "ground": 0,
+        "landing": {
+          "height": 0.72,
+          "solid": true,
+          "construction": "masonry.travertine"
+        },
+        "podium": {
+          "height": 2.4,
+          "solid": true,
+          "construction": "masonry.travertine"
+        }
+      },
+      "divisions": {
+        "flank": {
+          "from": [2, 15.7],
+          "to": [2, 25.1],
+          "pattern": [
+            {
+              "count": 4
+            }
+          ]
+        }
+      },
+      "spaces": {
+        "porch": {
+          "level": "podium",
+          "outline": {
+            "rect": [2, 8, 8, 7.5]
+          },
+          "edges": [
+            {
+              "arcade": {
+                "kind": "colonnade",
+                "pattern": [2.4, 3.2, 2.4],
+                "support": {
+                  "kind": "column.corinthian",
+                  "diameter": 0.8
+                },
+                "height": 6.6,
+                "wall": "beam"
+              }
+            },
+            {
+              "arcade": {
+                "kind": "colonnade",
+                "pattern": [
+                  {
+                    "count": 3
+                  }
+                ],
+                "support": {
+                  "kind": "column.corinthian",
+                  "diameter": 0.8
+                },
+                "height": 6.6,
+                "wall": "beam"
+              }
+            },
+            null,
+            {
+              "arcade": {
+                "kind": "colonnade",
+                "pattern": [
+                  {
+                    "count": 3
+                  }
+                ],
+                "support": {
+                  "kind": "column.corinthian",
+                  "diameter": 0.8
+                },
+                "height": 6.6,
+                "wall": "beam"
+              }
+            }
+          ],
+          "ceiling": {
+            "kind": "flat",
+            "top": 9.4
+          }
+        },
+        "cella": {
+          "level": "podium",
+          "outline": {
+            "rect": [2, 15.5, 8, 9.8]
+          },
+          "edges": "marble",
+          "ceiling": {
+            "kind": "flat.coffered",
+            "top": 9.4
+          },
+          "surface": "tile.lozenge"
+        },
+        "vault": {
+          "level": "ground",
+          "outline": {
+            "rect": [4.5, 17, 3, 8]
+          },
+          "edges": "open",
+          "ceiling": {
+            "kind": "barrel",
+            "springing": 1.45,
+            "top": 2.18,
+            "axis": 90
+          }
+        },
+        "terrace": {
+          "level": "landing",
+          "outline": {
+            "rect": [1.6, 2.4, 8.8, 5.2]
+          },
+          "edges": "open",
+          "ceiling": "none"
+        }
+      },
+      "masses": {
+        "west-cheek": {
+          "outline": {
+            "rect": [1.6, 4.8, 1.1, 2.8]
+          },
+          "bottom": 0,
+          "top": 2.4,
+          "construction": "masonry.travertine",
+          "mode": "additive"
+        },
+        "east-cheek": {
+          "outline": {
+            "rect": [9.3, 4.8, 1.1, 2.8]
+          },
+          "bottom": 0,
+          "top": 2.4,
+          "construction": "masonry.travertine",
+          "mode": "additive"
+        },
+        "podium-lip": {
+          "outline": {
+            "rect": [1.32, 7.6, 9.36, 18.38]
+          },
+          "bottom": 2.21,
+          "top": 2.4,
+          "construction": "masonry.marble"
+        }
+      },
+      "stairs": {
+        "west-steps": {
+          "kind": "flight.stone",
+          "path": [
+            [3, 1],
+            [3, 2.4]
+          ],
+          "width": 1.6,
+          "serves": ["ground", "landing"]
+        },
+        "east-steps": {
+          "kind": "flight.stone",
+          "path": [
+            [9, 1],
+            [9, 2.4]
+          ],
+          "width": 1.6,
+          "serves": ["ground", "landing"]
+        },
+        "porch-steps": {
+          "kind": "flight.stone",
+          "path": [
+            [6, 4.8],
+            [6, 7.6]
+          ],
+          "width": 6.6,
+          "serves": ["landing", "podium"]
+        }
+      },
+      "openings": {
+        "cella-door": {
+          "on": "cella",
+          "edge": 0,
+          "at": 4,
+          "width": 2.6,
+          "height": 4.9,
+          "kind": "door.panelled",
+          "leaves": 2
+        },
+        "east-niche": {
+          "on": "cella",
+          "edge": 1,
+          "face": "inside",
+          "division": "flank",
+          "bays": [1, 2],
+          "type": "statue-niche",
+          "sill": 3.3
+        },
+        "west-niche": {
+          "on": "cella",
+          "edge": 3,
+          "face": "inside",
+          "division": "flank",
+          "bays": [1, 2],
+          "type": "statue-niche",
+          "sill": 3.3
+        },
+        "vault-door": {
+          "on": "vault",
+          "edge": 2,
+          "at": 1.5,
+          "width": 1.1,
+          "height": 1.8,
+          "kind": "door.panelled"
+        },
+        "west-gate": {
+          "on": "screen",
+          "edge": 0,
+          "at": 1.4,
+          "width": 1.6,
+          "height": 1,
+          "kind": "gate.iron",
+          "entrance": true
+        },
+        "east-gate": {
+          "on": "screen",
+          "edge": 0,
+          "at": 7.4,
+          "width": 1.6,
+          "height": 1,
+          "kind": "gate.iron",
+          "entrance": true
+        },
+        "altar-rail": {
+          "on": "screen",
+          "edge": 0,
+          "at": 4.4,
+          "width": 4.1,
+          "height": 1,
+          "kind": "grille.iron"
+        }
+      },
+      "supports": {
+        "east-pilaster": {
+          "kind": "pilaster.corinthian",
+          "on": "cella",
+          "edge": 1,
+          "division": "flank",
+          "lines": [0, 4],
+          "width": 0.74,
+          "projection": 0.2,
+          "height": 6.6,
+          "base": "podium"
+        },
+        "west-pilaster": {
+          "kind": "pilaster.corinthian",
+          "on": "cella",
+          "edge": 3,
+          "division": "flank",
+          "lines": [0, 4],
+          "width": 0.74,
+          "projection": 0.2,
+          "height": 6.6,
+          "base": "podium"
+        }
+      },
+      "courses": {
+        "porch-cornice": {
+          "kind": "cornice",
+          "on": "porch",
+          "edges": [3, 0, 1],
+          "height": 9.8
+        },
+        "cella-cornice": {
+          "kind": "cornice",
+          "on": "cella",
+          "edges": [1, 2, 3],
+          "height": 9.8
+        }
+      },
+      "roofs": {
+        "temple-roof": {
+          "kind": "pitched.tile",
+          "outline": {
+            "rect": [2, 8, 8, 17.3]
+          },
+          "eaves": 10.35,
+          "slopes": [null, 20, null, 20]
+        }
+      },
+      "fixtures": {
+        "cult-shrine": {
+          "kind": "monument.aedicula",
+          "in": "cella",
+          "position": [6, 23.7],
+          "width": 2.8,
+          "depth": 1.6,
+          "height": 5,
+          "rotation": 270
+        },
+        "street-altar": {
+          "kind": "altar",
+          "position": [6, 3.25],
+          "width": 2,
+          "depth": 1,
+          "height": 1.2,
+          "rotation": 270,
+          "in": "terrace"
+        }
+      },
+      "walls": {
+        "screen": {
+          "path": [
+            [1.6, 2.4],
+            [10.4, 2.4]
+          ],
+          "construction": "masonry.travertine",
+          "base": 0.72,
+          "top": 1.72,
+          "thickness": 0.14
+        }
+      }
+    }
+  }
+}
