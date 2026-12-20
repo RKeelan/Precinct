@@ -2289,10 +2289,9 @@ describe("a round room over a round cellar", () => {
   ] as const)(
     "is closed %s at %s detail",
     (_, lod, model) => {
-      // The door in the curved wall is unbuilt, as are the caps at reduced detail.
       const { layout, unbuilt } = layOutAsFarAsBuilt(model, lod);
       expect(unbuilt.map((u) => u.feature)).toEqual(
-        lod === "full" ? ["d"] : ["over-cellar", "d"],
+        lod === "full" ? [] : ["over-cellar"],
       );
       expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
     },
@@ -2324,10 +2323,10 @@ describe("a round room over a round cellar", () => {
       const out = (x - 6) * f.normal[0] + (y - 6) * f.normal[1];
       return Math.abs(f.normal[2]) < 1e-6 && out > 3;
     });
-    // The outer face stands from the ground to the eaves, all round a circle 3.25 m across.
-    const height = 3;
-    expect(total(outer)).toBeGreaterThan(0.99 * 2 * Math.PI * 3.25 * height);
-    expect(total(outer)).toBeLessThan(2 * Math.PI * 3.25 * height);
+    // A one-metre chord cuts slightly more than a metre of the faceted perimeter.
+    const perimeter = 48 * 2 * 3.25 * Math.sin(Math.PI / 48);
+    expect(total(outer)).toBeCloseTo(perimeter * 3 - 2, 1);
+    expect(shellGaps(layout, undefined, (e) => e.feature === "d")).toEqual([]);
   });
 });
 

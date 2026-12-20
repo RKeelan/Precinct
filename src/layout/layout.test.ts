@@ -25,7 +25,7 @@ import {
 import { resolve } from "./test-order.ts";
 import type { BuildingModel } from "../model/types.ts";
 import { build, buildLayout } from "./build.ts";
-import { layOutAsFarAsBuilt as partialLayout, UnbuiltError } from "./index.ts";
+import { layOutAsFarAsBuilt as partialLayout } from "./index.ts";
 import { resolve as resolveFile } from "../model/resolve.ts";
 import { houseWithHalfCellar } from "./test-shell-baselines.ts";
 import {
@@ -73,7 +73,7 @@ async function expectGolden(
 const houseModel = modelOf(house);
 const houseLayout = layOut(houseModel, "full");
 const churchDigest =
-  "1c85522ee97089e31e1630f3a0738ecd53e826e66e07f676f3a402a91ae5bba2";
+  "74badf8a8b6f11ee85378e6eff8a953152b460f02f81fb4fd5e274eb96ab8a8d";
 
 /** The triangles of a piece, as their corners and the normal of their first corner. */
 function trianglesOf(
@@ -858,22 +858,59 @@ describe("a look's kind that fails", () => {
 describe("the parish church", () => {
   const churchModel = modelOf(church);
 
-  test("is not laid out whole, and the error names what is not built", () => {
-    expect(() => layOut(churchModel, "full")).toThrow(UnbuiltError);
-    try {
-      layOut(churchModel, "full");
-    } catch (error) {
-      expect((error as Error).message).toContain(
-        "nave:0: the openings of an arcade and the wall above them",
-      );
-    }
+  const { layout, unbuilt } = layOutAsFarAsBuilt(churchModel, "full");
+
+  test("builds the whole church at full detail", () => {
+    expect(unbuilt).toEqual([]);
   });
 
-  const { layout, unbuilt } = layOutAsFarAsBuilt(churchModel, "full");
+  test("cuts the eight bays and clerestory windows through both faces", () => {
+    const holes = layout.wallFaces.flatMap((f) => f.face.holes);
+    const openings = layout.placements.filter(
+      (p) => p.group === "arcade" || p.feature.startsWith("clerestory-"),
+    );
+    expect(openings).toHaveLength(16);
+    const features = new Set(openings.map((p) => p.feature));
+    expect(
+      shellGaps(layout, undefined, (e) => features.has(e.feature)),
+    ).toEqual([]);
+    for (const p of openings) {
+      const cuts = holes.filter((h) => h.feature === p.feature);
+      expect(cuts.map((h) => h.front).sort(), p.feature).toEqual([false, true]);
+      expect(
+        layout.pieces.some(
+          (piece) =>
+            piece.feature === p.feature &&
+            piece.part === "reveal" &&
+            piece.material === "construction:masonry.ashlar" &&
+            piece.wallPart === (p.group === "arcade" ? "soffit" : "head"),
+        ),
+        p.feature,
+      ).toBe(true);
+    }
+  });
   let built: ReturnType<typeof buildLayout> | undefined;
   const fullModel = () => (built ??= buildLayout(layout, plain));
 
-  test("lays out as far as is built", () => {
+  test("the aisle vault rises over the centre of each arcade bay", () => {
+    const aisle = placement(layout, "south-aisle");
+    if (aisle.group !== "ceiling" || aisle.kind !== "rib")
+      throw new Error("Expected a rib vault");
+    const mesh = fullModel();
+    const rim = mesh.pieces
+      .filter((p) => p.feature === aisle.feature && p.part === "ceiling")
+      .flatMap((p) => trianglesOf(mesh.buffers, p).flatMap((t) => t.corners))
+      .filter(([, y]) => Math.abs(y - 15.425) < 1e-4);
+    for (const x of [13.55, 17.9, 22.5, 26.825]) {
+      expect(
+        rim.some(
+          ([u, , z]) => Math.abs(u - x) < 1e-4 && Math.abs(z - 6.45) < 1e-4,
+        ),
+      ).toBe(true);
+    }
+  });
+
+  test("makes valid meshes", () => {
     expect(unbuilt.map((u) => u.feature)).not.toContain("stair-turret");
     expect(layout.pieces.some((p) => p.feature === "stair-turret")).toBe(true);
     expect(checkPieces(layout)).toEqual([]);
@@ -888,18 +925,27 @@ describe("the parish church", () => {
         lod === "full"
           ? fullModel()
           : buildLayout(checkedPartialLayout(churchModel, lod).layout, plain);
+      for (const feature of ["stair-door-foot", "stair-door-head"]) {
+        const lining = model.pieces.filter(
+          (p) => p.feature === feature && p.part === "reveal",
+        );
+        expect(lining.length).toBeGreaterThan(0);
+        expect(lining.every((p) => p.side === "inside")).toBe(true);
+      }
       expect(
         shellGaps(
           model,
           undefined,
           ({ feature }) =>
-            feature === "stair-turret" || feature === "tower-stair",
+            feature === "stair-turret" ||
+            feature === "tower-stair" ||
+            feature.startsWith("stair-door-"),
         ),
       ).toEqual([]);
     });
   }
 
-  test("builds with the plain look and preserves the partial GLB", async () => {
+  test("builds with the plain look and preserves the GLB", async () => {
     const model = fullModel();
     expect(model.missing).toEqual([]);
     expect(checkPieces(model)).toEqual([]);
@@ -909,7 +955,7 @@ describe("the parish church", () => {
 
   for (const name of ["sin", "cos", "tan", "atan2", "hypot"] as const) {
     for (const error of [-Number.EPSILON, Number.EPSILON]) {
-      test(`preserves the partial GLB with ${name} perturbed by ${error}`, async () => {
+      test(`preserves the GLB with ${name} perturbed by ${error}`, async () => {
         const original = Math[name] as (...values: number[]) => number;
         let perturbed: ReturnType<typeof writeGltf>;
         try {

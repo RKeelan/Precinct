@@ -22,6 +22,14 @@ function scratchFile(name: string, text: string): string {
   return path;
 }
 
+async function churchWithParapet() {
+  const file = await fileOf("parish-church.building.json");
+  const roof = file.buildings?.church?.roofs?.["main-roof"];
+  if (!roof) throw new Error("Missing church roof");
+  Object.assign(roof, { parapet: { kind: "parapet", height: 1 } });
+  return file;
+}
+
 describe("buildFile", () => {
   test("builds the house as a binary glTF file with its record of pieces", async () => {
     const outcome = await buildFile(join(examples, "house.building.json"));
@@ -39,13 +47,26 @@ describe("buildFile", () => {
     expect(outcome.findings).toEqual([]);
   });
 
-  test("lists what the layout does not build yet", async () => {
+  test("builds the parish church alone and in its churchyard", async () => {
     const outcome = await buildFile(
       join(examples, "parish-church.building.json"),
     );
+    if (!outcome.built) throw new Error(outcome.findings.join("\n"));
+    expect(outcome.glbs.has("")).toBe(true);
+    expect(outcome.glbs.has("church")).toBe(true);
+    expect(outcome.findings).toEqual([]);
+  });
+
+  test("lists what the layout does not build yet", async () => {
+    const outcome = await buildFile(
+      scratchFile(
+        "parapet.building.json",
+        JSON.stringify(await churchWithParapet()),
+      ),
+    );
     expect(outcome.built).toBe(false);
     expect(outcome.findings).toContain(
-      "Not built yet: a hole in a curved wall (stair-door-foot)",
+      "Not built yet: a parapet on a roof (main-roof)",
     );
   });
 
@@ -306,7 +327,7 @@ describe("aloneFile", () => {
 describe("buildAlone", () => {
   test("says why a building does not build alone", async () => {
     const church = await buildAlone(
-      await fileOf("parish-church.building.json"),
+      await churchWithParapet(),
       "church",
       plainLook,
     );

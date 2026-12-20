@@ -715,7 +715,7 @@ interface ArcadePlacement extends PlacementBase {
 }
 ```
 
-An arcade's dressing is placed once for each bay. Its feature is the bay, `nave:0:bay-1`. Where a bay meets a wall face, its `holes` record takes the bay's identifier and the arcade's kind. The builder leaves arcade shells unbuilt.
+An arcade's dressing is placed once for each bay. Its feature is the bay, `nave:0:bay-1`. Where a bay meets a wall face, its `holes` record takes the bay's identifier and the arcade's kind. The builder makes the shell of a straight arcade. Below springing, adjacent cuts meet at the column centre so the support can fill the gap. Curved arcades are unsupported.
 
 An omitted sill takes the space's floor height. An omitted head is flat for a colonnade and round otherwise. Where the head fixes the rise, the builder derives it from the widest bay's span.
 

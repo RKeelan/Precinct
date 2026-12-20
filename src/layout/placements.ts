@@ -50,7 +50,7 @@ import {
 } from "../model/frames.ts";
 import { baseKind } from "../model/holders.ts";
 import { allHolders } from "../model/queries.ts";
-import { distanceAlong, distanceTo, within } from "../model/region.ts";
+import { distanceTo, within } from "../model/region.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
 import type {
   Ceiling,
@@ -1528,14 +1528,14 @@ function roofPlacements(
   return placements;
 }
 
-/** Notes a roof that would be cut by another roof or by a wall that rises through it. */
+/** Wall intersections are cut by the roof kind using wallBodies. Overlapping roofs need separate cuts. */
 function checkCuts(
   context: Context,
   roof: Roof,
   surface: RoofSurface,
   outline: Ring,
 ): void {
-  const { plan, pieces } = context.bodies;
+  const { plan } = context.bodies;
   for (const other of plan.roofs) {
     if (other === surface) continue;
     const shared = outline.filter((p) =>
@@ -1549,31 +1549,6 @@ function checkCuts(
       overlapsInside(outline, outlinePoints(other.outline, context.lod))
     ) {
       context.unbuilt(roof.id, "the cutting of roofs where they overlap");
-    }
-  }
-  for (const list of pieces) {
-    for (const piece of list) {
-      const ring = outlinePoints(piece.outline, context.lod);
-      for (const p of ring) {
-        if (!inRing(p, outline) || distanceToRing(p, outline) < 1e-3) continue;
-        const { body } = piece;
-        const stretch = context.bodies.walls.stretches[body.stretch];
-        const top =
-          body.top === undefined || stretch === undefined
-            ? Number.POSITIVE_INFINITY
-            : Math.min(
-                piece.top,
-                heightAt(body.top, distanceAlong(stretch.edge, p)),
-              );
-        const s = surface.heightAt(p);
-        if (top > s + 1e-3 && piece.base < s - 1e-3) {
-          context.unbuilt(
-            roof.id,
-            "the cutting of a roof where a wall rises through it",
-          );
-          return;
-        }
-      }
     }
   }
 }
