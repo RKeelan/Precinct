@@ -141,9 +141,9 @@ Every face is also marked as inside or outside. The reduced export depends on th
 
 The builder works at full detail or at a reduced level of detail. The reduced model is the same building, built from the same file: the look is told the level and makes each kind with less relief.
 
-Precinct writes glTF itself, from the mesh buffers and the look's materials. Its writer is what keeps the export free of Three.js. The export of a reduced model drops the faces marked as inside.
+Precinct writes glTF itself, from the mesh buffers and the look's materials. Its writer is what keeps the export free of Three.js. A reduced exterior can discard inside faces once enclosed openings are sealed and outdoor passages retain their lining.
 
-Beside the model, the export writes the data needed to place the building in a larger scene: its origin, facing, footprint, height and entrances. These come from the building model. The export also reports the model's triangle and material counts.
+The [landmark export](specs/landmark.md) pairs two exterior drawings with shared placement data, including occupied rings, heights, public thresholds, coverage and crossing anchors. It reports triangle and material counts for each drawing.
 
 ## Scenes
 
