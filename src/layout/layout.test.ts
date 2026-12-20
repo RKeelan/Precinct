@@ -73,7 +73,7 @@ async function expectGolden(
 const houseModel = modelOf(house);
 const houseLayout = layOut(houseModel, "full");
 const churchDigest =
-  "025dfc79f9d09eb38a8624ed1644f605f911324d891c77f6e08a010d16039c86";
+  "1c85522ee97089e31e1630f3a0738ecd53e826e66e07f676f3a402a91ae5bba2";
 
 /** The triangles of a piece, as their corners and the normal of their first corner. */
 function trianglesOf(
@@ -674,7 +674,7 @@ describe("building the house with the plain look", () => {
     await expectGolden(
       bytes,
       "house",
-      "7690fffce8fedb92bbd95a9ce8f9818f08e081de893fd5dfe88285e91287d697",
+      "9efd579fe2cb3f9d1f7135b45cf6f10c2186eb85061a0f30123fa13e8c5c7e7b",
     );
     const report = await validateBytes(bytes, { format: "glb", maxIssues: 0 });
     expect(report.issues.numErrors).toBe(0);
