@@ -1,6 +1,6 @@
 {
   "name": "precinct",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Builds a Three.js model of one building, inside and out, from a file that describes it",
   "private": true,
   "license": "UNLICENSED",

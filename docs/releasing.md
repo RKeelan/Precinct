@@ -5,6 +5,7 @@ Precinct is distributed as a package archive attached to a GitHub release, not t
 ## Cutting a release
 
 * Set the new version in `package.json` and in `version` in `src/version.ts`; a test checks that they agree.
+* Run `bun test src/layout/layout.test.ts`. The GLB generator name includes the version, so the house and church digests change. Check that all per-piece digests still match before updating the two expected GLB digests in that file. Run `bun test` to verify them.
 * Merge the change to `main`.
 * Tag the merged commit `v<version>` and push the tag:
 
