@@ -1494,15 +1494,7 @@ function writePlane(
       writeEarth(context, shell, first.maker, at, normal, z, triangles);
       continue;
     }
-    const mark = markBeyondBoundary(
-      context,
-      at,
-      normal,
-      z,
-      at,
-      undefined,
-      massPlane ? at : undefined,
-    );
+    const mark = markBeyondBoundary(context, at, normal, z, at, undefined, at);
     if (mark === undefined) continue;
     const n3: Vec3 = [normal[0], normal[1], 0];
     const owner = solidOwner(first.maker, mark);

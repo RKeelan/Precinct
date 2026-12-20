@@ -134,6 +134,10 @@ function cover(
   const outside = clipped(into(material(context.outside, name)));
   const soffit = clipped(into(material(context.outside, "timber")));
   const lead = clipped(into(material(context.outside, "lead")));
+  if (context.exterior && context.lod === "reduced" && !overhang) {
+    plane(outside, inPlan, lift(0), up);
+    return;
+  }
   const edgeFace: EdgeFace = (a, b, [fx, fy]) =>
     outside(
       [lift(0)(a), lift(0)(b), lift(thickness)(b), lift(thickness)(a)],

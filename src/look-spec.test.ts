@@ -73,17 +73,17 @@ export interface RoofPlacement { height: number }
 });
 
 test("the look specification matches the implemented declarations", async () => {
-  const [spec, look, layout, build, floors, parse, resolve] = await Promise.all(
-    [
+  const [spec, look, layout, build, exterior, floors, parse, resolve] =
+    await Promise.all([
       readSpec(),
       read("./look.ts"),
       read("./layout/index.ts"),
       read("./layout/build.ts"),
+      read("./layout/exterior.ts"),
       read("./layout/floors.ts"),
       read("./format/parse.ts"),
       read("./model/resolve.ts"),
-    ],
-  );
+    ]);
   const documented = Array.from(
     spec.matchAll(/^```ts\r?\n([\s\S]*?)^```$/gm),
   ).flatMap(([, block]) => declarations(block ?? ""));
@@ -91,6 +91,7 @@ test("the look specification matches the implemented declarations", async () => 
     ...declarations(look),
     ...declarations(functionDeclaration(layout, "layOut")),
     ...declarations(functionDeclaration(build, "build")),
+    ...declarations(functionDeclaration(exterior, "buildExteriors")),
     ...declarations(floors).filter(([name]) => name === "VisitFloor"),
     ...declarations(parse).filter(([name]) => name === "ParseResult"),
     ...declarations(functionDeclaration(parse, "parseBuilding")),

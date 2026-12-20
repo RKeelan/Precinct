@@ -336,6 +336,24 @@
         }
       },
       "supports": {
+        "west-buttress-north": {
+          "kind": "buttress",
+          "on": "nave",
+          "edge": 3,
+          "at": 0.55,
+          "width": 0.9,
+          "projection": 1.1,
+          "height": 10.8
+        },
+        "west-buttress-south": {
+          "kind": "buttress",
+          "on": "nave",
+          "edge": 3,
+          "at": 5.45,
+          "width": 0.9,
+          "projection": 1.1,
+          "height": 10.8
+        },
         "south-aisle-buttress": {
           "kind": "buttress",
           "on": "south-aisle",
