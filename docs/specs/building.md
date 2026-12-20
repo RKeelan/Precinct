@@ -206,6 +206,8 @@ The plot holds the ground, the buildings, and whatever stands in the open: yards
 
 The file's origin is the origin of the plot's frame, `[0, 0]` at height 0. The file's facing is the outward normal of the principal frontage edge, which is straight. An export that places the precinct in a larger scene states this origin and this facing. The precinct's entrances are the entrances the plot holds or, where it holds none, those of its buildings. A building's entrance counts among them unless its outward side is a space of the plot with a wall along the whole of its outline, as a back door into a walled yard is. Any wall counts, derived or free-standing, whatever holes it has.
 
+The [landmark placement record](landmark.md#placement-record) gives the occupied ranges and the members each public entrance serves in this frame.
+
 The ground is flat, at height 0, over the whole outline, and solid beneath. A yard, a court or a stretch of water is a space of the plot with `"ceiling": "none"`. A space of the plot has no floor slab: its floor is the surface of the ground, which it lowers or raises within its outline, as a moat, a river or a terrace does.
 
 The ground and the spaces of the plot give way to buildings, so a court surrounds a building, and a river passes under a bridge, without a hole being drawn:
