@@ -1,4 +1,4 @@
-/** Exterior drawings of enclosed masonry buildings. */
+/** Exterior drawings of masonry buildings and their grounds. */
 import type {
   ExteriorPair,
   Look,
@@ -28,6 +28,7 @@ import { arrange, inRing, ringSegments } from "./arrangement.ts";
 import { facetPlane, roofPointToPlot } from "./roof-geometry.ts";
 import { buildLayout, slice, formatMissingKind } from "./build.ts";
 import { exteriorLayout } from "./index.ts";
+import { simplifiedArch } from "./holes.ts";
 
 // Keep the shape of the head but replace each curved side of an arch by one chord.
 // The uncut wall behind the panel provides closure at every viewing angle.
@@ -35,11 +36,8 @@ function flatten(p: OpeningPlacement): OpeningPlacement {
   const { hole, frame } = p;
   const [c, s] = turn(frame.rotation);
   const [x, y, z] = frame.origin;
-  let filling = hole.filling;
-  if (hole.head === "pointed" && filling.length > 5) {
-    const top = filling.reduce((a, b) => (a[1] > b[1] ? a : b));
-    filling = [...filling.slice(0, 3), top, ...filling.slice(-1)];
-  }
+  const filling =
+    hole.head === "pointed" ? simplifiedArch(hole.filling) : hole.filling;
   return {
     ...p,
     frame: { ...frame, origin: [x + 0.035 * s, y - 0.035 * c, z] },
@@ -56,6 +54,21 @@ function flatten(p: OpeningPlacement): OpeningPlacement {
 
 /** The closed roof volumes bound the hidden lofts above the ceilings. */
 function roofVolumes(layout: Layout) {
+  const ceilings = layout.pieces.flatMap((p) => {
+    if (p.part !== "ceiling" || p.side !== "outside") return [];
+    const data = layout.buffers[p.material] as MeshData;
+    const triangles = [];
+    for (let i = p.start; i < p.start + p.count; i += 3) {
+      const points = [0, 1, 2].map((k) =>
+        vertex(data.positions, data.indices[i + k] as number),
+      );
+      triangles.push({
+        z: (points[0] as Vec3)[2],
+        ring: points.map(([u, v]): Vec2 => [u, v]),
+      });
+    }
+    return triangles;
+  });
   const plates = layout.placements.flatMap((p) => {
     if (p.group !== "roof" || !("facets" in p)) return [];
     const plot = roofPointToPlot(p);
@@ -84,11 +97,16 @@ function roofVolumes(layout: Layout) {
     });
   });
   function belowRoof([x, y, z]: Vec3, n: Vec3) {
-    const u = x + n[0] * 0.001,
-      v = y + n[1] * 0.001;
+    // Test a vertical face just outside its wall. A sloping wall head
+    // coincident with the roof is covered by the roof itself.
+    const u = x + (n[2] === 0 ? n[0] * 0.001 : 0),
+      v = y + (n[2] === 0 ? n[1] * 0.001 : 0);
+    // The walls beneath an outdoor ceiling line an open passage.
+    if (ceilings.some((c) => z <= c.z && inRing([u, v], c.ring))) return false;
     return covers.some(
       ({ gradient: g, constant, outline }) =>
-        inRing([u, v], outline) && g[0] * u + g[1] * v + constant > z + 0.0001,
+        inRing([u, v], outline) &&
+        g[0] * u + g[1] * v + constant > z + (n[2] === 0 ? 0.0001 : -0.00001),
     );
   }
   return { plates, belowRoof };
@@ -131,8 +149,9 @@ function panels(source: Model, backs: Set<string>, { belowRoof }: RoofVolumes) {
     const planar =
       piece.part === "wall" ||
       piece.part === "floor" ||
+      piece.part === "ground" ||
       piece.part === "mass" ||
-      (piece.part === "reveal" && reduced);
+      piece.part === "reveal";
     if (piece.part === "earth") continue;
     const key = JSON.stringify([
       piece.part,
@@ -155,10 +174,21 @@ function panels(source: Model, backs: Set<string>, { belowRoof }: RoofVolumes) {
         );
         if (hidden(points, n, belowRoof)) continue;
       }
-      // The exterior layout excludes open rooms, overhangs and walkable roofs.
+      // Outdoor rooms have separate ceilings. The roof underside is hidden.
       if (reduced && piece.part === "roof" && n[2] < 0) continue;
+      // The thresholds of adjacent bays form a continuous sill. Keep the
+      // arch and jambs separate so each bay still has its own lining.
+      const panel =
+        reduced && piece.part === "reveal" && n[2] === 1
+          ? JSON.stringify([
+              piece.part,
+              piece.feature.split(":bay-")[0],
+              piece.kind,
+              piece.material,
+            ])
+          : key;
       const patch = planar
-        ? key +
+        ? panel +
           JSON.stringify(
             [...n, dot(n, vertex(data.positions, a))].map((x) =>
               Math.round(x * 1000),
@@ -344,7 +374,9 @@ function checkFeatures(layout: Layout, model: Model, level: string) {
   const visible = new Set(model.pieces.map((p) => `${p.part}/${p.feature}`));
   for (const p of layout.placements) {
     if (p.side !== "outside" && p.back !== "outside") continue;
-    if (!visible.has(`${p.group}/${p.feature}`))
+    // The shell makes the bay. Its moulding is optional at either distance.
+    const part = p.group === "arcade" ? "reveal" : p.group;
+    if (!visible.has(`${part}/${p.feature}`))
       throw new RangeError(`Missing ${level} exterior ${p.group} ${p.feature}`);
   }
   if (level === "mid")
@@ -357,7 +389,7 @@ function checkFeatures(layout: Layout, model: Model, level: string) {
     }
 }
 
-/** Two exterior models of the same enclosed building and grounds. */
+/** Two exterior models of the same building and grounds. */
 export function buildExteriors(
   building: BuildingModel,
   look: Look,

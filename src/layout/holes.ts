@@ -51,6 +51,13 @@ function segmentsOf(lod: Lod): number {
   return lod === "full" ? 12 : 4;
 }
 
+/** Two jambs and a chord from each springing point to the crown. */
+export function simplifiedArch(points: Vec2[]): Vec2[] {
+  if (points.length <= 5) return points;
+  const crown = points.reduce((a, b) => (a[1] > b[1] ? a : b));
+  return [...points.slice(0, 3), crown, ...points.slice(-1)];
+}
+
 /**
  * The profile of a hole of a width and height with its sill at `-drop`, anticlockwise seen from the
  * front, from the bottom of its left jamb.

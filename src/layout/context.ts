@@ -26,6 +26,7 @@ import {
 } from "../model/vector.ts";
 import { boxesMeet } from "../walls/box.ts";
 import { deriveWalls } from "../walls/derive.ts";
+import { thicknessOf } from "../walls/extensions.ts";
 import {
   compareMasses,
   cutsMass,
@@ -511,8 +512,17 @@ function enclosedSpaces(context: Context): Set<Id> {
         stretch.edge.length / 2,
       );
       const away = scale(left(tangent), l === undefined ? 1 : -1);
-      const z = heightBeside(context, point, base, 1);
-      const found = beyondBoundary(context, point, away, z, point);
+      // Probe beyond the outer face and above the sill. At the centreline
+      // the uncut arcade is masonry, and below the floor it can meet earth.
+      const face = add(point, scale(away, thicknessOf(band) / 2));
+      const foot =
+        stands.is === "arcade"
+          ? stands.sill
+          : (plan.spaceById.get(one)?.floor ?? base);
+      const z = heightBeside(context, face, Math.max(base, foot), 1);
+      // A sample set back from the eaves can lie under a sloping roof
+      // even though the open band starts above the roof at the boundary.
+      const found = beyondBoundary(context, face, away, z, point, z, [], face);
       if (found.is === "hidden") continue;
       join(one, found.is === "space" ? found.space.id : air);
     }

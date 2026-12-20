@@ -939,13 +939,15 @@ A wall dressing takes its level of detail from `face.lod`. At `reduced` every pa
 
 At `reduced`, the builder caps every hole, shaft and oculus that has no filling and leads from an `outside` side into an enclosed space. A cap is one flat face towards the outside: across a hole at its filling's plane, and across a shaft or an oculus at the surface of the floor or roof it opens through. With the caps and the closed fillings, the `outside` faces alone show no way into the building.
 
-### Enclosed exteriors
+### Exterior drawings
 
-`buildExteriors` produces two drawings of an enclosed building and its grounds. Both use `context.exterior` set to `true`. The look must represent each exterior placement at both levels, including finials and courses. The near model retains the reveals and supplies dark backing at the back of windows and vents. Doors need closed leaves. A gate in a free-standing wall retains both faces and its opening through the wall.
+`buildExteriors` produces two drawings of a precinct. Both use `context.exterior` set to `true`. The look must represent each exterior placement at both levels, including finials and courses. The near model retains the reveals and supplies dark backing at the back of windows and vents. Doors need closed leaves. A gate in a free-standing wall retains both faces and its opening through the wall.
 
 In the middle-distance model, a filling between the outside and an enclosed space has `hole.surface` set to `true`. Its wall is continuous. The frame origin sits 35 mm in front of that wall and the filling sits at zero inset. A pointed head has a single chord on each side. A look can draw a painted window and surround here. Every middle-distance material must be opaque.
 
-The exterior builder supports straight, outward-facing filled openings, enclosed rooms, internal filled shafts and roofs without overhangs, dormers, walkable surfaces or oculi. The two drawings include the above-ground plot surfaces. They omit the block of earth below the plot. Their wall subdivisions can differ because adjacent coplanar faces can share a single panel.
+The exterior builder supports enclosed rooms and outdoor rooms with flat ceilings. In the [priory](../../examples/priory.building.json), the gate passage and the four cloister walks retain their paving, ceilings and walls at both distances. The shell cuts each arcade bay through the wall and lines the opening. The look supplies its supports and can add mouldings. At middle distance the shell uses two chords for an arched head.
+
+Openings into enclosed rooms must be straight, filled and outward-facing. Shafts must be internal and filled. Roofs must have no overhangs, dormers, walkable surfaces or oculi. The two drawings include the above-ground plot surfaces. They omit the block of earth below the plot. Their wall subdivisions can differ because adjacent coplanar faces can share a single panel.
 
 The [landmark export](landmark.md#exterior-drawings) also requires backing at full detail and checks the same exterior features at both levels. Its requirements for lamps, finials and other visible fittings apply even when a general reduced look may omit them.
 

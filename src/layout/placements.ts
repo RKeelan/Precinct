@@ -358,6 +358,7 @@ function openingPlacement(
 function arcadePlacements(context: Context): Placement[] {
   const { bodies } = context;
   const placements: Placement[] = [];
+  const corners = new Set<string>();
   for (const bays of bodies.arcades) {
     if (context.leftOut.has(bays.space)) {
       context.unbuilt(bays.name, "an arcade on a space within a wall");
@@ -422,6 +423,17 @@ function arcadePlacements(context: Context): Placement[] {
     const width = "diameter" in support ? support.diameter : support.width;
     const free = (d: number, number: number) => {
       const s = at(d);
+      // The two edges that meet at a corner share one column.
+      if (
+        "diameter" in support &&
+        (d === 0 || Math.abs(d - edge.length) < 1e-6)
+      ) {
+        const key = [...s.point, sill, springing, support.diameter]
+          .map((x) => x.toFixed(6))
+          .join();
+        if (corners.has(key)) return;
+        corners.add(key);
+      }
       const dimensions: Record<string, number> =
         "diameter" in support
           ? { diameter: support.diameter, height }

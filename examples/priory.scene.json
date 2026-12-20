@@ -1,0 +1,126 @@
+{
+  "$schema": "../schema/scene-v1.json",
+  "name": "Benedictine priory",
+  "version": 1,
+  "id": "priory-views",
+  "building": "priory.building.json",
+  "light": {
+    "time": "14:30"
+  },
+  "cameras": {
+    "court": {
+      "view": "free",
+      "position": [-32, -10],
+      "height": 43,
+      "target": [30, 30],
+      "targetHeight": 3,
+      "fov": 50,
+      "name": "From the south-west"
+    },
+    "east": {
+      "view": "free",
+      "position": [78, 78],
+      "height": 32,
+      "target": [36, 32],
+      "targetHeight": 6,
+      "fov": 54,
+      "name": "East end"
+    },
+    "cloister": {
+      "view": "free",
+      "position": [33, 27],
+      "height": 1.65,
+      "target": [37, 35],
+      "targetHeight": 4.4,
+      "fov": 82,
+      "name": "From the garth"
+    },
+    "walk": {
+      "view": "free",
+      "position": [26.4, 24.5],
+      "height": 1.65,
+      "target": [27, 33],
+      "targetHeight": 1.9,
+      "fov": 73,
+      "name": "West walk"
+    },
+    "gate": {
+      "view": "free",
+      "position": [-11, 18],
+      "height": 1.7,
+      "target": [1, 18],
+      "targetHeight": 4.2,
+      "fov": 58,
+      "name": "Gatehouse"
+    },
+    "west": {
+      "view": "free",
+      "position": [4, 40],
+      "height": 1.7,
+      "target": [19, 43],
+      "targetHeight": 7,
+      "fov": 68,
+      "name": "West front"
+    },
+    "nave": {
+      "view": "free",
+      "position": [20, 43],
+      "height": 1.7,
+      "target": [48, 43],
+      "targetHeight": 5,
+      "fov": 76,
+      "name": "Nave and choir"
+    },
+    "garth": {
+      "view": "free",
+      "position": [26, 24],
+      "height": 15,
+      "target": [33, 31],
+      "targetHeight": 3,
+      "fov": 75,
+      "name": "Above the garth"
+    },
+    "refectory": {
+      "view": "free",
+      "position": [26, 19],
+      "height": 1.7,
+      "target": [38, 19],
+      "targetHeight": 3,
+      "fov": 79,
+      "name": "Refectory"
+    },
+    "dormitory": {
+      "view": "free",
+      "position": [44, 16],
+      "height": 6.1,
+      "target": [44, 29],
+      "targetHeight": 6,
+      "fov": 70,
+      "name": "Dormitory"
+    },
+    "chapter-house": {
+      "view": "free",
+      "position": [40.7, 25.75],
+      "height": 1.6,
+      "target": [47, 25.75],
+      "targetHeight": 1.95,
+      "fov": 70,
+      "name": "Chapter house"
+    },
+    "priors-chamber": {
+      "view": "free",
+      "position": [22.5, 26],
+      "height": 6,
+      "target": [21.5, 33.5],
+      "targetHeight": 5.55,
+      "fov": 65,
+      "name": "Prior’s chamber"
+    },
+    "ground-floor": {
+      "view": "floor-plan",
+      "of": "monastery",
+      "level": "ground",
+      "name": "Ground floor"
+    }
+  }
+}

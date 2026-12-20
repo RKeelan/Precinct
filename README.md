@@ -6,6 +6,8 @@ Precinct builds a Three.js model of one particular building or precinct, inside 
 
 See [docs/Design.md](docs/Design.md) for the design.
 
+The [priory](examples/priory.building.json) has a vaulted church, a cloister, three ranges and a gatehouse. Run `bun src/cli.ts serve examples/priory.scene.json` for the [saved views](examples/priory.scene.json), including the nave, the cloister walks and the ground floor plan.
+
 ## Commands
 
 - `bun install`—install dependencies
@@ -15,7 +17,7 @@ See [docs/Design.md](docs/Design.md) for the design.
 - `bun test`—run the tests, failing below 75% coverage
 - `bun run build`—build the package into `dist/`
 - `bun src/cli.ts build <file> --out <folder> [--look <module>]`—write a building as a binary glTF model.
-- `bun src/cli.ts build examples/parish-church.building.json --exteriors --out <folder> [--look <module>]`—write `parish-church.near.glb` and `parish-church.mid.glb` and report triangle and material counts for the whole plot. See [enclosed exteriors](docs/specs/look.md#enclosed-exteriors) for supported buildings.
+- `bun src/cli.ts build examples/priory.building.json --exteriors --out <folder> [--look <module>]`—write `priory.near.glb` and `priory.mid.glb` and report triangle and material counts for the whole plot, including the gatehouse and cloister. See [exterior drawings](docs/specs/look.md#exterior-drawings) for supported buildings.
 - `bun src/cli.ts serve <path>... [--look <module>]`—serve the viewer at `http://localhost:8080/` for one or more building files, scene files or folders. A folder supplies its building files and the scenes that name them. Use File to choose a building file when several are served, and Scene to show its figures and saved views. The first scene file given on the command line is selected at startup. Models rebuild when their files change or a folder gains or loses a building or scene. Restart the server after changing the look or any of its imports. Use `--port <n>` to change the port. With `--host 0.0.0.0`, a phone on the same network can open the viewer at one of the addresses it prints.
 - `bun src/cli.ts render <scene> --out <folder> [--look <module>] [--browser-arg <arg>]...`—write a PNG of each saved camera in a scene. Give the path to Chromium, Chrome or Edge with `--browser <path>` or `PRECINCT_BROWSER`. Repeat `--browser-arg <arg>` to pass extra arguments to the browser. Set the size with `--width <pixels>` and `--height <pixels>`. It defaults to 1600 by 1000.
 

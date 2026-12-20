@@ -1,0 +1,1787 @@
+{
+  "$schema": "../schema/building-v1.json",
+  "version": 1,
+  "id": "priory",
+  "name": "Benedictine priory",
+  "types": {
+    "walls": {
+      "stone": {
+        "construction": "masonry.ashlar",
+        "thickness": 0.8
+      },
+      "arcade-wall": {
+        "construction": "masonry.ashlar",
+        "thickness": 0.44
+      },
+      "rubble": {
+        "construction": "masonry.rubble",
+        "thickness": 0.8
+      }
+    },
+    "openings": {
+      "door": {
+        "width": 1.25,
+        "height": 2.45,
+        "head": "flat",
+        "kind": "door.plank"
+      },
+      "lancet": {
+        "width": 1.1,
+        "height": 5.1,
+        "head": "pointed",
+        "kind": "window.glazed"
+      },
+      "light": {
+        "kind": "window.glazed",
+        "width": 0.72,
+        "height": 1.45
+      },
+      "gate-lancet": {
+        "width": 0.77,
+        "height": 1.8,
+        "head": "pointed",
+        "kind": "window.glazed"
+      }
+    }
+  },
+  "defaults": {
+    "wall": "rubble",
+    "surface": "stone.flags"
+  },
+  "plot": {
+    "outline": {
+      "rect": [0, 0, 65, 58]
+    },
+    "frontage": [3],
+    "surface": "grass",
+    "levels": {
+      "ground": 0
+    },
+    "spaces": {
+      "outer-court": {
+        "level": "ground",
+        "outline": {
+          "rect": [7, 13, 12, 35]
+        },
+        "edges": "open",
+        "ceiling": "none",
+        "surface": "gravel",
+        "areas": {
+          "church-path": {
+            "outline": {
+              "rect": [7, 41.5, 12, 3]
+            },
+            "rise": 0,
+            "surface": "stone.flags"
+          }
+        }
+      }
+    },
+    "walls": {
+      "precinct-wall": {
+        "path": [
+          [0.5, 13],
+          [0.5, 0.4],
+          [64.6, 0.4],
+          [64.6, 57.6],
+          [0.5, 57.6],
+          [0.5, 23]
+        ],
+        "construction": "masonry.rubble",
+        "thickness": 0.8,
+        "top": 2.65
+      }
+    },
+    "fixtures": {
+      "cloister-well": {
+        "kind": "well",
+        "position": [32.5, 30.5],
+        "diameter": 1.65,
+        "height": 1.05
+      }
+    }
+  },
+  "buildings": {
+    "monastery": {
+      "origin": [19, 43],
+      "facing": 180,
+      "levels": {
+        "ground": 0,
+        "upper": 4.4,
+        "eaves": 11
+      },
+      "divisions": {
+        "nave-bays": {
+          "from": [0, 0],
+          "to": [21, 0],
+          "pattern": [
+            {
+              "count": 4
+            }
+          ]
+        }
+      },
+      "spaces": {
+        "nave": {
+          "level": "ground",
+          "outline": {
+            "rect": [0, -5, 21, 10]
+          },
+          "edges": ["stone", null, "stone", "stone"],
+          "ceiling": {
+            "kind": "rib",
+            "springing": 7.1,
+            "top": 10.7,
+            "division": "nave-bays"
+          },
+          "surface": "stone.flags"
+        },
+        "crossing": {
+          "level": "ground",
+          "outline": {
+            "rect": [21, -5, 10, 10]
+          },
+          "edges": [
+            {
+              "arcade": {
+                "kind": "arcade",
+                "pattern": [10],
+                "support": {
+                  "kind": "column",
+                  "diameter": 0.8
+                },
+                "respond": {
+                  "kind": "pilaster.respond",
+                  "width": 0.8,
+                  "projection": 0.45
+                },
+                "height": 10.45,
+                "head": "pointed",
+                "rise": 3.8,
+                "wall": "stone"
+              }
+            },
+            {
+              "arcade": {
+                "kind": "arcade",
+                "pattern": [10],
+                "support": {
+                  "kind": "column",
+                  "diameter": 0.8
+                },
+                "respond": {
+                  "kind": "pilaster.respond",
+                  "width": 0.8,
+                  "projection": 0.45
+                },
+                "height": 10.45,
+                "head": "pointed",
+                "rise": 3.8,
+                "wall": "stone"
+              }
+            },
+            {
+              "arcade": {
+                "kind": "arcade",
+                "pattern": [10],
+                "support": {
+                  "kind": "column",
+                  "diameter": 0.8
+                },
+                "respond": {
+                  "kind": "pilaster.respond",
+                  "width": 0.8,
+                  "projection": 0.45
+                },
+                "height": 10.45,
+                "head": "pointed",
+                "rise": 3.8,
+                "wall": "stone"
+              }
+            },
+            {
+              "arcade": {
+                "kind": "arcade",
+                "pattern": [10],
+                "support": {
+                  "kind": "column",
+                  "diameter": 0.8
+                },
+                "respond": {
+                  "kind": "pilaster.respond",
+                  "width": 0.8,
+                  "projection": 0.45
+                },
+                "height": 10.45,
+                "head": "pointed",
+                "rise": 3.8,
+                "wall": "stone"
+              }
+            }
+          ],
+          "ceiling": {
+            "kind": "rib",
+            "springing": 7.1,
+            "top": 10.7
+          },
+          "surface": "stone.flags"
+        },
+        "north-transept": {
+          "level": "ground",
+          "outline": {
+            "rect": [21, 5, 10, 6]
+          },
+          "edges": [null, "stone", "stone", "stone"],
+          "ceiling": {
+            "kind": "rib",
+            "springing": 7.1,
+            "top": 10.7
+          },
+          "surface": "stone.flags"
+        },
+        "south-transept": {
+          "level": "ground",
+          "outline": {
+            "rect": [21, -11, 10, 6]
+          },
+          "edges": ["stone", "stone", null, "stone"],
+          "ceiling": {
+            "kind": "rib",
+            "springing": 7.1,
+            "top": 10.7
+          },
+          "surface": "stone.flags"
+        },
+        "choir": {
+          "level": "ground",
+          "outline": {
+            "points": [
+              [31, -5],
+              [36, -5],
+              [39, -2],
+              [39, 2],
+              [36, 5],
+              [31, 5]
+            ]
+          },
+          "edges": ["stone", "stone", "stone", "stone", "stone", null],
+          "ceiling": {
+            "kind": "rib",
+            "springing": 7.1,
+            "top": 10.7
+          },
+          "areas": {
+            "sanctuary": {
+              "outline": {
+                "rect": [34, -2.1, 3.6, 4.2]
+              },
+              "rise": 0.15
+            }
+          },
+          "surface": "stone.flags"
+        },
+        "north-walk": {
+          "level": "ground",
+          "outline": {
+            "points": [
+              [21, -5],
+              [6, -5],
+              [9, -8],
+              [9.6, -8],
+              [17.4, -8],
+              [18, -8]
+            ]
+          },
+          "edges": [
+            null,
+            "open",
+            "arcade-wall",
+            {
+              "arcade": {
+                "kind": "arcade",
+                "pattern": [
+                  {
+                    "count": 2
+                  }
+                ],
+                "support": {
+                  "kind": "column",
+                  "diameter": 0.44
+                },
+                "head": "pointed",
+                "height": 4.15,
+                "rise": 2.05,
+                "wall": "arcade-wall"
+              }
+            },
+            "arcade-wall",
+            "open"
+          ],
+          "ceiling": {
+            "kind": "flat",
+            "top": 4.27
+          },
+          "surface": "stone.flags"
+        },
+        "south-walk": {
+          "level": "ground",
+          "outline": {
+            "points": [
+              [6, -20],
+              [21, -20],
+              [18, -17],
+              [17.4, -17],
+              [9.6, -17],
+              [9, -17]
+            ]
+          },
+          "edges": [
+            null,
+            "open",
+            "arcade-wall",
+            {
+              "arcade": {
+                "kind": "arcade",
+                "pattern": [
+                  {
+                    "count": 2
+                  }
+                ],
+                "support": {
+                  "kind": "column",
+                  "diameter": 0.44
+                },
+                "head": "pointed",
+                "height": 4.15,
+                "rise": 2.05,
+                "wall": "arcade-wall"
+              }
+            },
+            "arcade-wall",
+            "open"
+          ],
+          "ceiling": {
+            "kind": "flat",
+            "top": 4.27
+          },
+          "surface": "stone.flags"
+        },
+        "east-walk": {
+          "level": "ground",
+          "outline": {
+            "points": [
+              [21, -20],
+              [21, -5],
+              [18, -8],
+              [18, -8.6],
+              [18, -16.4],
+              [18, -17]
+            ]
+          },
+          "edges": [
+            null,
+            "open",
+            "arcade-wall",
+            {
+              "arcade": {
+                "kind": "arcade",
+                "pattern": [
+                  {
+                    "count": 2
+                  }
+                ],
+                "support": {
+                  "kind": "column",
+                  "diameter": 0.44
+                },
+                "head": "pointed",
+                "height": 4.15,
+                "rise": 2.05,
+                "wall": "arcade-wall"
+              }
+            },
+            "arcade-wall",
+            "open"
+          ],
+          "ceiling": {
+            "kind": "flat",
+            "top": 4.27
+          },
+          "surface": "stone.flags"
+        },
+        "west-walk": {
+          "level": "ground",
+          "outline": {
+            "points": [
+              [6, -5],
+              [6, -20],
+              [9, -17],
+              [9, -16.4],
+              [9, -8.6],
+              [9, -8]
+            ]
+          },
+          "edges": [
+            null,
+            "open",
+            "arcade-wall",
+            {
+              "arcade": {
+                "kind": "arcade",
+                "pattern": [
+                  {
+                    "count": 2
+                  }
+                ],
+                "support": {
+                  "kind": "column",
+                  "diameter": 0.44
+                },
+                "head": "pointed",
+                "height": 4.15,
+                "rise": 2.05,
+                "wall": "arcade-wall"
+              }
+            },
+            "arcade-wall",
+            "open"
+          ],
+          "ceiling": {
+            "kind": "flat",
+            "top": 4.27
+          },
+          "surface": "stone.flags"
+        },
+        "cellar": {
+          "level": "ground",
+          "outline": {
+            "rect": [0, -20, 6, 15]
+          },
+          "ceiling": {
+            "kind": "flat",
+            "top": 4.1
+          },
+          "surface": "stone.flags"
+        },
+        "priors-chamber": {
+          "level": "upper",
+          "outline": {
+            "rect": [0, -20, 6, 15]
+          },
+          "ceiling": "roof",
+          "surface": "timber"
+        },
+        "night-stair": {
+          "level": "ground",
+          "outline": {
+            "rect": [21, -14.5, 9, 3.5]
+          },
+          "ceiling": {
+            "kind": "flat",
+            "top": 4.1
+          },
+          "surface": "stone.flags"
+        },
+        "chapter-house": {
+          "level": "ground",
+          "outline": {
+            "rect": [21, -20, 9, 5.5]
+          },
+          "ceiling": {
+            "kind": "rib",
+            "springing": 2.6,
+            "top": 4
+          },
+          "surface": "stone.flags"
+        },
+        "warming-room": {
+          "level": "ground",
+          "outline": {
+            "rect": [21, -28, 9, 8]
+          },
+          "ceiling": {
+            "kind": "flat",
+            "top": 4.1
+          },
+          "surface": "stone.flags"
+        },
+        "dormitory": {
+          "level": "upper",
+          "outline": {
+            "rect": [21, -28, 9, 17]
+          },
+          "ceiling": "roof",
+          "surface": "timber"
+        },
+        "refectory": {
+          "level": "ground",
+          "outline": {
+            "rect": [6, -28, 15, 8]
+          },
+          "ceiling": "roof",
+          "surface": "stone.flags"
+        },
+        "kitchen": {
+          "level": "ground",
+          "outline": {
+            "rect": [0, -28, 6, 8]
+          },
+          "ceiling": "roof",
+          "surface": "stone.flags"
+        }
+      },
+      "openings": {
+        "west-portal": {
+          "on": "nave",
+          "edge": 3,
+          "at": 5,
+          "width": 2.3,
+          "height": 3.7,
+          "head": "pointed",
+          "front": {
+            "width": 3.35,
+            "height": 4.4
+          },
+          "kind": "door.plank",
+          "leaves": 2,
+          "entrance": true,
+          "lock": true
+        },
+        "west-light-1": {
+          "on": "nave",
+          "edge": 3,
+          "at": 3,
+          "sill": 5,
+          "width": 1.05,
+          "height": 3.9,
+          "head": "pointed",
+          "kind": "window.glazed"
+        },
+        "west-light-2": {
+          "on": "nave",
+          "edge": 3,
+          "at": 5,
+          "sill": 5,
+          "width": 1.35,
+          "height": 4.9,
+          "head": "pointed",
+          "kind": "window.glazed"
+        },
+        "west-light-3": {
+          "on": "nave",
+          "edge": 3,
+          "at": 7,
+          "sill": 5,
+          "width": 1.05,
+          "height": 3.9,
+          "head": "pointed",
+          "kind": "window.glazed"
+        },
+        "north-light-1": {
+          "on": "north-transept",
+          "edge": 2,
+          "at": 3,
+          "sill": 3.7,
+          "width": 1.05,
+          "height": 5,
+          "head": "pointed",
+          "kind": "window.glazed"
+        },
+        "north-light-2": {
+          "on": "north-transept",
+          "edge": 2,
+          "at": 5,
+          "sill": 3.7,
+          "width": 1.35,
+          "height": 6,
+          "head": "pointed",
+          "kind": "window.glazed"
+        },
+        "north-light-3": {
+          "on": "north-transept",
+          "edge": 2,
+          "at": 7,
+          "sill": 3.7,
+          "width": 1.05,
+          "height": 5,
+          "head": "pointed",
+          "kind": "window.glazed"
+        },
+        "nave-lancet": {
+          "on": "nave",
+          "edge": 2,
+          "division": "nave-bays",
+          "bays": [0, 3],
+          "type": "lancet",
+          "sill": 4.2
+        },
+        "cloister-light-1": {
+          "on": "nave",
+          "edge": 0,
+          "at": 8.5,
+          "width": 1,
+          "height": 4.05,
+          "head": "pointed",
+          "kind": "window.glazed",
+          "sill": 5.7
+        },
+        "cloister-light-2": {
+          "on": "nave",
+          "edge": 0,
+          "at": 13.5,
+          "width": 1,
+          "height": 4.05,
+          "head": "pointed",
+          "kind": "window.glazed",
+          "sill": 5.7
+        },
+        "cloister-light-3": {
+          "on": "nave",
+          "edge": 0,
+          "at": 18.5,
+          "width": 1,
+          "height": 4.05,
+          "head": "pointed",
+          "kind": "window.glazed",
+          "sill": 5.7
+        },
+        "south-transept-light-1": {
+          "on": "south-transept",
+          "edge": 1,
+          "at": 3,
+          "width": 1.15,
+          "height": 4.05,
+          "head": "pointed",
+          "kind": "window.glazed",
+          "sill": 5.7
+        },
+        "south-transept-light-3": {
+          "on": "south-transept",
+          "edge": 3,
+          "at": 3,
+          "width": 1.15,
+          "height": 4.05,
+          "head": "pointed",
+          "kind": "window.glazed",
+          "sill": 5.7
+        },
+        "north-transept-light-1": {
+          "on": "north-transept",
+          "edge": 1,
+          "at": 3,
+          "width": 1.15,
+          "height": 4.05,
+          "head": "pointed",
+          "kind": "window.glazed",
+          "sill": 5.7
+        },
+        "north-transept-light-3": {
+          "on": "north-transept",
+          "edge": 3,
+          "at": 3,
+          "width": 1.15,
+          "height": 4.05,
+          "head": "pointed",
+          "kind": "window.glazed",
+          "sill": 5.7
+        },
+        "choir-light-1": {
+          "on": "choir",
+          "edge": 0,
+          "at": 2.5,
+          "type": "lancet",
+          "sill": 3.65
+        },
+        "choir-light-2": {
+          "on": "choir",
+          "edge": 1,
+          "at": 2.12,
+          "type": "lancet",
+          "sill": 3.65
+        },
+        "choir-light-3": {
+          "on": "choir",
+          "edge": 2,
+          "at": 2,
+          "type": "lancet",
+          "sill": 3.65
+        },
+        "choir-light-4": {
+          "on": "choir",
+          "edge": 3,
+          "at": 2.12,
+          "type": "lancet",
+          "sill": 3.65
+        },
+        "choir-light-5": {
+          "on": "choir",
+          "edge": 4,
+          "at": 2.5,
+          "type": "lancet",
+          "sill": 3.65
+        },
+        "processional-door": {
+          "on": "nave",
+          "edge": 0,
+          "at": 7.55,
+          "type": "door"
+        },
+        "choir-door": {
+          "on": "nave",
+          "edge": 0,
+          "at": 19.5,
+          "type": "door"
+        },
+        "night-door": {
+          "on": "south-transept",
+          "edge": 0,
+          "at": 7.8,
+          "type": "door"
+        },
+        "court-door": {
+          "on": "cellar",
+          "edge": 3,
+          "at": 8.5,
+          "type": "door",
+          "entrance": true
+        },
+        "cellar-door": {
+          "on": "cellar",
+          "edge": 1,
+          "at": 11,
+          "type": "door"
+        },
+        "chapter-door": {
+          "on": "chapter-house",
+          "edge": 3,
+          "at": 2.75,
+          "type": "door"
+        },
+        "stair-door": {
+          "on": "night-stair",
+          "edge": 3,
+          "at": 1.75,
+          "type": "door"
+        },
+        "refectory-door": {
+          "on": "refectory",
+          "edge": 2,
+          "at": 3,
+          "type": "door"
+        },
+        "kitchen-door": {
+          "on": "kitchen",
+          "edge": 1,
+          "at": 4,
+          "type": "door"
+        },
+        "service-door": {
+          "on": "kitchen",
+          "edge": 3,
+          "at": 4,
+          "type": "door",
+          "entrance": true
+        },
+        "warming-door": {
+          "on": "warming-room",
+          "edge": 3,
+          "at": 4,
+          "type": "door"
+        },
+        "cellar-window-3-1": {
+          "on": "cellar",
+          "edge": 3,
+          "at": 2.5,
+          "sill": 1.7,
+          "type": "light"
+        },
+        "cellar-window-3-3": {
+          "on": "cellar",
+          "edge": 3,
+          "at": 12.5,
+          "sill": 1.7,
+          "type": "light"
+        },
+        "priors-chamber-window-3-1": {
+          "on": "priors-chamber",
+          "edge": 3,
+          "at": 2.5,
+          "sill": 5,
+          "type": "light"
+        },
+        "priors-chamber-window-3-2": {
+          "on": "priors-chamber",
+          "edge": 3,
+          "at": 6,
+          "sill": 5,
+          "type": "light"
+        },
+        "priors-chamber-window-3-3": {
+          "on": "priors-chamber",
+          "edge": 3,
+          "at": 9,
+          "sill": 5,
+          "type": "light"
+        },
+        "priors-chamber-window-3-4": {
+          "on": "priors-chamber",
+          "edge": 3,
+          "at": 12.5,
+          "sill": 5,
+          "type": "light"
+        },
+        "priors-chamber-window-1-1": {
+          "on": "priors-chamber",
+          "edge": 1,
+          "at": 7.5,
+          "sill": 5.35,
+          "height": 1.35,
+          "kind": "window.glazed",
+          "head": "pointed",
+          "width": 0.68
+        },
+        "dormitory-window-1-1": {
+          "on": "dormitory",
+          "edge": 1,
+          "at": 1.7,
+          "sill": 5.55,
+          "type": "light"
+        },
+        "dormitory-window-1-2": {
+          "on": "dormitory",
+          "edge": 1,
+          "at": 5.1,
+          "sill": 5.55,
+          "type": "light"
+        },
+        "dormitory-window-1-3": {
+          "on": "dormitory",
+          "edge": 1,
+          "at": 8.5,
+          "sill": 5.55,
+          "type": "light"
+        },
+        "dormitory-window-1-4": {
+          "on": "dormitory",
+          "edge": 1,
+          "at": 11.9,
+          "sill": 5.55,
+          "type": "light"
+        },
+        "dormitory-window-1-5": {
+          "on": "dormitory",
+          "edge": 1,
+          "at": 15.3,
+          "sill": 5.55,
+          "type": "light"
+        },
+        "dormitory-window-3-1": {
+          "on": "dormitory",
+          "edge": 3,
+          "at": 5,
+          "sill": 5.55,
+          "type": "light"
+        },
+        "dormitory-window-0-1": {
+          "on": "dormitory",
+          "edge": 0,
+          "at": 4.5,
+          "sill": 5.55,
+          "type": "light"
+        },
+        "chapter-house-window-1-1": {
+          "on": "chapter-house",
+          "edge": 1,
+          "at": 1.5,
+          "sill": 1.2,
+          "type": "light"
+        },
+        "chapter-house-window-1-2": {
+          "on": "chapter-house",
+          "edge": 1,
+          "at": 4,
+          "sill": 1.2,
+          "type": "light"
+        },
+        "chapter-house-window-3-1": {
+          "on": "chapter-house",
+          "edge": 3,
+          "at": 1.2,
+          "sill": 1.2,
+          "type": "light"
+        },
+        "chapter-house-window-3-2": {
+          "on": "chapter-house",
+          "edge": 3,
+          "at": 4.3,
+          "sill": 1.2,
+          "type": "light"
+        },
+        "warming-room-window-1-1": {
+          "on": "warming-room",
+          "edge": 1,
+          "at": 4,
+          "sill": 1.6,
+          "type": "light"
+        },
+        "refectory-window-0-1": {
+          "on": "refectory",
+          "edge": 0,
+          "at": 2,
+          "sill": 2.4,
+          "width": 1.05,
+          "height": 3.6,
+          "kind": "window.glazed",
+          "head": "pointed"
+        },
+        "refectory-window-0-2": {
+          "on": "refectory",
+          "edge": 0,
+          "at": 5.7,
+          "sill": 2.4,
+          "width": 1.05,
+          "height": 3.6,
+          "kind": "window.glazed",
+          "head": "pointed"
+        },
+        "refectory-window-0-3": {
+          "on": "refectory",
+          "edge": 0,
+          "at": 9.3,
+          "sill": 2.4,
+          "width": 1.05,
+          "height": 3.6,
+          "kind": "window.glazed",
+          "head": "pointed"
+        },
+        "refectory-window-0-4": {
+          "on": "refectory",
+          "edge": 0,
+          "at": 13,
+          "sill": 2.4,
+          "width": 1.05,
+          "height": 3.6,
+          "kind": "window.glazed",
+          "head": "pointed"
+        },
+        "kitchen-window-0-1": {
+          "on": "kitchen",
+          "edge": 0,
+          "at": 3,
+          "sill": 2.4,
+          "type": "light"
+        },
+        "prior-fireplace": {
+          "on": "priors-chamber",
+          "edge": 0,
+          "at": 3,
+          "width": 1.5,
+          "height": 1.35,
+          "depth": 0.42,
+          "face": "inside",
+          "kind": "fireplace"
+        }
+      },
+      "supports": {
+        "west-buttress-1": {
+          "kind": "buttress",
+          "on": "nave",
+          "edge": 3,
+          "at": 1,
+          "width": 1,
+          "projection": 1.35,
+          "height": 9.8
+        },
+        "west-buttress-9": {
+          "kind": "buttress",
+          "on": "nave",
+          "edge": 3,
+          "at": 9,
+          "width": 1,
+          "projection": 1.35,
+          "height": 9.8
+        },
+        "north-buttress-1": {
+          "kind": "buttress",
+          "on": "north-transept",
+          "edge": 2,
+          "at": 1,
+          "width": 1,
+          "projection": 1.35,
+          "height": 9.8
+        },
+        "north-buttress-9": {
+          "kind": "buttress",
+          "on": "north-transept",
+          "edge": 2,
+          "at": 9,
+          "width": 1,
+          "projection": 1.35,
+          "height": 9.8
+        },
+        "nave-buttress": {
+          "kind": "buttress",
+          "on": "nave",
+          "edge": 2,
+          "division": "nave-bays",
+          "lines": [1, 3],
+          "width": 0.95,
+          "projection": 1.35,
+          "height": 9.8
+        },
+        "apse-buttress-1": {
+          "kind": "buttress",
+          "on": "choir",
+          "edge": 1,
+          "vertex": true,
+          "width": 0.9,
+          "projection": 1.25,
+          "height": 10
+        },
+        "apse-buttress-2": {
+          "kind": "buttress",
+          "on": "choir",
+          "edge": 2,
+          "vertex": true,
+          "width": 0.9,
+          "projection": 1.25,
+          "height": 10
+        },
+        "apse-buttress-3": {
+          "kind": "buttress",
+          "on": "choir",
+          "edge": 3,
+          "vertex": true,
+          "width": 0.9,
+          "projection": 1.25,
+          "height": 10
+        },
+        "apse-buttress-4": {
+          "kind": "buttress",
+          "on": "choir",
+          "edge": 4,
+          "vertex": true,
+          "width": 0.9,
+          "projection": 1.25,
+          "height": 10
+        }
+      },
+      "roofs": {
+        "church-roof": {
+          "kind": "pitched.tile",
+          "outline": {
+            "points": [
+              [0, -5],
+              [36, -5],
+              [39, -2],
+              [39, 2],
+              [36, 5],
+              [0, 5]
+            ]
+          },
+          "eaves": "eaves",
+          "slopes": [55, 55, 55, 55, 55, null]
+        },
+        "transept-roof": {
+          "kind": "pitched.tile",
+          "outline": {
+            "rect": [21, -11, 10, 22]
+          },
+          "eaves": "eaves",
+          "slopes": [55, 55, null, 55]
+        },
+        "south-walk-roof": {
+          "kind": "pitched.tile",
+          "outline": {
+            "points": [
+              [6, -20],
+              [21, -20],
+              [18, -17],
+              [9, -17]
+            ]
+          },
+          "slopes": [null, null, 15, null],
+          "eaves": 4.38
+        },
+        "east-walk-roof": {
+          "kind": "pitched.tile",
+          "outline": {
+            "points": [
+              [21, -20],
+              [21, -5],
+              [18, -8],
+              [18, -17]
+            ]
+          },
+          "slopes": [null, null, 15, null],
+          "eaves": 4.38
+        },
+        "north-walk-roof": {
+          "kind": "pitched.tile",
+          "outline": {
+            "points": [
+              [21, -5],
+              [6, -5],
+              [9, -8],
+              [18, -8]
+            ]
+          },
+          "slopes": [null, null, 15, null],
+          "eaves": 4.38
+        },
+        "west-walk-roof": {
+          "kind": "pitched.tile",
+          "outline": {
+            "points": [
+              [6, -5],
+              [6, -20],
+              [9, -17],
+              [9, -8]
+            ]
+          },
+          "slopes": [null, null, 15, null],
+          "eaves": 4.38
+        },
+        "cellar-roof": {
+          "kind": "pitched.tile",
+          "outline": {
+            "rect": [0, -20, 6, 15]
+          },
+          "eaves": 6.9,
+          "slopes": [46, 46, 46, 46]
+        },
+        "dormitory-roof": {
+          "kind": "pitched.tile",
+          "outline": {
+            "rect": [21, -28, 9, 17]
+          },
+          "eaves": 8.4,
+          "slopes": [47, 47, 47, 47]
+        },
+        "refectory-roof": {
+          "kind": "pitched.tile",
+          "outline": {
+            "rect": [0, -28, 21, 8]
+          },
+          "eaves": 7.6,
+          "slopes": [48, 48, 48, 48]
+        }
+      },
+      "fixtures": {
+        "high-altar": {
+          "kind": "altar",
+          "in": "choir",
+          "position": [36, 0],
+          "width": 2.6,
+          "depth": 1.15,
+          "height": 1.1,
+          "rotation": 180
+        },
+        "crossing-belfry": {
+          "kind": "bell-turret",
+          "roof": "church-roof",
+          "position": [26, 0],
+          "width": 2.6,
+          "depth": 2.6,
+          "height": 8
+        },
+        "kitchen-stack": {
+          "kind": "chimney",
+          "roof": "refectory-roof",
+          "position": [4, -24],
+          "width": 1.4,
+          "depth": 1.4,
+          "height": 2.3
+        },
+        "prior-stack": {
+          "kind": "chimney",
+          "roof": "cellar-roof",
+          "position": [3, -16.5],
+          "width": 1,
+          "depth": 1,
+          "height": 2.1
+        },
+        "south-stalls": {
+          "kind": "bench",
+          "in": "choir",
+          "position": [33.6, -3.7],
+          "width": 3.7,
+          "depth": 0.55,
+          "height": 0.55,
+          "rotation": 90
+        },
+        "south-bench": {
+          "kind": "bench",
+          "in": "chapter-house",
+          "position": [25.5, -19.1],
+          "width": 6.4,
+          "depth": 0.55,
+          "height": 0.55,
+          "rotation": 270
+        },
+        "bed-west-1": {
+          "kind": "bed",
+          "in": "dormitory",
+          "position": [22.8, -26.4],
+          "width": 1.12,
+          "depth": 2.05,
+          "height": 0.72,
+          "rotation": 0
+        },
+        "bed-west-2": {
+          "kind": "bed",
+          "in": "dormitory",
+          "position": [22.8, -23.85],
+          "width": 1.12,
+          "depth": 2.05,
+          "height": 0.72,
+          "rotation": 0
+        },
+        "bed-west-3": {
+          "kind": "bed",
+          "in": "dormitory",
+          "position": [22.8, -21.3],
+          "width": 1.12,
+          "depth": 2.05,
+          "height": 0.72,
+          "rotation": 0
+        },
+        "bed-west-4": {
+          "kind": "bed",
+          "in": "dormitory",
+          "position": [22.8, -18.75],
+          "width": 1.12,
+          "depth": 2.05,
+          "height": 0.72,
+          "rotation": 0
+        },
+        "bed-west-5": {
+          "kind": "bed",
+          "in": "dormitory",
+          "position": [22.8, -16.2],
+          "width": 1.12,
+          "depth": 2.05,
+          "height": 0.72,
+          "rotation": 0
+        },
+        "outer-bench": {
+          "kind": "bench",
+          "in": "refectory",
+          "position": [13.5, -25.2],
+          "width": 10,
+          "depth": 0.48,
+          "height": 0.5,
+          "rotation": 270
+        },
+        "north-stalls": {
+          "kind": "bench",
+          "in": "choir",
+          "position": [33.6, 3.7],
+          "width": 3.7,
+          "depth": 0.55,
+          "height": 0.55,
+          "rotation": 270
+        },
+        "north-bench": {
+          "kind": "bench",
+          "in": "chapter-house",
+          "position": [25.5, -15.4],
+          "width": 6.4,
+          "depth": 0.55,
+          "height": 0.55,
+          "rotation": 270
+        },
+        "bed-east-1": {
+          "kind": "bed",
+          "in": "dormitory",
+          "position": [28.2, -26.4],
+          "width": 1.12,
+          "depth": 2.05,
+          "height": 0.72,
+          "rotation": 180
+        },
+        "bed-east-2": {
+          "kind": "bed",
+          "in": "dormitory",
+          "position": [28.2, -23.85],
+          "width": 1.12,
+          "depth": 2.05,
+          "height": 0.72,
+          "rotation": 180
+        },
+        "bed-east-3": {
+          "kind": "bed",
+          "in": "dormitory",
+          "position": [28.2, -21.3],
+          "width": 1.12,
+          "depth": 2.05,
+          "height": 0.72,
+          "rotation": 180
+        },
+        "bed-east-4": {
+          "kind": "bed",
+          "in": "dormitory",
+          "position": [28.2, -18.75],
+          "width": 1.12,
+          "depth": 2.05,
+          "height": 0.72,
+          "rotation": 180
+        },
+        "bed-east-5": {
+          "kind": "bed",
+          "in": "dormitory",
+          "position": [28.2, -16.2],
+          "width": 1.12,
+          "depth": 2.05,
+          "height": 0.72,
+          "rotation": 180
+        },
+        "inner-bench": {
+          "kind": "bench",
+          "in": "refectory",
+          "position": [13.5, -22.8],
+          "width": 10,
+          "depth": 0.48,
+          "height": 0.5,
+          "rotation": 270
+        },
+        "high-table": {
+          "kind": "table",
+          "in": "refectory",
+          "position": [13.5, -24],
+          "width": 10,
+          "depth": 1.3,
+          "height": 0.8,
+          "rotation": 270
+        },
+        "prior-seat": {
+          "kind": "seat",
+          "in": "chapter-house",
+          "position": [28.8, -17.25],
+          "width": 0.8,
+          "depth": 0.7,
+          "height": 1.4,
+          "rotation": 180
+        },
+        "kitchen-oven": {
+          "kind": "oven",
+          "in": "kitchen",
+          "position": [4, -24],
+          "width": 1.75,
+          "depth": 1.85,
+          "height": 2,
+          "rotation": 270
+        },
+        "prior-bed": {
+          "kind": "bed",
+          "in": "priors-chamber",
+          "position": [3, -8],
+          "width": 1.35,
+          "depth": 2.15,
+          "height": 0.8,
+          "rotation": 270
+        },
+        "prior-table": {
+          "kind": "table",
+          "in": "priors-chamber",
+          "position": [2, -12],
+          "width": 1.75,
+          "depth": 1,
+          "height": 0.85,
+          "rotation": 270
+        },
+        "prior-chair": {
+          "kind": "seat",
+          "in": "priors-chamber",
+          "position": [2, -11],
+          "width": 0.6,
+          "depth": 0.6,
+          "height": 1.1,
+          "rotation": 270
+        },
+        "linen-chest": {
+          "kind": "chest",
+          "in": "priors-chamber",
+          "position": [4.5, -8],
+          "width": 1.4,
+          "depth": 0.7,
+          "height": 0.7,
+          "rotation": 270
+        },
+        "stores": {
+          "kind": "shelf",
+          "in": "cellar",
+          "position": [3, -6],
+          "width": 3,
+          "depth": 0.7,
+          "height": 2.2,
+          "rotation": 270
+        },
+        "cask-1": {
+          "kind": "cask",
+          "in": "cellar",
+          "position": [1, -18.8],
+          "diameter": 0.84,
+          "height": 1.2
+        },
+        "cask-2": {
+          "kind": "cask",
+          "in": "cellar",
+          "position": [2, -18.8],
+          "diameter": 0.84,
+          "height": 1.2
+        },
+        "cask-3": {
+          "kind": "cask",
+          "in": "cellar",
+          "position": [3, -18.8],
+          "diameter": 0.84,
+          "height": 1.2
+        },
+        "cask-4": {
+          "kind": "cask",
+          "in": "cellar",
+          "position": [4, -18.8],
+          "diameter": 0.84,
+          "height": 1.2
+        },
+        "kitchen-table": {
+          "kind": "table",
+          "in": "kitchen",
+          "position": [2.2, -26.7],
+          "width": 2.9,
+          "depth": 0.94,
+          "height": 0.82,
+          "rotation": 90
+        },
+        "kitchen-shelves": {
+          "kind": "shelf",
+          "in": "kitchen",
+          "position": [3.2, -20.85],
+          "width": 3.2,
+          "depth": 0.58,
+          "height": 1.95,
+          "rotation": 270
+        },
+        "warming-bench": {
+          "kind": "bench",
+          "in": "warming-room",
+          "position": [25.5, -21.2],
+          "width": 4,
+          "depth": 0.6,
+          "height": 0.5,
+          "rotation": 270
+        },
+        "warming-table": {
+          "kind": "table",
+          "in": "warming-room",
+          "position": [25.5, -22.45],
+          "width": 4,
+          "depth": 1.1,
+          "height": 0.8,
+          "rotation": 270
+        },
+        "warming-chest": {
+          "kind": "chest",
+          "in": "warming-room",
+          "position": [22.75, -27.1],
+          "width": 1.9,
+          "depth": 0.75,
+          "height": 0.75,
+          "rotation": 90
+        },
+        "prior-fire": {
+          "kind": "fire",
+          "in": "priors-chamber",
+          "on": "priors-chamber",
+          "edge": 0,
+          "at": 3,
+          "face": "inside",
+          "width": 1,
+          "depth": 0.32,
+          "height": 0.48
+        }
+      },
+      "shafts": {
+        "dormitory-stair-hatch": {
+          "outline": {
+            "rect": [22.4, -13.9, 6.2, 1.2]
+          },
+          "from": "ground",
+          "to": "upper",
+          "kind": "hatch"
+        },
+        "prior-stair-hatch": {
+          "outline": {
+            "rect": [4.4, -17.5, 1, 6]
+          },
+          "from": "ground",
+          "to": "upper",
+          "kind": "hatch"
+        }
+      },
+      "stairs": {
+        "dormitory-stair": {
+          "kind": "flight",
+          "in": "night-stair",
+          "path": [
+            [28.6, -13.3],
+            [22.4, -13.3]
+          ],
+          "width": 1.2,
+          "serves": ["ground", "upper"]
+        },
+        "prior-stair": {
+          "kind": "flight",
+          "in": "cellar",
+          "path": [
+            [4.9, -11.5],
+            [4.9, -17.5]
+          ],
+          "width": 1,
+          "serves": ["ground", "upper"]
+        }
+      }
+    },
+    "gatehouse": {
+      "origin": [0.5, 13],
+      "facing": 180,
+      "levels": {
+        "ground": 0,
+        "upper": 4.65
+      },
+      "spaces": {
+        "porter": {
+          "level": "ground",
+          "outline": {
+            "rect": [0, 0, 6.5, 3]
+          },
+          "ceiling": {
+            "kind": "flat",
+            "top": 4.35
+          },
+          "surface": "stone.flags"
+        },
+        "gate-passage": {
+          "level": "ground",
+          "outline": {
+            "rect": [0, 3, 6.5, 4]
+          },
+          "edges": [
+            null,
+            "open",
+            null,
+            {
+              "arcade": {
+                "kind": "arcade",
+                "pattern": [4],
+                "support": {
+                  "kind": "column",
+                  "diameter": 0.65
+                },
+                "head": "pointed",
+                "height": 4.05,
+                "rise": 1.6,
+                "wall": "stone"
+              }
+            }
+          ],
+          "ceiling": {
+            "kind": "flat",
+            "top": 4.35
+          },
+          "surface": "stone.flags"
+        },
+        "lodge": {
+          "level": "ground",
+          "outline": {
+            "rect": [0, 7, 6.5, 3]
+          },
+          "ceiling": {
+            "kind": "flat",
+            "top": 4.35
+          },
+          "surface": "stone.flags"
+        },
+        "gate-chamber": {
+          "level": "upper",
+          "outline": {
+            "rect": [0, 0, 6.5, 10]
+          },
+          "ceiling": "roof",
+          "surface": "timber"
+        }
+      },
+      "openings": {
+        "porter-door": {
+          "on": "porter",
+          "edge": 2,
+          "at": 2,
+          "type": "door"
+        },
+        "lodge-door": {
+          "on": "lodge",
+          "edge": 0,
+          "at": 4.5,
+          "type": "door"
+        },
+        "porter-light": {
+          "on": "porter",
+          "edge": 3,
+          "at": 1.5,
+          "type": "gate-lancet",
+          "sill": 1.5
+        },
+        "lodge-light": {
+          "on": "lodge",
+          "edge": 3,
+          "at": 1.5,
+          "type": "gate-lancet",
+          "sill": 1.5
+        },
+        "gate-light-1-2": {
+          "on": "gate-chamber",
+          "edge": 1,
+          "at": 2,
+          "type": "gate-lancet",
+          "sill": 5.45
+        },
+        "gate-light-1-8": {
+          "on": "gate-chamber",
+          "edge": 1,
+          "at": 8,
+          "type": "gate-lancet",
+          "sill": 5.45
+        },
+        "gate-light-3-2": {
+          "on": "gate-chamber",
+          "edge": 3,
+          "at": 2,
+          "type": "gate-lancet",
+          "sill": 5.45
+        },
+        "gate-light-3-5": {
+          "on": "gate-chamber",
+          "edge": 3,
+          "at": 5,
+          "type": "gate-lancet",
+          "sill": 5.45
+        },
+        "gate-light-3-8": {
+          "on": "gate-chamber",
+          "edge": 3,
+          "at": 8,
+          "type": "gate-lancet",
+          "sill": 5.45
+        },
+        "watch-door": {
+          "on": "porter",
+          "edge": 1,
+          "at": 1.5,
+          "type": "door",
+          "entrance": true
+        }
+      },
+      "roofs": {
+        "gate-roof": {
+          "kind": "pitched.tile",
+          "outline": {
+            "rect": [0, 0, 6.5, 10]
+          },
+          "eaves": 7.85,
+          "slopes": [52, 52, 52, 52]
+        }
+      },
+      "stairs": {
+        "gate-ladder": {
+          "kind": "ladder",
+          "in": "lodge",
+          "path": [
+            [2, 8.6],
+            [3, 8.6]
+          ],
+          "width": 0.8,
+          "serves": ["ground", "upper"]
+        }
+      },
+      "shafts": {
+        "gate-ladder-hatch": {
+          "outline": {
+            "rect": [2, 8.2, 1, 0.8]
+          },
+          "from": "ground",
+          "to": "upper",
+          "kind": "hatch"
+        }
+      },
+      "defaults": {
+        "wall": "stone"
+      },
+      "fixtures": {
+        "porters-bench": {
+          "kind": "bench",
+          "in": "porter",
+          "position": [2, 0.9],
+          "width": 2.75,
+          "depth": 0.52,
+          "height": 0.48,
+          "rotation": 90
+        },
+        "porters-table": {
+          "kind": "table",
+          "in": "porter",
+          "position": [2, 1.75],
+          "width": 1.5,
+          "depth": 0.8,
+          "height": 0.76,
+          "rotation": 270
+        },
+        "lodge-chest": {
+          "kind": "chest",
+          "in": "lodge",
+          "position": [1.15, 8.5],
+          "width": 1.2,
+          "depth": 0.68,
+          "height": 0.68,
+          "rotation": 0
+        },
+        "guest-bed": {
+          "kind": "bed",
+          "in": "gate-chamber",
+          "position": [4.6, 1.55],
+          "width": 1.15,
+          "depth": 2.1,
+          "height": 0.75,
+          "rotation": 180
+        },
+        "guest-chest": {
+          "kind": "chest",
+          "in": "gate-chamber",
+          "position": [2, 1.15],
+          "width": 1.35,
+          "depth": 0.72,
+          "height": 0.65,
+          "rotation": 90
+        },
+        "guest-table": {
+          "kind": "table",
+          "in": "gate-chamber",
+          "position": [4.8, 6.4],
+          "width": 1.65,
+          "depth": 1,
+          "height": 0.75,
+          "rotation": 180
+        },
+        "guest-seat": {
+          "kind": "seat",
+          "in": "gate-chamber",
+          "position": [3.7, 6.4],
+          "width": 0.65,
+          "depth": 0.65,
+          "height": 1,
+          "rotation": 0
+        }
+      }
+    }
+  }
+}

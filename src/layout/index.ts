@@ -36,7 +36,12 @@ import {
   planShafts,
   type VisitFloor,
 } from "./floors.ts";
-import { type HoleFrame, holeFrame, onStraight } from "./holes.ts";
+import {
+  type HoleFrame,
+  holeFrame,
+  onStraight,
+  simplifiedArch,
+} from "./holes.ts";
 import { cavityPlanOf, makePlacements } from "./placements.ts";
 import { Shell } from "./shell.ts";
 import { makeWalls } from "./walls.ts";
@@ -145,8 +150,12 @@ function makeLayout(
           s.ceiling.oculus
         )
           context.unbuilt(s.id, "an exterior oculus");
-        if (h.sort !== "plot" && !context.enclosed.has(s.id))
-          context.unbuilt(s.id, "an open room in an enclosed exterior");
+        if (
+          h.sort !== "plot" &&
+          !context.enclosed.has(s.id) &&
+          (typeof s.ceiling !== "object" || s.ceiling.vault)
+        )
+          context.unbuilt(s.id, "an outdoor room without a flat ceiling");
       }
     }
     for (const { shaft } of shafts) {
@@ -161,12 +170,13 @@ function makeLayout(
       )
         context.unbuilt(shaft.id, "an exterior or unfilled shaft");
     }
-    for (const p of placements)
-      if (
-        p.group === "arcade" &&
-        (p.side === "outside" || p.back === "outside")
-      )
-        context.unbuilt(p.feature, "an outdoor arcade in an enclosed exterior");
+    // Both the shell cut and the dressing use the same simplified arch.
+    if (lod === "reduced") {
+      for (const p of placements) {
+        if (p.group === "arcade" && p.side === "outside")
+          p.profile = simplifiedArch(p.profile);
+      }
+    }
   }
   setSlabRoofs(context, placements);
   const faces = makeWalls(
