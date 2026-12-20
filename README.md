@@ -8,6 +8,10 @@ See [docs/Design.md](docs/Design.md) for the design.
 
 The [Roman podium temple](examples/podium-temple.building.json) has a split stair, an altar terrace, a colonnaded porch and a vaulted chamber beneath the cella. Run `bun src/cli.ts serve examples/podium-temple.scene.json` for the [saved views and plan](examples/podium-temple.scene.json).
 
+The [Roman public baths](examples/public-baths.building.json) have two bathing suites, a furnace room, a garden with two porticoes and shops opening onto the street. The [saved views](examples/public-baths.scene.json) include the stepped cold plunge, painted dome and roof cistern.
+
+The [water distribution tank](examples/distribution-tank.building.json) has a domed chamber inside a four-sided masonry block. A channel enters at the rear and three pipes pass through the brick front. Run `bun src/cli.ts serve examples/public-baths.scene.json examples/distribution-tank.scene.json` to explore both examples and their plans.
+
 The [priory](examples/priory.building.json) has a vaulted church, a cloister, three ranges and a gatehouse. Run `bun src/cli.ts serve examples/priory.scene.json` for the [saved views](examples/priory.scene.json), including the nave, the cloister walks and the ground floor plan.
 
 ## Commands

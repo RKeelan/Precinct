@@ -1,0 +1,72 @@
+{
+  "$schema": "../schema/scene-v1.json",
+  "version": 1,
+  "id": "distribution-tank-views",
+  "name": "Roman water distribution tank",
+  "building": "distribution-tank.building.json",
+  "light": {
+    "time": "14:30"
+  },
+  "cameras": {
+    "street": {
+      "view": "free",
+      "position": [-4, -10],
+      "height": 7.5,
+      "target": [6, 5],
+      "targetHeight": 2.8,
+      "fov": 34,
+      "name": "From the street"
+    },
+    "front": {
+      "view": "free",
+      "position": [5.91, -9],
+      "height": 1.6,
+      "target": [5.91, 2],
+      "targetHeight": 3.28,
+      "fov": 44,
+      "name": "Distribution outlets"
+    },
+    "inlet": {
+      "view": "free",
+      "position": [16, 17],
+      "height": 9,
+      "target": [6, 6],
+      "targetHeight": 2.9,
+      "fov": 40,
+      "name": "Aqueduct inlet"
+    },
+    "door": {
+      "view": "free",
+      "position": [-5, 6],
+      "height": 2,
+      "target": [2, 6],
+      "targetHeight": 2.6,
+      "fov": 53,
+      "name": "West entrance"
+    },
+    "channels": {
+      "view": "free",
+      "position": [6, 8.5],
+      "height": 2.1,
+      "target": [6, 4],
+      "targetHeight": 0.78,
+      "fov": 70,
+      "name": "The three channels"
+    },
+    "dome": {
+      "view": "free",
+      "position": [6, 4.05],
+      "height": 1.28,
+      "target": [6, 7.3],
+      "targetHeight": 3.51,
+      "fov": 86,
+      "name": "Dome and sluices"
+    },
+    "plan": {
+      "view": "floor-plan",
+      "of": "castellum",
+      "level": "ground",
+      "name": "Ground plan"
+    }
+  }
+}

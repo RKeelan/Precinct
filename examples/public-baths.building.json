@@ -1,0 +1,770 @@
+{
+  "$schema": "../schema/building-v1.json",
+  "version": 1,
+  "id": "public-baths",
+  "name": "Roman public baths",
+  "types": {
+    "walls": {
+      "rubble": {
+        "construction": "masonry.reticulatum",
+        "thickness": 0.6
+      },
+      "beam": {
+        "construction": "masonry.marble",
+        "thickness": 0.46
+      },
+      "thick": {
+        "construction": "masonry.reticulatum",
+        "thickness": 1.6
+      },
+      "service": {
+        "construction": "masonry.brick",
+        "thickness": 0.6
+      }
+    }
+  },
+  "defaults": {
+    "wall": "rubble",
+    "surface": "stone.flags"
+  },
+  "plot": {
+    "outline": {
+      "rect": [0, 0, 36, 30]
+    },
+    "frontage": [0, 1, 2],
+    "surface": "stone.lava"
+  },
+  "buildings": {
+    "baths": {
+      "origin": [0, 0],
+      "levels": {
+        "ground": 0
+      },
+      "divisions": {
+        "lockers": {
+          "from": [9.6, 28],
+          "to": [17.4, 28],
+          "pattern": [
+            {
+              "count": 8
+            }
+          ]
+        }
+      },
+      "spaces": {
+        "west-shop": {
+          "level": "ground",
+          "outline": {
+            "rect": [2, 2, 6.5, 3.84]
+          },
+          "edges": "rubble",
+          "ceiling": {
+            "kind": "flat",
+            "top": 3.1
+          },
+          "surface": "stone.flags",
+          "name": "West shop"
+        },
+        "east-shop": {
+          "level": "ground",
+          "outline": {
+            "rect": [11.5, 2, 6.5, 3.84]
+          },
+          "edges": "rubble",
+          "ceiling": {
+            "kind": "flat",
+            "top": 3.1
+          },
+          "surface": "stone.flags",
+          "name": "East shop"
+        },
+        "vestibule": {
+          "level": "ground",
+          "outline": {
+            "rect": [8.5, 2, 3, 3.84]
+          },
+          "edges": ["open", null, "open", null],
+          "ceiling": {
+            "kind": "flat",
+            "top": 3.1
+          },
+          "surface": "stone.flags",
+          "name": "Vestibule"
+        },
+        "garden": {
+          "level": "ground",
+          "outline": {
+            "rect": [6.5, 9, 7, 10]
+          },
+          "edges": "open",
+          "ceiling": "none",
+          "surface": "grass",
+          "name": "Garden"
+        },
+        "west-walk": {
+          "level": "ground",
+          "outline": {
+            "rect": [2, 7, 3, 14]
+          },
+          "edges": [
+            "open",
+            {
+              "arcade": {
+                "kind": "colonnade",
+                "pattern": [
+                  {
+                    "count": 5
+                  }
+                ],
+                "support": {
+                  "kind": "column.doric",
+                  "diameter": 0.46
+                },
+                "height": 2.85,
+                "wall": "beam"
+              }
+            },
+            "rubble",
+            "rubble"
+          ],
+          "ceiling": {
+            "kind": "flat",
+            "top": 3.15
+          },
+          "surface": "stone.flags",
+          "name": "West walk"
+        },
+        "east-walk": {
+          "level": "ground",
+          "outline": {
+            "rect": [15, 7, 3, 14]
+          },
+          "edges": [
+            "open",
+            null,
+            null,
+            {
+              "arcade": {
+                "kind": "colonnade",
+                "pattern": [
+                  {
+                    "count": 5
+                  }
+                ],
+                "support": {
+                  "kind": "column.doric",
+                  "diameter": 0.46
+                },
+                "height": 2.85,
+                "wall": "beam"
+              }
+            }
+          ],
+          "ceiling": {
+            "kind": "flat",
+            "top": 3.15
+          },
+          "surface": "stone.flags",
+          "name": "East walk"
+        },
+        "frigidarium": {
+          "level": "ground",
+          "outline": {
+            "points": [
+              [8.25, 23.7],
+              [8.25, 25.3, 1.97],
+              [2.95, 25.3],
+              [2.95, 23.7, 1.97]
+            ]
+          },
+          "edges": "open",
+          "ceiling": {
+            "kind": "dome.painted",
+            "springing": 2.5,
+            "top": 5.1
+          },
+          "surface": "stone.flags",
+          "areas": {
+            "plunge": {
+              "outline": {
+                "circle": [5.6, 24.5, 1.95]
+              },
+              "rise": -0.2,
+              "surface": "stone.flags"
+            },
+            "seat": {
+              "outline": {
+                "circle": [5.6, 24.5, 1.73]
+              },
+              "rise": -0.4,
+              "surface": "tile.lozenge"
+            },
+            "pool": {
+              "outline": {
+                "circle": [5.6, 24.5, 1.5]
+              },
+              "rise": -0.56,
+              "surface": "water"
+            }
+          },
+          "name": "Frigidarium"
+        },
+        "apodyterium": {
+          "level": "ground",
+          "outline": {
+            "rect": [9, 21, 9, 7]
+          },
+          "edges": "rubble",
+          "ceiling": {
+            "kind": "barrel.stucco",
+            "springing": 2.65,
+            "top": 5.55,
+            "axis": 0
+          },
+          "surface": "tile.lozenge",
+          "name": "Apodyterium"
+        },
+        "tepidarium": {
+          "level": "ground",
+          "outline": {
+            "rect": [18, 20, 6, 8]
+          },
+          "edges": "rubble",
+          "ceiling": {
+            "kind": "barrel.stucco",
+            "springing": 2.48,
+            "top": 4.75,
+            "axis": 90
+          },
+          "surface": "tile.lozenge",
+          "name": "Tepidarium"
+        },
+        "caldarium": {
+          "level": "ground",
+          "outline": {
+            "rect": [18, 7, 6, 13]
+          },
+          "edges": ["thick", "rubble", "rubble", "rubble"],
+          "ceiling": {
+            "kind": "barrel.stucco",
+            "springing": 2.6,
+            "top": 5.2,
+            "axis": 90
+          },
+          "surface": "tile.lozenge",
+          "name": "Caldarium"
+        },
+        "furnace": {
+          "level": "ground",
+          "outline": {
+            "rect": [24, 13, 4, 10]
+          },
+          "edges": ["service", null, "service", null],
+          "ceiling": {
+            "kind": "flat",
+            "top": 3.45
+          },
+          "surface": "stone.flags",
+          "name": "Furnace room"
+        },
+        "second-hot": {
+          "level": "ground",
+          "outline": {
+            "rect": [28, 7, 6, 10]
+          },
+          "edges": "rubble",
+          "ceiling": {
+            "kind": "barrel.stucco",
+            "springing": 2.38,
+            "top": 4.55,
+            "axis": 90
+          },
+          "surface": "tile.lozenge",
+          "name": "Hot room"
+        },
+        "second-warm": {
+          "level": "ground",
+          "outline": {
+            "rect": [28, 17, 6, 6]
+          },
+          "edges": "rubble",
+          "ceiling": {
+            "kind": "barrel.stucco",
+            "springing": 2.36,
+            "top": 4.35,
+            "axis": 90
+          },
+          "surface": "tile.lozenge",
+          "name": "Warm room"
+        },
+        "second-changing": {
+          "level": "ground",
+          "outline": {
+            "rect": [28, 23, 6, 5]
+          },
+          "edges": "rubble",
+          "ceiling": {
+            "kind": "barrel.stucco",
+            "springing": 2.45,
+            "top": 4,
+            "axis": 90
+          },
+          "surface": "tile.lozenge",
+          "name": "Changing room"
+        }
+      },
+      "masses": {
+        "rotunda": {
+          "outline": {
+            "rect": [1.7, 21, 7.3, 7.3]
+          },
+          "bottom": 0,
+          "top": 5.55,
+          "construction": "masonry.reticulatum"
+        }
+      },
+      "openings": {
+        "west-shopfront": {
+          "on": "west-shop",
+          "edge": 0,
+          "at": 3.25,
+          "width": 4.5,
+          "height": 2.67,
+          "kind": "door.panelled",
+          "entrance": true,
+          "leaves": 2
+        },
+        "east-shopfront": {
+          "on": "east-shop",
+          "edge": 0,
+          "at": 3.25,
+          "width": 4.5,
+          "height": 2.67,
+          "kind": "door.panelled",
+          "entrance": true,
+          "leaves": 2
+        },
+        "court-door": {
+          "on": "apodyterium",
+          "edge": 0,
+          "at": 4.5,
+          "width": 1.6,
+          "height": 2.42,
+          "kind": "door.panelled",
+          "entrance": true
+        },
+        "cupboards": {
+          "on": "apodyterium",
+          "edge": 2,
+          "face": "inside",
+          "division": "lockers",
+          "bays": [0, 7],
+          "width": 0.63,
+          "height": 0.74,
+          "sill": 1.48,
+          "depth": 0.28
+        },
+        "cold-door": {
+          "on": "apodyterium",
+          "edge": 3,
+          "at": 3.5,
+          "width": 1.06,
+          "height": 2.16,
+          "kind": "door.panelled"
+        },
+        "warm-door": {
+          "on": "apodyterium",
+          "edge": 1,
+          "at": 3.5,
+          "width": 1.18,
+          "height": 2.25,
+          "kind": "door.panelled"
+        },
+        "hot-door": {
+          "on": "caldarium",
+          "edge": 2,
+          "at": 1.17,
+          "width": 1.18,
+          "height": 2.25,
+          "kind": "door.panelled"
+        },
+        "west-light": {
+          "on": "apodyterium",
+          "edge": 0,
+          "at": 2.2,
+          "width": 1.1,
+          "height": 0.8,
+          "sill": 2.98,
+          "kind": "window.bronze"
+        },
+        "hot-light": {
+          "on": "caldarium",
+          "edge": 0,
+          "at": 3,
+          "width": 1.54,
+          "height": 1.06,
+          "sill": 3.2,
+          "kind": "window.bronze"
+        },
+        "warm-light": {
+          "on": "tepidarium",
+          "edge": 2,
+          "at": 3,
+          "width": 1.1,
+          "height": 0.8,
+          "sill": 2.96,
+          "kind": "window.bronze"
+        },
+        "service-door": {
+          "on": "furnace",
+          "edge": 0,
+          "at": 2,
+          "width": 1.43,
+          "height": 2.4,
+          "kind": "door.panelled",
+          "entrance": true
+        },
+        "stoke-door": {
+          "on": "furnace",
+          "edge": 2,
+          "at": 2,
+          "width": 1.18,
+          "height": 2.25,
+          "kind": "door.panelled"
+        },
+        "service-light": {
+          "on": "furnace",
+          "edge": 0,
+          "at": 2,
+          "width": 1.5,
+          "height": 0.55,
+          "sill": 2.65,
+          "kind": "window.bronze"
+        },
+        "second-entrance": {
+          "on": "second-changing",
+          "edge": 2,
+          "at": 3,
+          "width": 1.36,
+          "height": 2.14,
+          "kind": "door.panelled",
+          "entrance": true
+        },
+        "second-door": {
+          "on": "second-changing",
+          "edge": 0,
+          "at": 4.7,
+          "width": 1.18,
+          "height": 2.09,
+          "kind": "door.panelled"
+        },
+        "second-passage": {
+          "on": "second-warm",
+          "edge": 0,
+          "at": 4.7,
+          "width": 1.18,
+          "height": 2.09,
+          "kind": "door.panelled"
+        },
+        "second-light": {
+          "on": "second-hot",
+          "edge": 1,
+          "at": 4,
+          "width": 1.2,
+          "height": 0.79,
+          "sill": 1.39,
+          "kind": "window.bronze"
+        },
+        "north-light": {
+          "on": "second-hot",
+          "edge": 0,
+          "at": 3,
+          "width": 1.1,
+          "height": 0.8,
+          "sill": 2.83,
+          "kind": "window.bronze"
+        },
+        "small-window": {
+          "on": "second-warm",
+          "edge": 1,
+          "at": 3,
+          "sill": 1.7,
+          "width": 1.1,
+          "height": 0.82,
+          "kind": "window.bronze"
+        },
+        "labrum-niche": {
+          "on": "caldarium",
+          "edge": 0,
+          "at": 3,
+          "face": "inside",
+          "width": 2.44,
+          "height": 2.93,
+          "depth": 1.22,
+          "head": "round"
+        }
+      },
+      "roofs": {
+        "shops": {
+          "kind": "pitched.terracotta",
+          "eaves": 3.52,
+          "slopes": [21, 21, 21, 21],
+          "outline": {
+            "rect": [2, 2, 16, 3.84]
+          }
+        },
+        "west-portico": {
+          "kind": "pitched.terracotta",
+          "over": "west-walk",
+          "eaves": 3.4,
+          "slopes": [null, 14, null, null]
+        },
+        "east-portico": {
+          "kind": "pitched.terracotta",
+          "over": "east-walk",
+          "eaves": 3.4,
+          "slopes": [null, null, null, 14]
+        },
+        "cold-roof": {
+          "kind": "flat",
+          "over": "rotunda",
+          "eaves": 5.55
+        },
+        "changing-roof": {
+          "kind": "pitched.terracotta",
+          "over": "apodyterium",
+          "eaves": 5.9,
+          "slopes": [21, 21, 21, 21]
+        },
+        "hot-roof": {
+          "kind": "pitched.terracotta",
+          "over": "caldarium",
+          "eaves": 5.5,
+          "slopes": [21, 21, 21, 21]
+        },
+        "warm-roof": {
+          "kind": "pitched.terracotta",
+          "over": "tepidarium",
+          "eaves": 5.12,
+          "slopes": [21, 21, 21, 21]
+        },
+        "boiler-roof": {
+          "kind": "flat",
+          "over": "furnace",
+          "eaves": 3.84
+        },
+        "second-roof": {
+          "kind": "pitched.terracotta",
+          "eaves": 4.94,
+          "slopes": [21, 21, 21, 21],
+          "outline": {
+            "rect": [28, 7, 6, 21]
+          }
+        }
+      },
+      "fixtures": {
+        "stone-bench": {
+          "kind": "bench.stone",
+          "in": "apodyterium",
+          "position": [13.5, 27.28],
+          "width": 7.95,
+          "depth": 0.66,
+          "height": 0.51,
+          "rotation": 270
+        },
+        "south-bench": {
+          "kind": "bench.stone",
+          "in": "apodyterium",
+          "position": [11.78, 21.72],
+          "width": 4.2,
+          "depth": 0.66,
+          "height": 0.51,
+          "rotation": 90
+        },
+        "bronze-bench": {
+          "kind": "bench.bronze",
+          "in": "tepidarium",
+          "position": [23.27, 24],
+          "width": 3.6,
+          "depth": 0.62,
+          "height": 0.47,
+          "rotation": 180
+        },
+        "brazier": {
+          "kind": "brazier",
+          "in": "tepidarium",
+          "position": [21, 24],
+          "width": 2.1,
+          "depth": 0.76,
+          "height": 0.78,
+          "rotation": 270
+        },
+        "alveus": {
+          "kind": "basin.alveus",
+          "in": "caldarium",
+          "position": [21, 16.95],
+          "width": 4.56,
+          "depth": 2.26,
+          "height": 0.76,
+          "rotation": 270
+        },
+        "labrum": {
+          "kind": "basin.labrum",
+          "in": "caldarium",
+          "position": [21, 7.65],
+          "diameter": 1.86,
+          "height": 1.12
+        },
+        "cistern": {
+          "kind": "tank.cistern",
+          "roof": "boiler-roof",
+          "position": [26, 18],
+          "width": 3.15,
+          "depth": 8.5,
+          "height": 1.18,
+          "rotation": 270
+        },
+        "hearth": {
+          "kind": "oven",
+          "in": "furnace",
+          "position": [26, 15.3],
+          "width": 2.78,
+          "depth": 1.64,
+          "height": 1.55,
+          "rotation": 270
+        },
+        "second-basin": {
+          "kind": "basin.alveus",
+          "in": "second-hot",
+          "position": [30.1, 15.24],
+          "width": 2.86,
+          "depth": 2.26,
+          "height": 0.68,
+          "rotation": 270
+        },
+        "second-labrum": {
+          "kind": "basin.labrum",
+          "in": "second-hot",
+          "position": [31, 8.65],
+          "diameter": 1.54,
+          "height": 1.06
+        },
+        "second-bench": {
+          "kind": "bench.stone",
+          "in": "second-changing",
+          "position": [28.69, 25.5],
+          "width": 3.99,
+          "depth": 0.6,
+          "height": 0.5,
+          "rotation": 0
+        },
+        "second-brazier": {
+          "kind": "brazier",
+          "in": "second-warm",
+          "position": [31, 20],
+          "width": 1.79,
+          "depth": 0.72,
+          "height": 0.69,
+          "rotation": 270
+        },
+        "hot-boiler": {
+          "kind": "tank.bronze",
+          "in": "furnace",
+          "position": [25.45, 17.1],
+          "diameter": 1.5,
+          "height": 2.32
+        },
+        "warm-boiler": {
+          "kind": "tank.bronze",
+          "in": "furnace",
+          "position": [25.45, 18.97],
+          "diameter": 1.5,
+          "height": 2.32
+        },
+        "cold-boiler": {
+          "kind": "tank.bronze",
+          "in": "furnace",
+          "position": [25.45, 20.84],
+          "diameter": 1.5,
+          "height": 2.32
+        },
+        "fountain": {
+          "kind": "basin.labrum",
+          "in": "garden",
+          "position": [10, 14],
+          "diameter": 2.18,
+          "height": 1.3
+        }
+      },
+      "courses": {
+        "caldarium-band": {
+          "kind": "string-course.painted",
+          "on": "caldarium",
+          "edges": [0],
+          "height": 4.86
+        },
+        "second-hot-band": {
+          "kind": "string-course.painted",
+          "on": "second-hot",
+          "edges": [0],
+          "height": 4.32
+        },
+        "west-shop-band": {
+          "kind": "string-course.painted",
+          "on": "west-shop",
+          "edges": [0],
+          "height": 2.84
+        },
+        "east-shop-band": {
+          "kind": "string-course.painted",
+          "on": "east-shop",
+          "edges": [0],
+          "height": 2.84
+        },
+        "apodyterium-band": {
+          "kind": "string-course.painted",
+          "on": "apodyterium",
+          "edges": [0],
+          "height": 4.95
+        },
+        "apodyterium-cornice": {
+          "kind": "string-course.painted",
+          "on": "apodyterium",
+          "face": "inside",
+          "height": 2.45
+        },
+        "caldarium-cornice": {
+          "kind": "string-course.painted",
+          "on": "caldarium",
+          "face": "inside",
+          "height": 2.4,
+          "edges": [1, 2, 3]
+        },
+        "tepidarium-cornice": {
+          "kind": "string-course.painted",
+          "on": "tepidarium",
+          "face": "inside",
+          "height": 2.28
+        },
+        "second-hot-cornice": {
+          "kind": "string-course.painted",
+          "on": "second-hot",
+          "face": "inside",
+          "height": 2.18
+        },
+        "second-warm-cornice": {
+          "kind": "string-course.painted",
+          "on": "second-warm",
+          "face": "inside",
+          "height": 2.16
+        },
+        "second-changing-cornice": {
+          "kind": "string-course.painted",
+          "on": "second-changing",
+          "face": "inside",
+          "height": 2.25
+        }
+      }
+    }
+  }
+}
