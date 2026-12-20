@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { validateBytes } from "gltf-validator";
 import church from "../../examples/parish-church.building.json";
+import priory from "../../examples/priory.building.json";
 import house from "../../examples/house.building.json";
 import { parseBuilding } from "../format/parse.ts";
 import { writeGltf } from "../gltf/index.ts";
@@ -855,6 +856,126 @@ describe("a look's kind that fails", () => {
       },
     ]);
   });
+});
+
+describe("the priory", () => {
+  const model = modelOf(priory);
+
+  test("two arcades that meet without a corner wall share one column", () => {
+    const file = structuredClone(priory);
+    const { spaces } = file.buildings.monastery;
+    for (const walk of [
+      spaces["north-walk"],
+      spaces["east-walk"],
+      spaces["south-walk"],
+      spaces["west-walk"],
+    ]) {
+      // Run the arcade all the way to both corners.
+      walk.outline.points.splice(3, 2);
+      walk.edges.splice(4, 1);
+      walk.edges.splice(2, 1);
+    }
+    const { layout, unbuilt } = partialLayout(modelOf(file), "full");
+    expect(unbuilt).toEqual([]);
+    const columns = layout.placements.filter(
+      (p) => p.group === "support" && p.feature.includes("-walk:"),
+    );
+    expect(columns).toHaveLength(8);
+    expect(new Set(columns.map((p) => p.frame.origin.join())).size).toBe(8);
+  });
+
+  test("the cloister walks and gate passage are outside, the chamber above is inside", () => {
+    const { layout, unbuilt } = partialLayout(model, "full");
+    expect(unbuilt).toEqual([]);
+    expect(buildLayout(layout, plain).missing).toEqual([]);
+    const columns = layout.placements.filter(
+      (p) => p.group === "support" && p.feature.includes("-walk:"),
+    );
+    expect(columns).toHaveLength(4);
+    for (const name of [
+      "east-walk",
+      "west-walk",
+      "north-walk",
+      "south-walk",
+      "gate-passage",
+      "gate-chamber",
+    ]) {
+      const floors = layout.pieces.filter(
+        (p) => p.feature === name && p.part === "floor",
+      );
+      expect(floors.length, name).toBeGreaterThan(0);
+      for (const p of floors)
+        expect(p.side, name).toBe(
+          name === "gate-chamber" ? "inside" : "outside",
+        );
+    }
+  });
+
+  test("both exterior drawings retain the open bays and exclude the furniture", () => {
+    const { near, mid } = buildExteriors(model, plain);
+    for (const [drawing, budget, materials] of [
+      [near, 13000, 16],
+      [mid, 800, 10],
+    ] as const) {
+      const bays = new Set(
+        drawing.pieces
+          .filter((p) => p.part === "reveal" && p.feature.includes(":bay-"))
+          .map((p) => p.feature),
+      );
+      expect(bays.size).toBe(9);
+      // Look east through the gate and across the two east walk bays.
+      // Each sightline must reach the wall on the far side of the passage.
+      const triangles = drawing.pieces.flatMap((p) =>
+        trianglesOf(drawing.buffers, p),
+      );
+      for (const [y, from, to] of [
+        [18, 0, 18.6],
+        [29, 32, 39.6],
+        [32, 32, 39.6],
+      ] as const) {
+        const hits = triangles.filter(
+          ({ corners }) =>
+            inRing(
+              [y, 1.6],
+              corners.map(([, v, z]) => [v, z]),
+            ) && corners.every(([x]) => x >= from),
+        );
+        expect(
+          hits.some(({ corners }) =>
+            corners.every(([x]) => Math.abs(x - to) < 0.001),
+          ),
+        ).toBe(true);
+        expect(
+          hits.some(({ corners }) => corners.every(([x]) => x < to - 0.001)),
+        ).toBe(false);
+      }
+      const features = new Set(drawing.pieces.map((p) => p.feature));
+      for (const name of [
+        "cloister-well",
+        "crossing-belfry",
+        "chapter-door",
+        "gate-passage",
+        "prior-stack",
+        "church-roof",
+        "gate-roof",
+      ])
+        expect(features.has(name), name).toBe(true);
+      for (const name of [
+        "high-altar",
+        "prior-bed",
+        "high-table",
+        "dormitory-stair",
+        "gate-ladder",
+      ])
+        expect(features.has(name), name).toBe(false);
+      expect(
+        drawing.pieces.reduce((n, p) => n + p.count / 3, 0),
+      ).toBeLessThanOrEqual(budget);
+      expect(Object.keys(drawing.buffers).length).toBeLessThanOrEqual(
+        materials,
+      );
+    }
+  }, 15000);
 });
 
 describe("the parish church", () => {

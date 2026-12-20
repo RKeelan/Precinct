@@ -34,7 +34,11 @@ function support(
       make(
         p,
         into(material(buffers, "dressed-stone")),
-        context.lod === "full" ? 16 : 6,
+        context.lod === "full"
+          ? 16
+          : context.exterior && p.kind === "column"
+            ? 4
+            : 6,
       );
     },
   };

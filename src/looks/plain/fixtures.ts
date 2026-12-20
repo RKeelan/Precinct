@@ -69,6 +69,7 @@ function stack(
   sink: Sink,
   surface: NonNullable<FixturePlacement["roofSurface"]>,
   height: number,
+  peak?: number,
 ): void {
   const top = ([x, y]: Vec3): Vec3 => [x, y, height];
   const foot = (a: Vec3, b: Vec3): Vec3 => {
@@ -88,8 +89,9 @@ function stack(
       const a = foot(p, q);
       const b = foot(q, p);
       sink([a, b, top(b), top(a)], [q[1] - p[1], p[0] - q[0], 0]);
+      if (peak !== undefined) sink([top(a), top(b), [0, 0, peak]], up);
     });
-    if (cap.length >= 3) sink(cap, up);
+    if (peak === undefined && cap.length >= 3) sink(cap, up);
   }
 }
 
@@ -105,6 +107,20 @@ const fixture: Kind<FixturePlacement> = {
       return;
     const sink = into(material(buffers, materials[p.kind]));
     const height = size(p, "height");
+    if (p.kind === "bell-turret" && p.roofSurface?.length) {
+      const high = Math.max(
+        ...p.roofSurface.flatMap((f) => f.points.map((q) => q[2])),
+      );
+      if (high >= height)
+        throw new RangeError("The bell turret must rise above the roof");
+      stack(
+        sink,
+        p.roofSurface,
+        Math.max(height * 0.42, high + (height - high) * 0.1),
+        height,
+      );
+      return;
+    }
     if (p.kind === "chimney" && p.roofSurface?.length) {
       stack(sink, p.roofSurface, height);
       return;
