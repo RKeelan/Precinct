@@ -4,7 +4,7 @@ import type { BuildingModel } from "../model/types.ts";
 import { exactJsonDigest } from "../test-golden.ts";
 import { checkMesh, checkPieces } from "../mesh/data.ts";
 import { checkOrder, sourceOf } from "./test-order.ts";
-import { inRing, ringArea, ringSegments } from "./arrangement.ts";
+import { inFace, inRing, ringArea, ringSegments } from "./arrangement.ts";
 import { buildLayout } from "./build.ts";
 import type { Lod } from "./facet.ts";
 import { layOutAsFarAsBuilt as makeLayout, UnbuiltError } from "./index.ts";
@@ -175,9 +175,17 @@ export function checkDressedCoverage(
             p.side === face.side &&
             p.part === part,
         ),
-      ).filter(({ corners }) =>
-        corners.every((p) => Math.abs(local(p)[1]) <= tolerance),
-      );
+      ).filter(({ corners }) => {
+        // The same wall can have separate coplanar faces above and below a roof.
+        const points = corners.map(local);
+        if (!points.every((p) => Math.abs(p[1]) <= tolerance)) return false;
+        const centre = (axis: 0 | 2) =>
+          points.reduce((sum, p) => sum + p[axis], 0) / 3;
+        return inFace([centre(0), centre(2)], {
+          outer: face.outline,
+          holes: face.cuts,
+        });
+      });
     }
     const fronts = triangles
       .map(({ corners }) =>

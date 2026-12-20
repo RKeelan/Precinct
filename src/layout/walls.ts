@@ -12,7 +12,13 @@
  * lies in it or that passes through it.
  */
 
-import type { Side, Vec3, WallFace, WallPart } from "../look.ts";
+import type {
+  ArcadePlacement,
+  Side,
+  Vec3,
+  WallFace,
+  WallPart,
+} from "../look.ts";
 import { newell } from "../mesh/vec3.ts";
 import * as vector3 from "../mesh/vec3.ts";
 import type { Body } from "../bodies/types.ts";
@@ -45,6 +51,7 @@ import {
 } from "./arrangement.ts";
 import {
   type CurvedFacet,
+  type PlaneHole,
   describeFaces,
   type VisibleFace,
 } from "./wall-faces.ts";
@@ -75,7 +82,7 @@ import {
   holeFaces,
   type Reveal,
   revealsOf,
-  revealTriangles,
+  liningTriangles,
 } from "./holes.ts";
 import type { Mapping, Owner, Shell } from "./shell.ts";
 import { constructionAt } from "../walls/construction.ts";
@@ -324,7 +331,7 @@ interface Plane {
   direction: Point;
   offset: number;
   faces: PlaneFace[];
-  holes: { ring: Ring; facing: 1 | -1; frame: HoleFrame }[];
+  holes: PlaneHole[];
 }
 
 /** The vertical planes of a set of faces, each found from any segment that lies in it. */
@@ -694,15 +701,15 @@ function cap(
   }
 }
 
-/** The bodies whose shell is made: those of walls, since an arcade's is not built yet. */
+/** The bodies whose shell can be made at this detail. */
 function builtBodies(context: Context): { body: Body; index: number }[] {
   const built: { body: Body; index: number }[] = [];
   context.bodies.bodies.forEach((body, index) => {
-    if (body.is === "arcade") {
-      context.unbuilt(
-        body.name,
-        "the openings of an arcade and the wall above them",
-      );
+    if (
+      body.is === "arcade" &&
+      context.bodies.walls.stretches[body.stretch]?.edge.shape !== "segment"
+    ) {
+      context.unbuilt(body.name, "a curved arcade");
       return;
     }
     if (body.top === undefined) {
@@ -732,6 +739,7 @@ export function makeWalls(
   context: Context,
   shell: Shell,
   holes: HoleFrame[],
+  arcades: ArcadePlacement[],
 ): WallFace[] {
   const { bodies } = context;
   const gathered = new Gathered();
@@ -991,8 +999,15 @@ export function makeWalls(
       earth,
     );
   }
+  addArcades(context, gathered, shell, arcades);
   for (const frame of holes) {
-    addHole(gathered, frame);
+    const { opening, stretch } = frame.placed;
+    addHole(gathered, frame, {
+      feature: opening.id,
+      kind: opening.kind,
+      head: opening.head,
+      wall: stretch,
+    });
     const plan = openToSky(frame);
     if (plan !== undefined) gathered.level(wallTopAt(frame)).open.push(plan);
   }
@@ -1113,13 +1128,120 @@ function openToSky(frame: HoleFrame): Ring | undefined {
   return twice > 0 ? ring : ring.reverse();
 }
 
+/** Cut the same arch profiles that the look receives. Below springing the supports
+ * replace the wall, so adjacent cuts meet on each column's centreline. */
+function addArcades(
+  context: Context,
+  gathered: Gathered,
+  shell: Shell,
+  placements: ArcadePlacement[],
+) {
+  const byName = new Map(placements.map((p) => [p.feature, p]));
+  for (const row of context.bodies.arcades) {
+    const edge = context.bodies.plan.spaceById.get(row.space)?.outline[
+      row.edge
+    ];
+    if (edge?.shape !== "segment") continue;
+    const stands = context.bodies.walls.stretches
+      .flatMap((s) => s.bands)
+      .map((b) => b.stands)
+      .find((s) => s.is === "arcade" && s.name === row.name);
+    if (stands?.is !== "arcade") continue;
+    const { arcade } = stands;
+    const x = stationAt(edge, 0).tangent,
+      y = left(x);
+    const construction = arcade.wall?.construction ?? "masonry";
+    for (const [index, bay] of row.bays.entries()) {
+      const placement = byName.get(bay.name);
+      if (!placement) continue;
+      const { profile, springing, thickness, side, back } = placement;
+      const middle = (bay.from + bay.to) / 2;
+      const before = row.bays[index - 1],
+        after = row.bays[index + 1];
+      const projection = arcade.respond?.projection ?? 0;
+      const lo =
+        (before ? (before.to + bay.from) / 2 : bay.from - projection) - middle;
+      const hi =
+        (after ? (bay.to + after.from) / 2 : bay.to + projection) - middle;
+      const outline: Ring = [
+        [lo, 0],
+        [hi, 0],
+        [hi, springing],
+        ...profile.slice(2),
+        [lo, springing],
+      ];
+      const origin = add(
+        stationAt(edge, middle).point,
+        scale(y, -thickness / 2),
+      );
+      const frame: PlaneHole["frame"] = {
+        origin: [...origin, stands.sill],
+        x,
+        y,
+        front: outline,
+        back: outline,
+        filling: profile,
+        depth: thickness,
+        inset: thickness / 2,
+        through: true,
+      };
+      addHole(gathered, frame, {
+        feature: bay.name,
+        kind: arcade.kind,
+        head: arcade.head,
+        wall: row.name,
+      });
+      for (const [i, a] of outline.entries()) {
+        const b = outline[(i + 1) % outline.length] as Point;
+        if (
+          (i === 1 && after) ||
+          (i === outline.length - 1 && before) ||
+          distance(a, b) < 1e-9
+        )
+          continue;
+        const along = normalise(sub(b, a));
+        const normal: Vec3 = [-x[0] * along[1], -x[1] * along[1], along[0]];
+        const wallPart =
+          i === 0
+            ? "sill"
+            : i === 1 || i === outline.length - 1
+              ? "reveal"
+              : "soffit";
+        const owner: Owner = {
+          feature: bay.name,
+          part: "reveal",
+          wallPart,
+          buffer: `construction:${construction}`,
+          side: side === "outside" || back === "outside" ? "outside" : "inside",
+        };
+        shell.polygon(
+          owner,
+          [
+            holePoint(frame, a, 0),
+            holePoint(frame, b, 0),
+            holePoint(frame, b, thickness),
+            holePoint(frame, a, thickness),
+          ],
+          normal,
+          mappingFor(normal),
+        );
+      }
+    }
+  }
+}
+
 /** Adds a hole's profiles to the planes of the faces it is cut through. */
-function addHole(gathered: Gathered, frame: HoleFrame): void {
+function addHole(
+  gathered: Gathered,
+  frame: PlaneHole["frame"],
+  metadata: Pick<PlaneHole, "feature" | "kind" | "head" | "wall">,
+): void {
   for (const { points, along } of holeFaces(frame)) {
     const a: Point = [points[0]?.[0] ?? 0, points[0]?.[1] ?? 0];
     const found = gathered.planes.of(a, [a[0] + along[0], a[1] + along[1]]);
     if (found === undefined) continue;
     found.plane.holes.push({
+      ...metadata,
       frame,
       ring: points.map((p): Point => [uOf(found.plane, [p[0], p[1]]), p[2]]),
       facing: found.facing,
@@ -1729,7 +1851,9 @@ function makeReveals(context: Context, shell: Shell, frame: HoleFrame): void {
   const standing = wallAtSill(frame)?.stands;
   const wall = standing?.is === "wall" ? standing : undefined;
   const fallback = {
-    construction: wall?.wall.construction ?? "masonry",
+    construction:
+      (standing?.is === "arcade" ? standing.arcade.wall : wall?.wall)
+        ?.construction ?? "masonry",
     bands: wall?.bands,
   };
   const backing = revealBacking(context, frame);
@@ -1794,7 +1918,7 @@ function makeReveals(context: Context, shell: Shell, frame: HoleFrame): void {
             : i === 1 || j === 0
               ? "reveal"
               : "head";
-      for (const local of revealTriangles(reveal, i)) {
+      for (const local of liningTriangles(frame, reveal, i)) {
         const triangle = local.map(([x, y, z]) =>
           holePoint(frame, [x, z], y),
         ) as [Vec3, Vec3, Vec3];
@@ -1866,7 +1990,7 @@ function wallAtSill(frame: HoleFrame) {
   const { stretch, spot, sill } = frame.placed;
   return stretch.bands.find(
     (b) =>
-      b.stands.is === "wall" &&
+      b.stands.is !== "open" &&
       heightAt(b.base, spot.at) <= sill + 1e-6 &&
       (b.top === undefined || sill < heightAt(b.top, spot.at) - 1e-6),
   );

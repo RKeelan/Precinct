@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { addressesOf, checkerFor, main } from "./cli.ts";
 import { formatFinding } from "./findings.ts";
+import church from "../examples/parish-church.building.json";
 import testLook from "./test-fixtures/look.ts";
 
 const root = join(import.meta.dir, "..");
@@ -677,16 +678,18 @@ describe("precinct build", () => {
     expect(new TextDecoder().decode(bytes.slice(0, 4))).toBe("glTF");
   });
 
-  test("names what is not built yet and exits 1", async () => {
+  test("builds the parish church", async () => {
     const { stderr, code } = await run(
       "build",
       "examples/parish-church.building.json",
       "--out",
       join(scratch, "church"),
     );
-    expect(stderr).toStartWith("The layout does not build these yet:");
-    expect(stderr).toContain("stair-door-foot: a hole in a curved wall");
-    expect(code).toBe(1);
+    expect(stderr).toBe("");
+    expect(code).toBe(0);
+    expect(
+      await Bun.file(join(scratch, "church", "parish-church.glb")).exists(),
+    ).toBe(true);
   });
 
   test("prints the findings of an invalid file and exits 1", async () => {
@@ -828,15 +831,18 @@ describe("main", () => {
 
   test("names what is not built yet and returns 1", async () => {
     const folder = join(scratch, "main-church");
-    const { err, code } = await runMain(
-      "build",
-      join(root, "examples", "parish-church.building.json"),
-      "--out",
-      folder,
+    const file = structuredClone(church);
+    Object.assign(file.buildings.church.roofs["main-roof"], {
+      parapet: { kind: "parapet", height: 1 },
+    });
+    const path = scratchFile(
+      "parish-church.building.json",
+      JSON.stringify(file),
     );
+    const { err, code } = await runMain("build", path, "--out", folder);
     expect(err).toHaveLength(1);
     expect(err[0]).toStartWith("The layout does not build these yet:");
-    expect(err[0]).toContain("stair-door-foot: a hole in a curved wall");
+    expect(err[0]).toContain("main-roof: a parapet on a roof");
     expect(code).toBe(1);
     expect(await Bun.file(join(folder, "parish-church.glb")).exists()).toBe(
       false,

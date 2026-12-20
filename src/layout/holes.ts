@@ -6,11 +6,19 @@
 
 import type { Side, Vec2, Vec3 } from "../look.ts";
 import { openingFace, type Placed } from "../bodies/opening-checks.ts";
-import { across } from "../bodies/spots.ts";
+import { stationAt } from "../model/edges.ts";
+import { across, opposite, standingAt, masonryReach } from "../bodies/spots.ts";
 import type { Hole } from "../model/types.ts";
-import { add, degreesOf, type Point, scale } from "../model/vector.ts";
+import {
+  add,
+  degreesOf,
+  dot,
+  type Point,
+  scale,
+  sub,
+} from "../model/vector.ts";
 import { type Context, markBeyondBoundary } from "./context.ts";
-import type { Lod } from "./facet.ts";
+import { edgePoints, type Lod } from "./facet.ts";
 
 export interface HoleShape {
   placed: Placed;
@@ -29,6 +37,7 @@ export interface HoleShape {
   inset: number;
   depth: number;
   through: boolean;
+  mouths?: { front: Mouth[]; back?: Mouth[] };
 }
 
 export interface HoleFrame extends HoleShape {
@@ -168,7 +177,7 @@ export function holeShape(placed: Placed, lod: Lod): HoleShape {
   const { edge } = stretch;
   const face = add(centre, scale(outward, direction * front));
   let origin = face;
-  if (edge.shape === "arc") {
+  if (edge.shape === "arc" && (!placed.masonry || placed.front === spot.near)) {
     const inward = Math.sign(edge.sweep);
     const radius = edge.radius - inward * front;
     const half = (opening.front?.width ?? opening.width) / 2;
@@ -192,6 +201,104 @@ export function holeShape(placed: Placed, lod: Lod): HoleShape {
   return shape;
 }
 
+/** A wall facet in the opening's frame, from left to right. */
+interface Mouth {
+  lo: number;
+  hi: number;
+  depth: (x: number) => number;
+}
+
+function atX(facets: Mouth[], x: number): number {
+  const facet =
+    facets.find((f) => x <= f.hi + 1e-8) ??
+    (facets[facets.length - 1] as Mouth);
+  return facet.depth(x);
+}
+
+/** Follow the visible half of a faceted arc. Project the profile square to the
+ * chord, so the two jambs remain parallel even on a tight bend. */
+function mouth(
+  context: Context,
+  shape: HoleShape,
+  front: boolean,
+): Mouth[] | undefined {
+  const { placed, origin, x, y } = shape;
+  const { spot, stretch, centre } = placed;
+  const side = front ? placed.front : opposite(placed.front);
+  const half = Math.max(
+    ...(front ? shape.front : (shape.back ?? shape.front)).map((p) =>
+      Math.abs(p[0]),
+    ),
+  );
+  const zero: Point = [origin[0], origin[1]];
+  if (placed.masonry && side !== spot.near) {
+    // The other end of a cut from a round passage can open on a flat wall.
+    const outward = across(stretch, spot.at, side);
+    const depth = (u: number, z: number) => {
+      const p = add(centre, scale(x, u));
+      return dot(
+        sub(
+          add(p, scale(outward, masonryReach(context.bodies, p, outward, z))),
+          zero,
+        ),
+        y,
+      );
+    };
+    const mid = (placed.low + placed.high) / 2;
+    const a = depth(-half, mid),
+      b = depth(half, mid);
+    const line = (u: number) => a + ((b - a) * (u + half)) / (2 * half);
+    const levels = [
+      placed.low,
+      placed.high,
+      ...context.bodies.pieces.flat().flatMap((p) => [p.base, p.top]),
+      ...context.bodies.plan.masses.flatMap((m) => [m.bottom, m.top]),
+    ]
+      .filter((z) => z >= placed.low && z <= placed.high)
+      .sort((a, b) => a - b);
+    for (const [i, z] of levels.entries()) {
+      const prev = levels[i - 1];
+      if (prev === undefined || z - prev < 1e-6) continue;
+      if (
+        [-half, -half / 2, 0, half / 2, half].some(
+          (u) => Math.abs(depth(u, (prev + z) / 2) - line(u)) > 1e-5,
+        )
+      )
+        return undefined;
+    }
+    return [{ lo: -half, hi: half, depth: line }];
+  }
+  const band = standingAt(stretch, spot.at, placed.sill + 1e-3);
+  const body = context.bodies.bodies.find(
+    (b) => b.stretch === spot.stretch && stretch.bands[b.band] === band,
+  );
+  const edge = placed.masonry ? stretch.edge : body?.[side];
+  if (edge?.shape !== "arc") return undefined;
+  const points = edgePoints(edge, context.lod);
+  const result: Mouth[] = [];
+  const forward =
+    dot(stationAt(edge, 0).tangent, stationAt(stretch.edge, 0).tangent) *
+    (placed.front === "right" ? 1 : -1);
+  if (forward < 0) points.reverse();
+  for (let i = 1; i < points.length; i++) {
+    const a = sub(points[i - 1] as Point, zero),
+      b = sub(points[i] as Point, zero);
+    const lo = dot(a, x),
+      hi = dot(b, x);
+    if (hi - lo < 1e-9 || hi <= -half + 1e-9 || lo >= half - 1e-9) continue;
+    const d = dot(a, y),
+      slope = dot(sub(b, a), y) / (hi - lo);
+    result.push({ lo, hi, depth: (u) => d + (u - lo) * slope });
+  }
+  result.sort((a, b) => a.lo - b.lo);
+  let end = -half;
+  for (const facet of result) {
+    if (facet.lo > end + 1e-6) return undefined;
+    end = facet.hi;
+  }
+  return end >= half - 1e-6 ? result : undefined;
+}
+
 /** The hole and the marks of the spaces beyond its wall. */
 export function holeFrame(context: Context, placed: Placed): HoleFrame {
   const shape = holeShape(placed, context.lod);
@@ -200,15 +307,35 @@ export function holeFrame(context: Context, placed: Placed): HoleFrame {
   const middle = placed.sill + opening.height / 2;
   const look = (p: Point, axis: Point) =>
     markBeyondBoundary(context, p, axis, middle) ?? "outside";
+  let start = face,
+    end = add(face, scale(inward, thickness));
+  if (!onStraight(placed)) {
+    const front = mouth(context, shape, true);
+    const back = shape.through ? mouth(context, shape, false) : undefined;
+    if (front && (!shape.through || back)) {
+      shape.mouths = { front, back };
+      const zero: Point = [shape.origin[0], shape.origin[1]];
+      start = add(zero, scale(inward, atX(front, 0)));
+      if (back) end = add(zero, scale(inward, atX(back, 0)));
+    } else
+      context.unbuilt(
+        opening.id,
+        "a curved opening without a continuous wall face",
+      );
+  }
   return {
     ...shape,
-    frontMark: look(face, scale(inward, -1)),
-    backMark: look(add(face, scale(inward, thickness)), inward),
+    frontMark: look(start, scale(inward, -1)),
+    backMark: look(end, inward),
   };
 }
 
 /** A point of the hole's frame in the plot's frame and z. */
-export function holePoint(frame: HoleShape, p: Vec2, y: number): Vec3 {
+export function holePoint(
+  frame: Pick<HoleShape, "origin" | "x" | "y">,
+  p: Vec2,
+  y: number,
+): Vec3 {
   const plan = add(
     add([frame.origin[0], frame.origin[1]], scale(frame.x, p[0])),
     scale(frame.y, y),
@@ -218,9 +345,28 @@ export function holePoint(frame: HoleShape, p: Vec2, y: number): Vec3 {
 
 /** The profiles removed from the wall faces, with each face's direction around the wall. */
 export function holeFaces(
-  shape: HoleShape,
+  shape: Pick<
+    HoleShape,
+    "origin" | "x" | "y" | "front" | "back" | "depth" | "mouths"
+  >,
 ): { points: Vec3[]; along: Point }[] {
   const { front, back, depth, x } = shape;
+  if (shape.mouths) {
+    const project = (profile: Vec2[], facets: Mouth[], sign: number) =>
+      facets.map((f) => {
+        const along = add(x, scale(shape.y, f.depth(1) - f.depth(0)));
+        return {
+          points: profile.map((p) => holePoint(shape, p, f.depth(p[0]))),
+          along: scale(along, sign),
+        };
+      });
+    return [
+      ...project(front, shape.mouths.front, 1),
+      ...(back && shape.mouths.back
+        ? project(back, shape.mouths.back, -1)
+        : []),
+    ];
+  }
   const faces = [
     { points: front.map((p) => holePoint(shape, p, 0)), along: x },
   ];
@@ -273,6 +419,42 @@ export function revealTriangles(
     [a, b, c],
     [a, c, d],
   ];
+}
+
+/** Divide a reveal wherever either rim crosses a facet edge. The filling stays flat. */
+export function liningTriangles(
+  frame: HoleFrame,
+  reveal: Reveal,
+  i: number,
+): [Vec3, Vec3, Vec3][] {
+  if (!frame.mouths) return revealTriangles(reveal, i);
+  const { from, to, fromY, toY } = reveal;
+  const j = (i + 1) % from.length;
+  const steps = new Set([0, 1]);
+  const rim = (points: Vec2[], y: number, facets?: Mouth[]) => {
+    const a = points[i] as Point,
+      b = points[j] as Point;
+    if (facets && Math.abs(b[0] - a[0]) > 1e-9) {
+      for (const f of facets) {
+        const t = (f.hi - a[0]) / (b[0] - a[0]);
+        if (t > 1e-8 && t < 1 - 1e-8) steps.add(t);
+      }
+    }
+    return (t: number): Vec3 => {
+      const [x, z] = add(a, scale(sub(b, a), t));
+      return [x, facets ? atX(facets, x) : y, z];
+    };
+  };
+  const near = rim(from, fromY, fromY === 0 ? frame.mouths.front : undefined);
+  const far = rim(to, toY, toY === frame.depth ? frame.mouths.back : undefined);
+  const cuts = [...steps].sort((a, b) => a - b);
+  const triangles: [Vec3, Vec3, Vec3][] = [];
+  for (let k = 1; k < cuts.length; k++) {
+    const a = cuts[k - 1] as number,
+      b = cuts[k] as number;
+    triangles.push([near(a), near(b), far(b)], [near(a), far(b), far(a)]);
+  }
+  return triangles;
 }
 
 /** Whether a placed opening lies on a straight stretch. */

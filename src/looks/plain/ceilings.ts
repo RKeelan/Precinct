@@ -172,8 +172,75 @@ function fans(polygons: Vec2[][]): Fan[] {
   });
 }
 
+/** A rib vault rises from each corner to the boss and to the middle of
+ * each side. This leaves the arch over a neighbouring arcade clear. */
+function ribbed(p: VaultPlacement, sink: Sink, count: number): Underside {
+  const rim: Vec3[] = [];
+  for (const { polygon, centre } of fans(p.compartments ?? [p.outline])) {
+    const length = polygon.map(([x, y], i) => {
+      const b = at(polygon, i + 1);
+      return Math.hypot(b[0] - x, b[1] - y);
+    });
+    const split =
+      p.variant === "sexpartite" && polygon.length === 4
+        ? at(length, 0) > at(length, 1)
+          ? 0
+          : 1
+        : -1;
+    const feet = polygon.flatMap((a, i) => {
+      const b = at(polygon, i + 1);
+      const middle: Vec2 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      return i % 2 === split ? [a, middle] : [a];
+    });
+    feet.forEach((a, i) => {
+      const b = at(feet, i + 1);
+      const middle: Vec2 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      for (const foot of [a, b]) {
+        let outer: Vec3 = [...foot, p.springing],
+          inner = outer;
+        rim.push(outer);
+        for (let k = 1; k <= count; k++) {
+          const angle = (k * Math.PI) / (2 * count);
+          const t = k === count ? 1 : 1 - Math.cos(angle);
+          const z = p.springing + (p.top - p.springing) * Math.sin(angle);
+          const towards = (end: Vec2): Vec3 => [
+            foot[0] + t * (end[0] - foot[0]),
+            foot[1] + t * (end[1] - foot[1]),
+            z,
+          ];
+          const next = towards(middle),
+            rib = towards(centre);
+          sink([outer, next, rib, inner], down);
+          rim.push(next);
+          outer = next;
+          inner = rib;
+        }
+      }
+    });
+  }
+  return (edge) => {
+    const a = at(p.outline, edge),
+      b = at(p.outline, edge + 1);
+    const dx = b[0] - a[0],
+      dy = b[1] - a[1];
+    const along = ([x, y]: Vec3) =>
+      ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy);
+    return rim
+      .filter(
+        (q) =>
+          Math.abs(inside([q[0], q[1]], a, b)) < tiny &&
+          along(q) >= -tiny &&
+          along(q) <= 1 + tiny,
+      )
+      .sort((u, v) => along(u) - along(v))
+      .filter(
+        (q, i, points) => i === 0 || along(q) - along(at(points, i - 1)) > tiny,
+      );
+  };
+}
+
 /**
- * A groin, rib, half-dome or dome vault, as rings round a centre: over each compartment, or over
+ * A groin, half-dome or dome vault, as rings round a centre: over each compartment, or over
  * the whole space. A half-dome rises to the middle of its open side where that point sees the
  * whole of every other edge, and a dome stops short of its oculus.
  */
@@ -199,11 +266,7 @@ function domed(p: VaultPlacement, sink: Sink, count: number): Underside {
   const chord = ends && sees(ends) ? ends : undefined;
   const parts: Fan[] = chord
     ? [{ polygon: outline, centre: middle(chord), skip }]
-    : fans(
-        p.compartments && (p.kind === "groin" || p.kind === "rib")
-          ? p.compartments
-          : [outline],
-      );
+    : fans(p.compartments && p.kind === "groin" ? p.compartments : [outline]);
   let reach = 1;
   const only = parts.length === 1 ? parts[0] : undefined;
   if (p.oculus && p.kind === "dome" && only) {
@@ -268,7 +331,11 @@ function vault(
   const sink = into(material(buffers, "plaster"));
   const count = context.lod === "full" ? 8 : 4;
   const underside =
-    p.kind === "barrel" ? barrel(p, sink, count) : domed(p, sink, count);
+    p.kind === "barrel"
+      ? barrel(p, sink, count)
+      : p.kind === "rib"
+        ? ribbed(p, sink, count / 2)
+        : domed(p, sink, count);
   for (const { edge, side } of p.open) {
     const a = at(p.outline, edge);
     const b = at(p.outline, edge + 1);

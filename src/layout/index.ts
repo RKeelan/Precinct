@@ -4,9 +4,7 @@
  *
  * This layout builds the shell of walls, holes, floors, flat ceilings, the undersides of slabs that
  * overhang, floor areas, risers, shaft cuts, the ground and the earth, and every placement. It does
- * not yet build the openings of arcades and the wall above them, holes in curved
- * walls, the cutting of roofs where they overlap, at walls away from stated
- * abutments or where a shaft passes through them, a shaft into the solid ground, a shaft's barrier of any
+ * not yet build curved arcades, the cutting of roofs where they overlap or where a shaft passes through them, a shaft into the solid ground, a shaft's barrier of any
  * construction but `railing`, lowered or raised ground, or the caps of the reduced level of detail.
  * Where a file uses one of these, `layOut` throws an `UnbuiltError` that names each feature and
  * what of it is not built.
@@ -102,7 +100,12 @@ export function layOutAsFarAsBuilt(
   const shafts = planShafts(context);
   const placements = makePlacements(context, frames, shafts);
   setSlabRoofs(context, placements);
-  const faces = makeWalls(context, shell, cutFrames(context, frames));
+  const faces = makeWalls(
+    context,
+    shell,
+    cutFrames(context, frames),
+    placements.filter((p) => p.group === "arcade"),
+  );
   makeFloors(context, shell, shafts, visitFloor);
   makeGround(context, shell, shafts, visitFloor);
   const finished = shell.finish();
@@ -201,7 +204,7 @@ function varyingMasonry(context: Context, frame: HoleFrame): boolean {
   });
 }
 
-/** The holes the shell cuts: those through straight walls whose bodies are built. */
+/** Only cut holes that have a supporting wall or masonry on an open edge. */
 function cutFrames(context: Context, frames: HoleFrame[]): HoleFrame[] {
   return frames.filter((frame) => {
     const { placed } = frame;
@@ -210,16 +213,10 @@ function cutFrames(context: Context, frames: HoleFrame[]): HoleFrame[] {
       context.unbuilt(id, "a hole cut into masonry on an open edge");
       return false;
     }
-    if (!onStraight(placed)) {
-      context.unbuilt(id, "a hole in a curved wall");
-      return false;
-    }
+    if (!onStraight(placed) && !frame.mouths) return false;
     if (placed.masonry) return true;
     const band = standingAt(placed.stretch, placed.spot.at, placed.sill + 1e-3);
-    if (band?.stands.is === "arcade") {
-      context.unbuilt(id, "a hole in the wall above an arcade");
-    }
-    return band?.stands.is === "wall";
+    return band?.stands.is === "wall" || band?.stands.is === "arcade";
   });
 }
 

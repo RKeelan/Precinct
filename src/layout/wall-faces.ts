@@ -87,10 +87,25 @@ export interface CurvedFacet {
   to: number;
 }
 
-interface PlaneHole {
+export interface PlaneHole {
   ring: Ring;
   facing: 1 | -1;
-  frame: HoleFrame;
+  frame: Pick<
+    HoleFrame,
+    | "x"
+    | "y"
+    | "origin"
+    | "front"
+    | "back"
+    | "filling"
+    | "inset"
+    | "depth"
+    | "through"
+  >;
+  feature: string;
+  kind?: string;
+  head: WallHole["head"];
+  wall: Stretch | string;
 }
 
 const pointKey = (p: Point) => p.join(",");
@@ -306,7 +321,12 @@ function describe(
       Math.min(...h.ring.map((p) => p[1])) < top &&
       Math.max(...h.ring.map((p) => p[1])) > base &&
       run.stretches.some(
-        (s) => walls.stretches[s] === h.frame.placed.stretch,
+        (s) =>
+          walls.stretches[s] === h.wall ||
+          (typeof h.wall === "string" &&
+            walls.stretches[s]?.bands.some(
+              (b) => b.stands.is === "arcade" && b.stands.name === h.wall,
+            )),
       ) &&
       ringSegments([h.ring]).some(([a, b]) =>
         edges.some(([c, d]) => sharedEdge(a, b, c, d)),
@@ -330,7 +350,7 @@ function describe(
   const band = stretch.bands[body.band];
   const stands = band?.stands;
   const owningSpace =
-    stands?.is === "wall" && stands.source.by !== "free-wall"
+    stands && stands.is !== "open" && stands.source.by !== "free-wall"
       ? stands.source.space
       : undefined;
   const face = body.derived
@@ -408,9 +428,9 @@ function describeHole(
     });
   const opposite = front ? frame.back : frame.front;
   return {
-    feature: frame.placed.opening.id,
-    kind: frame.placed.opening.kind,
-    head: frame.placed.opening.head,
+    feature: hole.feature,
+    kind: hole.kind,
+    head: hole.head,
     through: frame.through,
     front,
     profile: hole.ring.map(local),
@@ -435,7 +455,7 @@ function stretchKey(s: Stretch): string {
 
 function owningEdge(stretch: Stretch, body: Body) {
   const stands = stretch.bands[body.band]?.stands;
-  if (stands?.is !== "wall") return undefined;
+  if (!stands || stands.is === "open") return undefined;
   const { source } = stands;
   if (source.by === "free-wall") {
     const edge = stretch.freeWall;
