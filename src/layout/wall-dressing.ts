@@ -11,8 +11,9 @@ import type {
 import { createMeshBuffer } from "../mesh/buffer.ts";
 import { cross, sub } from "../mesh/vec3.ts";
 import { appendMesh, checkMesh, freezeMesh, turn } from "../mesh/data.ts";
-import type { Point } from "../model/vector.ts";
+import { cross as cross2, sub as sub2, type Point } from "../model/vector.ts";
 import {
+  adjoiningCells,
   arrange,
   inFace,
   inRing,
@@ -183,7 +184,9 @@ function surfaceOf(plane: Plane, dressing: Dressing): Surface {
     at,
     outer: translate(face.outline),
     holes: face.cuts.map(translate),
-    flat: face.projection > 0 ? face.flat.map(translate) : [],
+    flat: dressing.finish.panels.some((p) => p.projection)
+      ? face.flat.map(translate)
+      : [],
     panels: dressing.finish.panels.map((p) => translate(p.outline)),
     joins: face.boundaries
       .filter((b) => b.kind === "storey")
@@ -209,6 +212,73 @@ function sameRoundedPerimeter(
   );
 }
 
+function covering(surface: Surface, point: Point): Covering {
+  const { finish } = surface.dressing;
+  const panel =
+    finish.panels[surface.panels.findLastIndex((r) => inRing(point, r))];
+  return {
+    surface,
+    finish: panel ?? finish.field,
+    edge: panel?.edge ?? panel ?? finish.field,
+    height: surface.flat.some((r) => inRing(point, r))
+      ? 0
+      : (panel?.projection ?? 0),
+  };
+}
+
+/** Only a change of panel or projection needs to cut the wall plane. */
+function dressingEdges(surface: Surface): [Point, Point][] {
+  const rings = [...surface.panels, ...surface.flat];
+  const segments = ringSegments(rings);
+  if (rings.length < 2) return segments;
+  const cells = arrange(segments);
+  const neighbour = adjoiningCells(cells);
+  const covers = new Map(
+    cells.map((cell) => [cell, covering(surface, cell.sample)]),
+  );
+  const neighbours = new Map<Point, Set<Point>>();
+  const connect = (a: Point, b: Point) => {
+    const adjacent = neighbours.get(a) ?? new Set<Point>();
+    adjacent.add(b);
+    neighbours.set(a, adjacent);
+  };
+  for (const [cell, cover] of covers) {
+    for (const ring of [cell.outer, ...cell.holes]) {
+      for (const [i, a] of ring.entries()) {
+        const b = ring[(i + 1) % ring.length] as Point;
+        const other = neighbour(a, b);
+        const next = other && covers.get(other);
+        if (
+          cover.finish === (next?.finish ?? surface.dressing.finish.field) &&
+          cover.height === (next?.height ?? 0)
+        )
+          continue;
+        connect(a, b);
+        connect(b, a);
+      }
+    }
+  }
+  // An obscured edge can still leave a vertex halfway along a straight run.
+  for (const [p, ends] of neighbours) {
+    if (ends.size !== 2) continue;
+    const [a, b] = [...ends] as [Point, Point];
+    if (Math.abs(cross2(sub2(a, p), sub2(b, p))) > 1e-14) continue;
+    neighbours.get(a)?.delete(p);
+    neighbours.get(b)?.delete(p);
+    neighbours.delete(p);
+    connect(a, b);
+    connect(b, a);
+  }
+  const edges: [Point, Point][] = [];
+  for (const [a, ends] of neighbours) {
+    for (const b of ends) {
+      edges.push([a, b]);
+      neighbours.get(b)?.delete(a);
+    }
+  }
+  return edges;
+}
+
 function subdivide(
   plane: Plane,
   surfaces: Surface[],
@@ -216,9 +286,8 @@ function subdivide(
   fail: Failure,
 ) {
   const cells = arrange([
-    ...ringSegments(
-      surfaces.flatMap((s) => [s.outer, ...s.holes, ...s.flat, ...s.panels]),
-    ),
+    ...ringSegments(surfaces.flatMap((s) => [s.outer, ...s.holes])),
+    ...surfaces.flatMap(dressingEdges),
     ...surfaces.flatMap((s) => s.joins),
   ]);
   const made = new Map<Surface, Buffers>();
@@ -314,19 +383,7 @@ function subdivide(
   for (const cell of cells) {
     const surface = surfaces.find((s) => inFace(cell.sample, s));
     if (surface === undefined) continue;
-    const { finish } = surface.dressing;
-    const panel =
-      finish.panels[
-        surface.panels.findLastIndex((r) => inRing(cell.sample, r))
-      ];
-    const cover: Covering = {
-      surface,
-      finish: panel ?? finish.field,
-      edge: panel?.edge ?? panel ?? finish.field,
-      height: surface.flat.some((r) => inRing(cell.sample, r))
-        ? 0
-        : (panel?.projection ?? 0),
-    };
+    const cover = covering(surface, cell.sample);
     for (const triangle of cell.triangles) {
       emit(
         cover,

@@ -94,7 +94,7 @@ Every look has the materials `masonry` and `earth`. The builder uses them wherev
 
 ### Light
 
-A material describes how a surface reflects or emits light. The diffuse reflectance at a point is the material's `colour`, multiplied by its texture's colour there and by the vertex colour. `roughness` and `metalness` describe the specular reflection. A look may paint shading that belongs to the material itself into its colours, such as light and dark arrises, joints, weathering and grain. The viewer and the bake supply lighting that depends on the scene, the sun or a placement. A look leaves cast shadows, the direction of sunlight and light from fixtures to them.
+A material describes how a surface reflects or emits light. The diffuse reflectance at a point is the material's `colour`, multiplied by its texture's colour there and by the vertex colour. `roughness` and `metalness` describe the specular reflection. A look may paint shading that belongs to the material itself into its colours, such as light and dark arrises, joints, weathering and grain. For example, a tile texture can darken the strip beneath each overlapping course. The viewer and the bake supply lighting that depends on the scene, the sun or a placement, including shadows cast by other geometry and light from fixtures.
 
 ### Constructions and surfaces
 
@@ -310,7 +310,9 @@ interface WallPanel extends WallFinish {
 }
 ```
 
-The field covers the face at y = 0. Each panel is a simple polygon in x and z. The builder divides the face along the panels' outlines, within `outline` and outside `cuts`. A panel can extend beyond the wall or across an opening. Where panels overlap, the last in the list supplies the finish and projection. Each region has one covering. There is no field beneath a panel.
+The field covers the face at y = 0. Each panel is a simple polygon in x and z. The builder divides the face along visible panel boundaries, within `outline` and outside `cuts`. A panel can extend beyond the wall or across an opening. Where panels overlap, the last in the list supplies the finish and projection. Each region has one covering. There is no field beneath a panel.
+
+The subdivision treats points within 0.000001 m of one another as coincident. A point within the same distance of a segment lies on it. Leave enough space between details for their coordinates to remain distinct when rounded to single precision in the finished mesh. The builder checks the perimeter against the ordinary wall after rounding. Changes of projection add triangles both on the face and along the return. A `flat` reservation needs a cut only where it suppresses relief.
 
 - Projection is finite and outward, measured from the wall face in metres. The surface of a panel lies at y = −`projection`. The default is zero and the upper limit is `face.projection`, at most 0.06 m at full detail and zero at reduced detail and on the far face of a party wall.
 - The builder keeps the finish and sets the projection to zero inside the polygons in `flat`. These reserve space for supports, courses, wall fixtures, roof overhangs, storey lines, steps and ledges, and keep adjoining relief clear. The builder can use conservative reservations based on placement bounds and the maximum sweep of adjacent faces.
@@ -387,7 +389,7 @@ A look makes each placed kind: its form and its materials, within its bounds.
 - A kind stops at the shell. It appends no face that lies in a face of the shell, and none that the shell hides.
 - `make` is synchronous. Its output depends only on its arguments. It uses the placement's seeds for variation.
 
-The builder does not clip the faces that a placed kind makes. It may check them against the bounds and report what lies outside. Wall dressings give the builder polygons to clip and subdivide.
+The builder clips ceiling faces against additive masonry. Other placed kinds clip their own faces, including roof coverings against walls and penetrations. The builder may check faces against the bounds and report what lies outside. Wall dressings give the builder polygons to clip and subdivide.
 
 ## Making a kind
 
@@ -674,8 +676,8 @@ A roof kind is made in its holder's frame.
         - `cut`: the rim of an oculus or a shaft.
     - `below`: the mark of what its underside faces, or `null` where nothing is open to the underside.
 - `outline`: the roof's outline, as a polygon in plan, trimmed to its abutment faces.
-- `abutments`: where present, the wall cuts in plan, each with `start` and `end` points. `limitStart` and `limitEnd` mark ends where the straight roof side continues beyond the cut. `flashing` gives the two endpoints of the exposed joint in the direction of the cut, excluding ends closed by side walls. `clearance` is the guaranteed height of solid wall above the roof surface along that exposed joint, in metres.
-- `penetrations` and `wallBodies`: masonry volumes the covering must clear, each with an anticlockwise `outline` in plan and `bottom` and `top` heights. A wall body with a `run` also has `base` and `head` height profiles measured along the centreline from its `start` in its `direction`. The roof kind flashes the vertical joints along `penetrations`.
+- `abutments`: where present, the wall cuts in plan. Looking from `start` to `end`, the roof lies to the left. The cut excludes the right half-plane. When `limitStart` is true the cut stops at the perpendicular through `start`. When `limitEnd` is true it stops at the perpendicular through `end`. For example, a cut from [1, 0] to [4, 0] with both limits excludes the part below y = 0 from x = 1 to x = 4. A return wall can hide part of this joint. `flashing` gives the two endpoints of the exposed joint in the direction of the cut. `clearance` is the guaranteed height of solid wall above the roof surface along that exposed joint, in metres.
+- `penetrations` and `wallBodies`: masonry volumes the covering must clear, each with an anticlockwise `outline` in plan and `bottom` and `top` heights. For a wall body with a `run`, project the plan point onto the centreline to get its station in metres from `start` along the unit vector `direction`. Interpolate each of `base` and `head` linearly between stations, continuing the nearest endpoint height beyond either end. Intersect that vertical interval with [`bottom`, `top`]. The roof kind flashes the vertical joints along `penetrations`.
 - `apex`: the apex, as a `Vec3`, for a roof that has one.
 
 The height of the eaves is that of the facet's points. The builder uses the roof's eaves height for a slope that has no height of its own. `dimensions.overhang` defaults to 0. The placement's bounds include the extension of the facets along the eaves, including their drop below the eaves.
@@ -985,6 +987,7 @@ interface Model {
 interface MissingKind {
   feature: string;
   kind: string;
+  wall?: Pick<WallFace, "face" | "side" | "frame">;
   reason: { type: "absent" } | { type: "threw" | "invalid"; message: string };
 }
 
@@ -1028,7 +1031,7 @@ On success, `parseBuilding` returns a `BuildingFile` in `file`. `resolve` takes 
 
 `buffers` holds one buffer for each material that has faces, with the layout of a `MeshBuffer`. Positions and normals are in the model's frame: the plot's frame, or the building's when one building is built alone. `materials` holds the materials that have faces, under the same names.
 
-`missing` gives the kind and feature once for each pair for which the builder falls back. `absent` means the look has no matching kind or material mapping. `threw` carries the error message from `make` or `dress`. `invalid` describes the failure in the faces or dressing supplied by the look, including a failure in a finish's `uv` or `colour` function. A failed dressing leaves the ordinary wall face in place.
+`missing` gives the kind and feature once for each pair for which the builder falls back. `absent` means the look has no matching kind or material mapping. `threw` carries the error message from `make` or `dress`. `invalid` describes the failure in the faces or dressing supplied by the look, including a failure in a finish's `uv` or `colour` function. A failed dressing leaves the ordinary wall face in place. For a dressing failure, `wall` identifies the first affected face, its visibility mark and its frame.
 
 A piece is a run of triangles in one material's buffer: `count` indices starting at `start` in `indices`. Every triangle is in exactly one piece.
 

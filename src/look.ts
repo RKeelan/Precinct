@@ -527,6 +527,7 @@ export interface Model {
 export interface MissingKind {
   feature: string;
   kind: string;
+  wall?: Pick<WallFace, "face" | "side" | "frame">;
   reason: { type: "absent" } | { type: "threw" | "invalid"; message: string };
 }
 
