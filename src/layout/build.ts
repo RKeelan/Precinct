@@ -89,11 +89,19 @@ class Builder {
   }
 
   /** Reports a kind as missing for a feature, once. */
-  #miss(feature: string, kind: string, reason: MissingKind["reason"]): void {
+  #miss(
+    feature: string,
+    kind: string,
+    reason: MissingKind["reason"],
+    wall?: WallFace,
+  ): void {
     const key = `${feature}\u0000${kind}`;
     if (this.#reported.has(key)) return;
     this.#reported.add(key);
-    this.#missing.push({ feature, kind, reason });
+    const missing: MissingKind = { feature, kind, reason };
+    if (wall)
+      missing.wall = { face: wall.face, side: wall.side, frame: wall.frame };
+    this.#missing.push(missing);
   }
 
   #target(material: string): GrowableMesh {
@@ -127,10 +135,15 @@ class Builder {
       try {
         finish = entry.dress(lookInput(face));
       } catch (error) {
-        this.#miss(face.feature, face.construction, {
-          type: "threw",
-          message: thrownMessage(error),
-        });
+        this.#miss(
+          face.feature,
+          face.construction,
+          {
+            type: "threw",
+            message: thrownMessage(error),
+          },
+          face,
+        );
         continue;
       }
       if (finish === undefined) continue;
@@ -138,17 +151,22 @@ class Builder {
         validateDressing(finish, face.projection, this.#look);
         dressings.push({ record, finish });
       } catch (error) {
-        this.#miss(face.feature, face.construction, {
-          type: "invalid",
-          message: thrownMessage(error),
-        });
+        this.#miss(
+          face.feature,
+          face.construction,
+          {
+            type: "invalid",
+            message: thrownMessage(error),
+          },
+          face,
+        );
       }
     }
     const made = makeDressings(
       dressings,
       this.#look,
       ({ record: { face } }, reason) =>
-        this.#miss(face.feature, face.construction, reason),
+        this.#miss(face.feature, face.construction, reason, face),
     );
     const replaced = new Set<number>();
     const starts = new Map<number, () => void>();
@@ -530,12 +548,18 @@ export function formatMissingKind({
   feature,
   kind,
   reason,
+  wall,
 }: MissingKind): string {
+  const threw = wall ? "dress threw" : "make threw";
+  const invalid = wall ? "invalid dressing" : "invalid faces";
+  const location = wall
+    ? `, ${wall.face} face (${wall.side}) at [${wall.frame.origin.join(", ")}]`
+    : "";
   const detail =
     reason.type === "absent"
       ? "the look has no such kind"
-      : `${reason.type === "threw" ? "make threw" : "invalid faces"}: ${reason.message}`;
-  return `Missing kind ${kind} (${feature}): ${detail}`.replace(
+      : `${reason.type === "threw" ? threw : invalid}: ${reason.message}`;
+  return `Missing kind ${kind} (${feature}${location}): ${detail}`.replace(
     /\s*[\r\n\u2028\u2029]+\s*/g,
     " ",
   );

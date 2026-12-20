@@ -27,7 +27,7 @@ import {
   type Ring,
   triangulate,
 } from "./arrangement.ts";
-import { buildLayout } from "./build.ts";
+import { buildLayout, formatMissingKind } from "./build.ts";
 import {
   checkDressedCoverage,
   checkWallFaces,
@@ -973,6 +973,35 @@ test.each([19, 43, 47, 68])(
   },
 );
 
+test("only visible panel edges and changes of relief subdivide the field", () => {
+  const layout = layOut(building(), "full");
+  const face = southFace(layout);
+  face.flat = [];
+  const count = (
+    panels: { material: string; outline: Ring; projection?: number }[],
+  ) => {
+    const built = checked(
+      layout,
+      look((f) => (south(f) ? { field: whole, panels } : undefined)),
+    );
+    expect(built.missing.filter((m) => m.feature === face.feature)).toEqual([]);
+    return covering(built, face).length;
+  };
+  const post = { material: "oak", outline: rectangle(2, 3, 0.3, 2.7) };
+  const rail = (end: number) => ({
+    material: "oak",
+    outline: rectangle(1, end, 1, 1.5),
+  });
+  const plain = count([]);
+  const framed = count([rail(2), post]);
+  expect(count([rail(2.5), post])).toBe(framed);
+  expect(count([rail(3), post])).toBe(framed);
+  face.flat = [rectangle(0.5, 4, 1.8, 2.2)];
+  expect(count([])).toBe(plain);
+  expect(count([rail(2), post])).toBe(framed);
+  expect(count([{ ...post, projection: 0.04 }])).toBeGreaterThan(count([post]));
+});
+
 test.each([0.032, 0.054])(
   "overlapping panels have one surface and one return with a rail at %f m",
   (projection) => {
@@ -1434,6 +1463,10 @@ test("invalid dressings fall back to the entire ordinary shell", () => {
     expect(built.missing).toContainEqual({
       feature: "hall:0",
       kind: "masonry",
+      wall: expect.objectContaining({
+        face: southFace(layout).face,
+        side: "outside",
+      }),
       reason: {
         type: i === 0 ? "threw" : "invalid",
         message: expect.any(String),
@@ -1617,8 +1650,14 @@ test("dressing reports thrown values and rejects float32 overflow before convers
     expect(actual.missing).toContainEqual({
       feature: "hall:0",
       kind: "masonry",
+      wall: expect.objectContaining({ frame: southFace(layout).frame }),
       reason: { type, message: expect.stringContaining(message) },
     });
+    const diagnostic = actual.missing.map(formatMissingKind).join("\n");
+    expect(diagnostic).toContain(
+      type === "threw" ? "dress threw" : "invalid dressing",
+    );
+    expect(diagnostic).toContain(southFace(layout).frame.origin.join(", "));
   }
 });
 

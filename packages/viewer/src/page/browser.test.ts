@@ -144,6 +144,20 @@ async function exercisePage() {
   await fetch("./test-result", { method: "POST", body: result });
 }
 
+// Chromium's subprocesses can still hold the profile open on Windows.
+async function removeBrowserFolder(folder: string) {
+  for (let retries = 5; ; retries--) {
+    try {
+      await rm(folder, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (retries === 0 || (error as NodeJS.ErrnoException).code !== "EBUSY")
+        throw error;
+      await Bun.sleep(100);
+    }
+  }
+}
+
 const browser = process.env.PRECINCT_BROWSER;
 test.skipIf(!browser)(
   "loads the viewer and switches files and scenes under a stripped path prefix",
@@ -292,12 +306,7 @@ test.skipIf(!browser)(
       clearTimeout(timer);
       child?.kill();
       await Promise.all([child?.exited, proxy.stop(true), viewer.stop()]);
-      await rm(folder, {
-        recursive: true,
-        force: true,
-        maxRetries: 5,
-        retryDelay: 100,
-      });
+      await removeBrowserFolder(folder);
     }
   },
   45_000,
