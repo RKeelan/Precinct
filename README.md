@@ -6,6 +6,8 @@ Precinct builds a Three.js model of one particular building or precinct, inside 
 
 See [docs/Design.md](docs/Design.md) for the design.
 
+The [Roman podium temple](examples/podium-temple.building.json) has a split stair, an altar terrace, a colonnaded porch and a vaulted chamber beneath the cella. Run `bun src/cli.ts serve examples/podium-temple.scene.json` for the [saved views and plan](examples/podium-temple.scene.json).
+
 The [priory](examples/priory.building.json) has a vaulted church, a cloister, three ranges and a gatehouse. Run `bun src/cli.ts serve examples/priory.scene.json` for the [saved views](examples/priory.scene.json), including the nave, the cloister walks and the ground floor plan.
 
 ## Commands

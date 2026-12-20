@@ -26,6 +26,7 @@ import { type Edge, type Segment, stationAt } from "../model/edges.ts";
 import { distanceAlong, distanceTo, overlap, within } from "../model/region.ts";
 import { heightAt, highest, lowest, type Profile } from "../walls/profiles.ts";
 import type { Stretch, Walls } from "../walls/types.ts";
+import { baseKind } from "../model/holders.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
 import type { ConstructionBand, Id } from "../model/types.ts";
 import {
@@ -965,9 +966,13 @@ export function makeWalls(
     );
     if (!masses.length) continue;
     const highest = Math.max(...masses.map((mass) => mass.top));
+    // A barrel vault leaves its end walls visible up to the crown.
+    // A dome meets its wall at the springing all the way round.
     const ceiling = space.space.ceiling;
     const liningTop =
-      typeof ceiling === "object" && ceiling.vault
+      typeof ceiling === "object" &&
+      ceiling.vault &&
+      baseKind(ceiling.kind) !== "barrel"
         ? ceiling.springing + space.datum
         : highest;
     for (const slice of bodies.interiors.get(space.id)?.slices ?? []) {
@@ -1137,19 +1142,55 @@ function addArcades(
   placements: ArcadePlacement[],
 ) {
   const byName = new Map(placements.map((p) => [p.feature, p]));
-  for (const row of context.bodies.arcades) {
-    const edge = context.bodies.plan.spaceById.get(row.space)?.outline[
-      row.edge
-    ];
-    if (edge?.shape !== "segment") continue;
-    const stands = context.bodies.walls.stretches
+  const rows = new Map(context.bodies.arcades.map((row) => [row.name, row]));
+  const standings = new Map(
+    context.bodies.walls.stretches
       .flatMap((s) => s.bands)
       .map((b) => b.stands)
-      .find((s) => s.is === "arcade" && s.name === row.name);
-    if (stands?.is !== "arcade") continue;
+      .filter((s) => s.is === "arcade")
+      .map((s) => [s.name, s]),
+  );
+  for (const row of context.bodies.arcades) {
+    const space = context.bodies.plan.spaceById.get(row.space);
+    const edge = space?.outline[row.edge];
+    const stands = standings.get(row.name);
+    if (!space || edge?.shape !== "segment" || !stands) continue;
     const { arcade } = stands;
     const x = stationAt(edge, 0).tangent,
       y = left(x);
+    // At a square return both outer faces must be cut to the outside corner.
+    // The outgoing edge owns the common square of soffit and sill.
+    const corner = (step: number) => {
+      if (!("diameter" in arcade.support)) return false;
+      const n = (row.edge + step + space.outline.length) % space.outline.length;
+      const next = space.outline[n];
+      if (
+        next?.shape !== "segment" ||
+        Math.abs(dot(x, stationAt(next, 0).tangent)) > 1e-6
+      )
+        return false;
+      const other = rows.get(`${row.space}:${n}`);
+      if (!other || !(step < 0 ? other.freeEnd : other.freeStart)) return false;
+      const neighbour = standings.get(other.name);
+      if (
+        !neighbour ||
+        !("diameter" in neighbour.arcade.support) ||
+        neighbour.arcade.support.diameter !== arcade.support.diameter
+      )
+        return false;
+      const a = byName.get(row.bays[0]?.name ?? "");
+      const b = byName.get(other.bays[0]?.name ?? "");
+      return (
+        a &&
+        b &&
+        a.thickness === b.thickness &&
+        a.springing === b.springing &&
+        a.frame.origin[2] === b.frame.origin[2] &&
+        a.thickness === arcade.support.diameter
+      );
+    };
+    const start = row.freeStart && corner(-1);
+    const end = row.freeEnd && corner(1);
     const construction = arcade.wall?.construction ?? "masonry";
     for (const [index, bay] of row.bays.entries()) {
       const placement = byName.get(bay.name);
@@ -1160,16 +1201,25 @@ function addArcades(
         after = row.bays[index + 1];
       const projection = arcade.respond?.projection ?? 0;
       const lo =
-        (before ? (before.to + bay.from) / 2 : bay.from - projection) - middle;
+        (before
+          ? (before.to + bay.from) / 2
+          : start
+            ? -thickness / 2
+            : bay.from - projection) - middle;
       const hi =
-        (after ? (bay.to + after.from) / 2 : bay.to + projection) - middle;
-      const outline: Ring = [
+        (after
+          ? (bay.to + after.from) / 2
+          : end
+            ? edge.length + thickness / 2
+            : bay.to + projection) - middle;
+      const profileTo = (hi: number): Ring => [
         [lo, 0],
         [hi, 0],
         [hi, springing],
         ...profile.slice(2),
         [lo, springing],
       ];
+      const cut = profileTo(hi);
       const origin = add(
         stationAt(edge, middle).point,
         scale(y, -thickness / 2),
@@ -1178,8 +1228,8 @@ function addArcades(
         origin: [...origin, stands.sill],
         x,
         y,
-        front: outline,
-        back: outline,
+        front: cut,
+        back: cut,
         filling: profile,
         depth: thickness,
         inset: thickness / 2,
@@ -1191,11 +1241,13 @@ function addArcades(
         head: arcade.head,
         wall: row.name,
       });
+      // The next bay lines the shared square, so stop at its inside face.
+      const outline = end && !after ? profileTo(hi - thickness) : cut;
       for (const [i, a] of outline.entries()) {
         const b = outline[(i + 1) % outline.length] as Point;
         if (
-          (i === 1 && after) ||
-          (i === outline.length - 1 && before) ||
+          (i === 1 && (after || end)) ||
+          (i === outline.length - 1 && (before || start)) ||
           distance(a, b) < 1e-9
         )
           continue;

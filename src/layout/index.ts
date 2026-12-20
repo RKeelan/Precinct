@@ -153,9 +153,13 @@ function makeLayout(
         if (
           h.sort !== "plot" &&
           !context.enclosed.has(s.id) &&
+          s.ceiling !== "none" &&
           (typeof s.ceiling !== "object" || s.ceiling.vault)
         )
-          context.unbuilt(s.id, "an outdoor room without a flat ceiling");
+          context.unbuilt(
+            s.id,
+            "an outdoor room with a vault or open roof timbers",
+          );
       }
     }
     for (const { shaft } of shafts) {

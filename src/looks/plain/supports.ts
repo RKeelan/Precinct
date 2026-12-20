@@ -26,7 +26,12 @@ function attached(sink: Sink, p: SupportPlacement, profile: Vec2[]): void {
 
 /** Makes a support in dressed stone. Its foot, and its side against a wall, are left out. */
 function support(
-  make: (p: SupportPlacement, sink: Sink, sides: number) => void,
+  make: (
+    p: SupportPlacement,
+    sink: Sink,
+    sides: number,
+    panel: boolean,
+  ) => void,
 ): Kind<SupportPlacement> {
   return {
     make(input, context, buffers) {
@@ -39,6 +44,7 @@ function support(
           : context.exterior && p.kind === "column"
             ? 4
             : 6,
+        context.lod === "reduced" && !!context.exterior,
       );
     },
   };
@@ -56,13 +62,14 @@ export const supports: Record<SupportBaseKind, Kind<SupportPlacement>> = {
     const d = size(p, "depth") / 2;
     box(sink, [-w, -d, 0], [w, d, size(p, "height")], ["-z"]);
   }),
-  pilaster: support((p, sink) => {
+  pilaster: support((p, sink, _sides, panel) => {
     const w = size(p, "width") / 2;
+    const depth = size(p, "projection");
     box(
       sink,
-      [-w, -size(p, "projection"), 0],
+      [-w, panel ? -Math.min(depth, 0.025) : -depth, 0],
       [w, 0, size(p, "height")],
-      ["-z", "+y"],
+      panel ? ["-z", "+y", "-x", "+x", "+z"] : ["-z", "+y"],
     );
   }),
   corbel: support((p, sink) => {

@@ -420,7 +420,6 @@ function arcadePlacements(context: Context): Placement[] {
     }
     const height = springing - sill;
     const { support, respond } = arcade;
-    const width = "diameter" in support ? support.diameter : support.width;
     const free = (d: number, number: number) => {
       const s = at(d);
       // The two edges that meet at a corner share one column.
@@ -470,8 +469,7 @@ function arcadePlacements(context: Context): Placement[] {
       const atStart = k === 0;
       const bay = atStart ? first : last;
       if (bay === undefined) return;
-      const reach = atStart ? bay.from - line.at : line.at - bay.to;
-      if (Math.abs(reach - width / 2) <= 1e-6) {
+      if (atStart ? bays.freeStart : bays.freeEnd) {
         free(line.at, line.number);
         return;
       }

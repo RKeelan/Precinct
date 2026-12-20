@@ -53,13 +53,18 @@ function profile(
   floor: number,
   depth: number,
   steps: boolean,
+  solid: boolean,
 ): Vec2[] {
   const soffit = (s: number) => za - depth + ((zb - za) * (s - s0)) / (s1 - s0);
-  const points: Vec2[] = [[s0, Math.max(floor, soffit(s0))]];
-  if (soffit(s0) < floor && soffit(s1) > floor) {
-    points.push([s0 + ((floor - soffit(s0)) * (s1 - s0)) / (zb - za), floor]);
+  const points: Vec2[] = [];
+  if (solid) points.push([s1, floor]);
+  else {
+    points.push([s0, Math.max(floor, soffit(s0))]);
+    if (soffit(s0) < floor && soffit(s1) > floor) {
+      points.push([s0 + ((floor - soffit(s0)) * (s1 - s0)) / (zb - za), floor]);
+    }
+    points.push([s1, Math.max(floor, soffit(s1))]);
   }
-  points.push([s1, Math.max(floor, soffit(s1))]);
   const count = steps ? Math.max(1, Math.round(Math.abs(zb - za) / riser)) : 1;
   for (let k = count; k >= 1; k--) {
     const tread = za + ((zb - za) * k) / count;
@@ -72,7 +77,8 @@ function profile(
 
 /**
  * A flight: each segment of the path a run of steps, or a slope at reduced detail, and each turn
- * a level landing, the square of the stair's width. Beneath the steps is a soffit, at the depth
+ * a level landing, the square of the stair's width. A straight stone flight rests on solid fill.
+ * Other flights have a soffit beneath the steps, at the depth
  * the steepest flight needs for its waist below the roots of its steps, and each landing is a
  * slab of that depth, so the space beneath the stair is open; where the soffit would reach below
  * the stair's foot, the stair stands on the foot's floor instead.
@@ -115,6 +121,7 @@ function flight(
     const s1 = i < last - 1 ? length - w : length;
     if (s1 - s0 < tiny) continue;
     const frame = turned([a[0], a[1], 0], direction(i));
+    const solid = p.variant === "stone" && last === 1;
     const steps = profile(
       s0,
       s1,
@@ -123,9 +130,11 @@ function flight(
       floor,
       depth,
       context.lod === "full",
+      solid,
     );
     prism(sink, steps, (q, e) => frame([q[0], e, q[1]]), -w, w, {
       side: (q, r) =>
+        (solid && q[1] === floor && r[1] === floor) ||
         (from?.exit !== undefined &&
           q[0] === s0 &&
           r[0] === s0 &&
