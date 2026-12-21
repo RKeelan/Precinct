@@ -3,6 +3,7 @@
   "version": 1,
   "id": "parish-church",
   "name": "Parish church",
+  "title": "Parish church",
   "types": {
     "walls": {
       "rubble": { "construction": "masonry.rubble", "thickness": 0.8 },

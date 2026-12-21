@@ -3,6 +3,7 @@
   "version": 1,
   "id": "priory",
   "name": "Benedictine priory",
+  "title": "Benedictine priory",
   "types": {
     "walls": {
       "stone": {

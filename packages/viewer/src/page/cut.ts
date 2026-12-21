@@ -52,7 +52,7 @@ export function nextLevel(subject: Subject, level: Level): Level | undefined {
 
 /**
  * The height of the cut above its level where none is chosen: 1.2 in a floor plan, and in a
- * three-quarters view up to the next level, or none where no level is higher.
+ * three-quarters view up to the next level. A single storey inside solid masonry uses the floor plan cut.
  */
 export function defaultCut(
   view: View,
@@ -62,7 +62,8 @@ export function defaultCut(
   if (view === "floor-plan") return FLOOR_PLAN_CUT;
   if (view !== "three-quarters") return undefined;
   const next = nextLevel(subject, level);
-  return next === undefined ? undefined : next.height - level.height;
+  if (next) return next.height - level.height;
+  return subject.cavity ? FLOOR_PLAN_CUT : undefined;
 }
 
 /** The height of a view's plane in the plot's z, or undefined where the view is not cut. */

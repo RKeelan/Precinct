@@ -53,6 +53,21 @@ export function subjectOf(
     spaceLabels: labels.filter((label) => id === null || label.owner === id),
   };
   if (building !== undefined && pieces === undefined) subject.plot = model.id;
+  if (
+    building &&
+    subject.levels.length === 1 &&
+    building.spaces.size > 0 &&
+    [...building.spaces.values()].every((space) =>
+      [...building.masses.values()].some(
+        (mass) =>
+          mass.mode === "subtractive" &&
+          mass.bottom <= space.floor &&
+          mass.top > space.floor &&
+          m.within(space.outline.edges, mass.outline.edges),
+      ),
+    )
+  )
+    subject.cavity = true;
   if (pieces !== undefined || precinct !== undefined) {
     const owners: Record<string, string | null> = Object.create(null);
     for (const { feature, facingSpace } of pieces ?? []) {

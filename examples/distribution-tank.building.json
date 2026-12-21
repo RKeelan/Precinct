@@ -3,6 +3,7 @@
   "version": 1,
   "id": "distribution-tank",
   "name": "Roman water distribution tank",
+  "title": "Roman water distribution tank",
   "defaults": {
     "surface": "stone.flags"
   },

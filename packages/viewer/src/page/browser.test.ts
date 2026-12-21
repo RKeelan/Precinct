@@ -59,7 +59,7 @@ async function exercisePage() {
     );
     check(
       [...file.options].map((item) => item.text).join() ===
-        "garden.building.json,park.building.json",
+        "Garden,park.building.json",
       "Missing files",
     );
     check(
@@ -132,7 +132,7 @@ async function exercisePage() {
       "Another building inherited scenes",
     );
     count = modelRequests();
-    choose(file, "garden.building.json");
+    choose(file, "Garden");
     await loaded(count);
     check(
       scene.options.length === 3 && scene.value === "",
@@ -204,7 +204,7 @@ test.skipIf(!browser)(
     await Promise.all([
       Bun.write(
         join(folder, building),
-        JSON.stringify({ version: 1, id: "garden", plot }),
+        JSON.stringify({ version: 1, id: "garden", title: "Garden", plot }),
       ),
       Bun.write(
         join(folder, "park.building.json"),

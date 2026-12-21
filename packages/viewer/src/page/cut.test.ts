@@ -96,6 +96,16 @@ describe("defaultCut", () => {
     ).toBeUndefined();
   });
 
+  test("opens a masonry chamber at the floor plan height", () => {
+    expect(
+      defaultCut(
+        "three-quarters",
+        { ...house, cavity: true },
+        levelOf("eaves"),
+      ),
+    ).toBe(FLOOR_PLAN_CUT);
+  });
+
   test("is none in the whole view", () => {
     expect(defaultCut("whole", house, levelOf("ground"))).toBeUndefined();
   });

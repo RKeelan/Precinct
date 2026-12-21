@@ -19,6 +19,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { scene as scenes } from "precinct";
 import {
   type FileReport,
+  modelFilename,
   panelFor,
   type Report,
   type SceneReport,
@@ -834,7 +835,7 @@ function showControls() {
   controlsForm.hidden = files.length === 0;
   fileField.hidden = files.length < 2;
   fileSelect.replaceChildren(
-    ...files.map(({ key, report }) => option(key, report.file)),
+    ...files.map(({ key, report }) => option(key, report.title ?? report.file)),
   );
   fileSelect.value = fileKey ?? "";
   sceneSelect.replaceChildren(
@@ -1019,7 +1020,9 @@ function showPanel() {
   );
   panel.dataset.state = report?.built === false ? "failed" : "";
   document.title =
-    report === undefined ? "Precinct" : `${report.file} - Precinct`;
+    report === undefined
+      ? "Precinct"
+      : `${report.title ?? report.file} - Precinct`;
 }
 
 function dispose(root: Object3D) {
@@ -1055,9 +1058,11 @@ function clearModel() {
 /** Loads a subject's model of the build with this identifier and puts it in place of the one shown. */
 async function load(id: string, key: string) {
   const query = new URLSearchParams({ id, subject: key });
-  const response = await fetch(`./model.glb?${query}`);
+  const response = await fetch(
+    catalogUrl ? `./${modelFilename(id, key)}` : `./model.glb?${query}`,
+  );
   // A 404 means a newer model has replaced this one, and its report is on its way.
-  if (response.status === 404 && renderToken === null) return;
+  if (!catalogUrl && response.status === 404 && renderToken === null) return;
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const gltf = await loader.parseAsync(await response.arrayBuffer(), "");
   const subject = chosenSubject();
@@ -1095,12 +1100,15 @@ async function load(id: string, key: string) {
 
 showWalkHint();
 
-const events = new EventSource("./events");
-events.addEventListener("open", () => {
+const catalogUrl = document.querySelector<HTMLMetaElement>(
+  'meta[name="precinct-catalog"]',
+)?.content;
+const events = catalogUrl ? null : new EventSource("./events");
+events?.addEventListener("open", () => {
   connected = true;
   showPanel();
 });
-events.addEventListener("error", () => {
+events?.addEventListener("error", () => {
   connected = false;
   showPanel();
 });
@@ -1136,7 +1144,7 @@ function select(file: FileReport | undefined, key: string) {
   showPanel();
   showControls();
   if (renderToken !== null) {
-    events.close();
+    events?.close();
     void captureStills(renderToken, next?.cameras ?? []);
     return;
   }
@@ -1168,9 +1176,9 @@ sceneSelect.addEventListener("change", () => {
   );
 });
 
-events.addEventListener("report", (event) => {
+function receive(data: ViewerReport) {
   connected = true;
-  catalog = JSON.parse((event as MessageEvent<string>).data) as ViewerReport;
+  catalog = data;
   const current = catalog.files.find(({ key }) => key === fileKey);
   const file =
     current ?? catalog.files.find(({ key }) => key === catalog?.initialFile);
@@ -1181,7 +1189,23 @@ events.addEventListener("report", (event) => {
         ? (catalog.initialScene ?? "")
         : "";
   select(file, key);
-});
+}
+
+events?.addEventListener("report", (event) =>
+  receive(JSON.parse((event as MessageEvent<string>).data)),
+);
+if (catalogUrl) {
+  fetch(catalogUrl)
+    .then((response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.json();
+    })
+    .then(receive)
+    .catch((error) => {
+      console.error(error);
+      title.textContent = "Could not load precincts";
+    });
+}
 
 /** Takes up and captures one camera at a time, keeping its model and frame together. */
 async function captureStills(token: string, cameras: readonly scenes.Camera[]) {

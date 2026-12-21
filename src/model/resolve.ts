@@ -45,6 +45,7 @@ export function resolve(file: File.BuildingFile): ResolveResult {
     features: index.entries,
   };
   if (file.name !== undefined) model.name = file.name;
+  if (file.title !== undefined) model.title = file.title;
 
   const contexts: HolderContext[] = writtenHolders(file).flatMap((written) => {
     const building =

@@ -3,6 +3,7 @@
   "version": 1,
   "id": "podium-temple",
   "name": "Roman podium temple",
+  "title": "Roman podium temple",
   "types": {
     "walls": {
       "marble": {

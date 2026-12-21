@@ -43,6 +43,7 @@ import type {
   Subject,
   ViewerReport,
 } from "./report.ts";
+import { modelFilename } from "./report.ts";
 import { ownerOf, spaceSubjectOf } from "./subjects.ts";
 
 export interface ServeOptions {
@@ -50,8 +51,8 @@ export interface ServeOptions {
   host?: string;
   /** The port to listen on, or 0 for any free port. The default is 8080. */
   port?: number;
-  /** The look the building is made with. The default is the plain look. */
-  look?: Look;
+  /** A shared look or a function of the absolute building path. Undefined selects the plain look. */
+  look?: Look | ((path: string) => Look | undefined);
   textureSize?: number;
   /** Where the server writes a line after each build. The default writes nowhere. */
   log?: (line: string) => void;
@@ -72,6 +73,8 @@ export interface Viewer {
    * is stopped, it builds nothing and resolves to the latest report.
    */
   rebuild(): Promise<Report>;
+  /** Writes a standalone copy of the current build to an empty directory. */
+  writeSite(directory: string): Promise<void>;
   /** Stops watching the files, ends each page's stream and stops the server. */
   stop(): Promise<void>;
 }
@@ -201,7 +204,10 @@ export async function serve(
       const name = basename(path);
       const outcome = await buildFile(path, {
         label: labelOf(path, cwd),
-        look: options.look,
+        look:
+          typeof options.look === "function"
+            ? options.look(path)
+            : options.look,
         textureSize: options.textureSize,
       });
       const count = outcome.findings.length;
@@ -246,6 +252,9 @@ export async function serve(
         : (old?.entry.report ?? emptyReport(name));
       const current: Report = {
         file: name,
+        ...(outcome.model?.title?.trim() && {
+          title: outcome.model.title.trim(),
+        }),
         built: outcome.built,
         model: base.model,
         pieces: base.pieces,
@@ -472,6 +481,54 @@ export async function serve(
       return canRender;
     },
     rebuild,
+    async writeSite(directory) {
+      if (
+        !snapshot.files.length ||
+        snapshot.files.some(
+          ({ report }) => !report.built || report.findings.length,
+        )
+      ) {
+        throw new Error(
+          "A static site requires a clean build of every precinct and scene",
+        );
+      }
+      const current = builds;
+      const catalog = JSON.stringify(snapshot);
+      const { mkdir } = await import("node:fs/promises");
+      await mkdir(directory);
+      pageAssets ??= bundlePage();
+      for (const [path, asset] of await pageAssets) {
+        if (path === "/") {
+          const html = (await asset.text()).replace(
+            "<head>",
+            '<head><meta name="precinct-catalog" content="./catalog.json">',
+          );
+          await Bun.write(join(directory, "index.html"), html);
+        } else {
+          await Bun.write(join(directory, basename(path)), asset);
+        }
+      }
+      await Bun.write(join(directory, "catalog.json"), catalog);
+      await Bun.write(join(directory, ".nojekyll"), "");
+      await Bun.write(
+        join(directory, "three-LICENSE.txt"),
+        Bun.file(
+          join(
+            dirname(Bun.resolveSync("three", import.meta.dir)),
+            "../LICENSE",
+          ),
+        ),
+      );
+      for (const { entry, glbs } of current.values()) {
+        if (!entry.report.model) throw new Error("Missing model");
+        for (const [subject, bytes] of glbs) {
+          await Bun.write(
+            join(directory, modelFilename(entry.report.model, subject)),
+            bytes,
+          );
+        }
+      }
+    },
     async stop() {
       stopped = true;
       for (const watcher of watchers.values()) watcher.close();
