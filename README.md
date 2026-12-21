@@ -1,5 +1,7 @@
 # Precinct
 
+[Explore the French and Roman examples](https://rkeelan.github.io/Precinct/)
+
 [![CI](https://github.com/RKeelan/Precinct/actions/workflows/ci.yml/badge.svg)](https://github.com/RKeelan/Precinct/actions/workflows/ci.yml)
 
 Precinct builds a Three.js model of one particular building or precinct, inside and out, from a file that describes it. A building file places the building's spaces, levels, walls, openings, stairs, roof, fixtures and furniture, with its yard, outbuildings and precinct wall. A look supplies how each named kind of part is made, so the same file can be drawn plainly or in a setting's own style.
@@ -13,6 +15,12 @@ The [Roman public baths](examples/public-baths.building.json) have two bathing s
 The [water distribution tank](examples/distribution-tank.building.json) has a domed chamber inside a four-sided masonry block. A channel enters at the rear and three pipes pass through the brick front. Run `bun src/cli.ts serve examples/public-baths.scene.json examples/distribution-tank.scene.json` to explore both examples and their plans.
 
 The [priory](examples/priory.building.json) has a vaulted church, a cloister, three ranges and a gatehouse. Run `bun src/cli.ts serve examples/priory.scene.json` for the [saved views](examples/priory.scene.json), including the nave, the cloister walks and the ground floor plan.
+
+## GitHub Pages
+
+The [Pages workflow](.github/workflows/pages.yml) rebuilds the six examples on each push to `main`. It can also run manually on `main`. Only the generated site is deployed.
+
+The `example-looks` environment supplies the look modules. Its two secrets, `EXAMPLE_LOOKS_1` and `EXAMPLE_LOOKS_2`, contain consecutive parts of a single base64-encoded gzip tar archive with `france/precinct.js`, `rome/precinct.js` and their shared modules. Restrict the environment to `main`. Local builds can use the plain look without these inputs.
 
 ## Commands
 
