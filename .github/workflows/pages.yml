@@ -1,0 +1,57 @@
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: example-looks
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run generate
+      - name: Unpack the French and Roman looks outside the site
+        env:
+          PART_ONE: ${{ secrets.EXAMPLE_LOOKS_1 }}
+          PART_TWO: ${{ secrets.EXAMPLE_LOOKS_2 }}
+        run: |
+          mkdir "$RUNNER_TEMP/looks"
+          printf '%s%s' "$PART_ONE" "$PART_TWO" | base64 --decode | tar -xz -C "$RUNNER_TEMP/looks"
+      - name: Build the example precincts
+        run: |
+          bun packages/viewer/src/examples-site.ts _site \
+            "$RUNNER_TEMP/looks/france/precinct.js" \
+            "$RUNNER_TEMP/looks/rome/precinct.js"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v5
+        id: deployment
