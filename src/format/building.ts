@@ -146,6 +146,7 @@ export interface BuildingFile {
   version: 1;
   id: Id;
   name?: string;
+  title?: string;
   types?: Types;
   defaults?: Defaults;
   plot: Plot;

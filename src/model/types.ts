@@ -21,6 +21,7 @@ export interface BuildingModel {
   /** The file's identifier, which is also the identifier of its plot. */
   id: Id;
   name?: string;
+  title?: string;
   plot: Plot;
   buildings: Map<Id, Building>;
   types: Types;

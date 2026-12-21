@@ -3,6 +3,7 @@
   "version": 1,
   "id": "town-house",
   "name": "Town house",
+  "title": "Town house",
   "types": {
     "walls": {
       "brick": { "construction": "masonry.brick", "thickness": 0.5 },

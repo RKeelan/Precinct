@@ -9,6 +9,7 @@ The top-level object has these members:
 - `version` (required): the format version, `1`. A file of another version is not read.
 - `id` (required): the file's identifier.
 - `name`: a name for display. Every feature may carry a `name`.
+- `title` gives the precinct its label in the viewer. If omitted or blank, the viewer uses the filename.
 - `plot` (required): the plot.
 - `buildings`: the buildings, keyed by identifier.
 - `types`: named wall, opening and fixture types.

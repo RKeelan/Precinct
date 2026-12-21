@@ -3,6 +3,7 @@
   "version": 1,
   "id": "public-baths",
   "name": "Roman public baths",
+  "title": "Roman public baths",
   "types": {
     "walls": {
       "rubble": {

@@ -45,6 +45,23 @@ afterAll(async () => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
+test("exports a static catalogue and the whole and individual models", async () => {
+  const dir = join(scratch, "site");
+  await viewer.writeSite(dir);
+  const page = await Bun.file(join(dir, "index.html")).text();
+  expect(page).toContain('name="precinct-catalog"');
+  const catalog: ViewerReport = await Bun.file(
+    join(dir, "catalog.json"),
+  ).json();
+  const report = catalog.files[0]?.report;
+  expect(report?.title).toBe("Town house");
+  expect(await Bun.file(join(dir, `${report?.model}.glb`)).exists()).toBe(true);
+  expect(await Bun.file(join(dir, `${report?.model}.house.glb`)).exists()).toBe(
+    true,
+  );
+  await expect(viewer.writeSite(dir)).rejects.toThrow();
+});
+
 /** Reads a stream of server-sent events, one `report` event at a time. */
 class Events {
   readonly #reader: ReadableStreamDefaultReader<Uint8Array>;
@@ -121,7 +138,14 @@ test(
       "external",
       "nested/hidden.building.json",
     );
-    const own = await serve([folder, house], { port: 0 });
+    const selected = new Set<string>();
+    const own = await serve([folder, house], {
+      port: 0,
+      look(path) {
+        selected.add(path);
+        return undefined;
+      },
+    });
     const events = await connect(own);
     try {
       const first = await events.snapshot();
@@ -134,6 +158,7 @@ test(
       expect(first.initialScene).toBeNull();
       copyFileSync(house, other);
       const added = await events.snapshot((r) => r.files.length === 2);
+      expect(selected).toEqual(new Set([house, other]));
       const second = added.files.find(
         ({ report }) => report.file === "other.building.json",
       );

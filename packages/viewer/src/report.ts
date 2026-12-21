@@ -5,10 +5,16 @@
 
 import type { Piece, scene } from "precinct";
 
+/** Static sites store the whole model and its individual buildings beside the catalogue. */
+export function modelFilename(id: string, subject: string) {
+  return subject ? `${id}.${subject}.glb` : `${id}.glb`;
+}
+
 /** What the server knows of the file it serves after its latest build. */
 export interface Report {
   /** The name of the file served, a building file or a scene file, without its folder. */
   file: string;
+  title?: string;
   /** Whether the building file as it stands built. */
   built: boolean;
   /**
@@ -63,6 +69,8 @@ export interface SceneReport {
  * its walls. The page fetches the subject's model from `/model.glb?id=<model>&subject=<id>`.
  */
 export interface Subject {
+  /** A single storey cut out of solid masonry needs a cut even without a higher level. */
+  cavity?: boolean;
   /** The building's identifier, or the space's, or null for the whole precinct. */
   id: string | null;
   label: string;

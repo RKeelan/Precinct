@@ -11,6 +11,7 @@
     "version": { "const": 1 },
     "id": { "$ref": "#/$defs/id" },
     "name": { "type": "string" },
+    "title": { "type": "string" },
     "types": { "$ref": "#/$defs/types" },
     "defaults": { "$ref": "#/$defs/defaults" },
     "plot": { "$ref": "#/$defs/plot" },
