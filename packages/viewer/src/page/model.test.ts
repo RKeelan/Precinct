@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -98,6 +98,115 @@ describe("LoadedModel", () => {
 });
 
 describe("LoadedModel's regions", () => {
+  test("reuses a cut when only distant wall regions change", () => {
+    const { model, mesh } = loaded();
+    const remnant = model.remnants.get(mesh) as Mesh;
+    const local = {
+      plan: [
+        [0.5, -2],
+        [2, -2],
+        [2, 2],
+        [0.5, 2],
+      ],
+    } as const;
+    const distant = {
+      plan: [
+        [3, 0],
+        [4, 0],
+        [4, 2],
+        [3, 2],
+      ],
+    } as const;
+    model.show(
+      () => true,
+      [local],
+      () => true,
+    );
+    const first = remnant.geometry;
+    let freed = false;
+    first.addEventListener("dispose", () => {
+      freed = true;
+    });
+    model.show(
+      () => true,
+      [distant, structuredClone(local)],
+      () => true,
+    );
+    expect(remnant.geometry).toBe(first);
+    expect(freed).toBe(false);
+    model.show(
+      () => true,
+      [distant, { ...local, base: 2 }],
+      () => true,
+    );
+    expect(freed).toBe(true);
+    expect(remnant.geometry).not.toBe(first);
+    expect(mesh.geometry.drawRange.count).toBe(6);
+    model.dispose();
+  });
+
+  test("a wall cut leaves the cached floor in the same material intact", () => {
+    const { model, mesh } = loaded();
+    const floor = {
+      plan: [
+        [0.5, -2],
+        [2, -2],
+        [2, 2],
+        [0.5, 2],
+      ],
+      features: ["hall"],
+    } as const;
+    const wall = { plan: [], features: ["hall:0"], base: 2 } as const;
+    const remnant = model.remnants.get(mesh) as Mesh;
+    model.show(() => true, [floor]);
+    const positions = remnant.geometry.getAttribute("position").array;
+    const reads = spyOn(
+      mesh.geometry.getAttribute("position") as BufferAttribute,
+      "getComponent",
+    );
+    try {
+      model.show(() => true, [wall, floor]);
+      const vertices = new Set(reads.mock.calls.map(([index]) => index));
+      expect(vertices).toEqual(new Set([0, 4, 1]));
+      expect(mesh.geometry.drawRange.count).toBe(0);
+      const combined = remnant.geometry.getAttribute("position").array;
+      expect(combined.length).toBeGreaterThan(positions.length);
+      expect([...combined.slice(0, positions.length)]).toEqual([...positions]);
+    } finally {
+      reads.mockRestore();
+      model.dispose();
+    }
+  });
+
+  test("changing the piece selector also changes which plan regions apply", () => {
+    const { model, mesh } = loaded();
+    const regions = [
+      { plan: [], features: ["hall:0"], base: 2 },
+      {
+        plan: [
+          [-1, -2],
+          [2, -2],
+          [2, 2],
+          [-1, 2],
+        ],
+      },
+    ] as const;
+    const remnant = model.remnants.get(mesh) as Mesh;
+    model.show(
+      () => true,
+      regions,
+      () => true,
+    );
+    expect(remnant.visible).toBe(false);
+    model.show(
+      () => true,
+      regions,
+      (p) => p.part === "floor",
+    );
+    expect(remnant.visible).toBe(true);
+    expect(mesh.geometry.drawRange.count).toBe(0);
+    model.dispose();
+  });
   test("keeps the wall below a neighbour's cut when hiding the exposed part above it", () => {
     for (const neighbour of [0, 1.5, 2, 3.5, 5]) {
       const { model, mesh } = loaded();
@@ -252,6 +361,21 @@ describe("LoadedModel's regions", () => {
 });
 
 describe("Cut", () => {
+  test("moving a cut updates the plane without invalidating the shader", () => {
+    const { model, mesh } = loaded();
+    const cut = new Cut(model);
+    const material = mesh.material as Material;
+    cut.set(2, true);
+    const version = material.version;
+    cut.set(3, true);
+    expect(material.clippingPlanes?.[0]?.constant).toBeCloseTo(3);
+    expect(material.version).toBe(version);
+    cut.set(undefined, false);
+    expect(material.version).toBeGreaterThan(version);
+    expect(material.clippingPlanes).toBeNull();
+    cut.dispose();
+    model.dispose();
+  });
   test("partitions a shared material by owner and keeps each remnant and back on its owner's plane", () => {
     const { root, mesh, model: original } = loaded();
     const heights = new Map([

@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { outsideRegions, type Region, type Vertex } from "./clip.ts";
+import {
+  outsideRegions as clip,
+  prepareRegion,
+  type Region,
+  type Vertex,
+} from "./clip.ts";
+
+function outsideRegions(polygon: Vertex[], regions: Region[]) {
+  return clip(polygon, regions.map(prepareRegion));
+}
 
 const vertex = (x: number, y: number, z = 0): Vertex => ({
   point: [x, y, z],
@@ -32,6 +41,41 @@ const square = (x0: number, y0: number, x1: number, y1: number): Region => ({
 const triangle = [vertex(0, 0), vertex(4, 0), vertex(0, 4)];
 
 describe("outsideRegions", () => {
+  test("a height-only cut keeps faces lying in either boundary plane", () => {
+    const band = prepareRegion({ plan: [], base: 1, top: 3 });
+    const box = { minX: 0, maxX: 2, minY: 0, maxY: 2, bottom: 1.5, top: 2.5 };
+    expect(band.covers(box)).toBe(true);
+    expect(band.covers({ ...box, bottom: 1 })).toBe(false);
+    expect(band.covers({ ...box, top: 3 })).toBe(false);
+  });
+  test("a diagonal clipping plane rejects only boxes wholly beyond it", () => {
+    const region = prepareRegion({
+      plan: [
+        [0, 0],
+        [4, 0],
+        [0, 4],
+      ],
+      base: 1,
+      top: 3,
+    });
+    const box = { minX: 2, maxX: 5, minY: 1, maxY: 5, bottom: 0, top: 2 };
+    expect(region.reaches(box)).toBe(true);
+    expect(region.reaches({ ...box, minX: 3.5 })).toBe(false);
+    expect(region.reaches({ ...box, top: 0.5 })).toBe(false);
+    expect(region.reaches({ ...box, bottom: 4, top: 5 })).toBe(false);
+  });
+
+  test("a swept cut can reach a box outside the base footprint", () => {
+    const region = prepareRegion({
+      ...square(0, 0, 1, 1),
+      base: 0,
+      sweep: [1, 0, 1],
+    });
+    expect(
+      region.reaches({ minX: 2, maxX: 3, minY: 0, maxY: 1, bottom: 2, top: 3 }),
+    ).toBe(true);
+  });
+
   test("returns a polygon no region reaches as it is", () => {
     const parts = outsideRegions(triangle, [square(5, 5, 6, 6)]);
     expect(parts).toHaveLength(1);

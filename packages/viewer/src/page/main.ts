@@ -255,6 +255,8 @@ function viewedCamera() {
 }
 
 function drawFrame() {
+  // Several pointer events can move the camera before the next frame.
+  if (choice.view === "three-quarters") hideNearest();
   const seen = viewedCamera();
   seen.updateMatrixWorld();
   const mouse = focus.mouse;
@@ -276,10 +278,7 @@ function figureAt(pointer: Pointer, seen = viewedCamera()) {
   return shades.pick(2 * x - 1, 1 - 2 * y, seen);
 }
 
-controls.addEventListener("change", () => {
-  if (choice.view === "three-quarters") hideNearest();
-  draw();
-});
+controls.addEventListener("change", draw);
 freeControls.addEventListener("change", draw);
 canvas.addEventListener("webglcontextrestored", draw);
 for (const orbit of [controls, freeControls]) {

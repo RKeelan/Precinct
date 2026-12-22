@@ -18,7 +18,16 @@ import {
   Raycaster,
   Vector3,
 } from "three";
-import { outsideRegions, type Region, type Vertex } from "./clip.ts";
+import {
+  type Bounds,
+  emptyBounds,
+  extendBounds,
+  outsideRegions,
+  type PreparedRegion,
+  prepareRegion,
+  type Region,
+  type Vertex,
+} from "./clip.ts";
 import { CUT_CLEARANCE, type FloorSupport } from "./cut.ts";
 
 function clipHeight(height: number) {
@@ -37,7 +46,7 @@ function isFloor(piece: LoadedPiece) {
 }
 
 /** A run of triangles in one of the model's meshes. */
-export interface LoadedPiece {
+export interface LoadedPiece extends Bounds {
   feature: string;
   part: string;
   /** For a kind the look made, its full name. */
@@ -45,10 +54,6 @@ export interface LoadedPiece {
   start: number;
   count: number;
   mesh: Mesh;
-  /** The height of the piece's highest point in the plot's z. */
-  top: number;
-  /** The height of the piece's lowest point in the plot's z. */
-  bottom: number;
   owner: string | null;
 }
 
@@ -111,8 +116,15 @@ export class LoadedModel {
   /** For each mesh, its remnant. */
   readonly remnants = new Map<Mesh, Mesh>();
   readonly #indices = new Map<Mesh, ArrayLike<number>>();
-  /** What regions left of the triangles of picked pieces, by mesh, regions and pieces. */
-  readonly #cuts = new Map<string, PieceCuts>();
+  readonly #byMesh = new Map<Mesh, LoadedPiece[]>();
+  readonly #regions = new WallRegions();
+  /** Each mesh keeps its latest wall cut, even when shown uncut. */
+  readonly #cuts = new Map<Mesh, { wall: ClippedPiece[]; cut: PieceCuts }>();
+  readonly #walls = new Map<
+    LoadedPiece,
+    { regions: WallRegion[]; result: ClippedPiece }
+  >();
+  readonly #uncut = new Map<Mesh, PieceCuts>();
   /** Terrain cuts follow the camera, so only the current cut for each mesh is kept. */
   readonly #terrainCuts = new Map<Mesh, PieceCuts>();
 
@@ -135,32 +147,32 @@ export class LoadedModel {
       this.meshes.push(mesh);
       this.owners.set(mesh, owner);
       this.#indices.set(mesh, index.array.slice());
+      const pieces: LoadedPiece[] = [];
+      this.#byMesh.set(mesh, pieces);
       const position = mesh.geometry.getAttribute("position");
       const point = new Vector3();
       for (const [feature, part, , start, count, kind] of records) {
-        let top = Number.NEGATIVE_INFINITY;
-        let bottom = Number.POSITIVE_INFINITY;
+        const bounds = emptyBounds();
         for (let i = start; i < start + count; i++) {
           point.fromBufferAttribute(position, index.getX(i));
-          const height = point.applyMatrix4(mesh.matrixWorld).y;
-          top = Math.max(top, height);
-          bottom = Math.min(bottom, height);
+          point.applyMatrix4(mesh.matrixWorld);
+          extendBounds(bounds, point.x, -point.z, point.y);
         }
-        this.pieces.push({
+        pieces.push({
           feature,
           part,
           ...(typeof kind === "string" ? { kind } : {}),
           start,
           count,
           mesh,
-          top,
-          bottom,
+          ...bounds,
           owner,
         });
       }
-    }
-    for (const mesh of this.meshes) {
-      const remnant = new Mesh(new BufferGeometry(), mesh.material);
+      for (const piece of pieces) this.pieces.push(piece);
+      const uncut = combine(mesh, []);
+      this.#uncut.set(mesh, uncut);
+      const remnant = new Mesh(uncut.remnant, mesh.material);
       remnant.position.copy(mesh.position);
       remnant.quaternion.copy(mesh.quaternion);
       remnant.scale.copy(mesh.scale);
@@ -174,7 +186,7 @@ export class LoadedModel {
   /**
    * Draws the pieces `keep` keeps, and leaves the others out. Of the pieces `cuts` picks, what lies
    * within any of the regions, in the plot's frame, is cut away. What is left of the triangles cut
-   * is kept for each set of wall regions and pieces. When `towards` gives the direction to the
+   * is reused while the same regions reach those pieces. When `towards` gives the direction to the
    * camera in the plot's frame, the earth and ground surface are cut along sightlines into
    * sunken spaces.
    * The returned probe checks label anchors against the floor triangles drawn by this call.
@@ -187,8 +199,10 @@ export class LoadedModel {
     heightOf: (owner: string | null) => number | undefined = () => undefined,
   ): FloorSupport {
     const terrain =
-      towards === undefined ? [] : this.#sightlines(keep, towards);
-    const regionsKey = JSON.stringify(regions);
+      towards === undefined
+        ? []
+        : this.#sightlines(keep, towards).map(prepareRegion);
+    this.#regions.set(regions, this.pieces);
     const floors = new Map<string, DrawnFloor[]>();
     const recordFloor = (
       piece: LoadedPiece,
@@ -201,32 +215,30 @@ export class LoadedModel {
       patches.push({ piece, mesh, start, end });
       floors.set(piece.feature, patches);
     };
-    this.meshes.forEach((mesh, number) => {
+    for (const [mesh, pieces] of this.#byMesh) {
       const index = mesh.geometry.index as BufferAttribute;
       const array = index.array as Uint32Array | Uint16Array;
       const source = this.#indices.get(mesh) as ArrayLike<number>;
-      const kept = this.pieces.filter((p) => p.mesh === mesh && keep(p));
-      const wall = kept.filter((piece) =>
-        regions.some((region) => appliesTo(region, piece, cuts)),
-      );
-      const ground = terrain.length === 0 ? [] : kept.filter(isTerrain);
-      const key = `${number}|${regionsKey}|${wall.map((p) => this.pieces.indexOf(p)).join()}`;
-      this.#terrainCuts.get(mesh)?.remnant.dispose();
-      this.#terrainCuts.delete(mesh);
-      let cut = ground.length === 0 ? this.#cuts.get(key) : undefined;
-      if (cut === undefined) {
-        cut = cutPieces(mesh, source, wall, regions, ground, terrain, cuts);
-        if (ground.length === 0) this.#cuts.set(key, cut);
-        else this.#terrainCuts.set(mesh, cut);
-      }
+      const wall: ClippedPiece[] = [];
+      const ground: ClippedPiece[] = [];
       let at = 0;
-      for (const piece of kept) {
-        if (wall.includes(piece) || ground.includes(piece)) continue;
+      for (const piece of pieces) {
+        if (!keep(piece)) continue;
+        const local = this.#regions.forPiece(piece, cuts);
+        if (local) {
+          wall.push(this.#wall(piece, source, local));
+          continue;
+        }
+        if (terrain.length && isTerrain(piece)) {
+          ground.push(clipPiece(piece, source, terrain));
+          continue;
+        }
         recordFloor(piece, mesh, at, at + piece.count);
         for (let i = piece.start; i < piece.start + piece.count; i++) {
           array[at++] = source[i] as number;
         }
       }
+      const cut = this.#cut(mesh, wall, ground);
       const remnant = this.remnants.get(mesh) as Mesh;
       for (const { piece, whole, left } of cut.floors) {
         recordFloor(piece, mesh, at + whole[0], at + whole[1]);
@@ -238,7 +250,7 @@ export class LoadedModel {
       mesh.visible = at > 0;
       remnant.geometry = cut.remnant;
       remnant.visible = cut.remnant.getAttribute("position").count > 0;
-    });
+    }
     const ray = new Raycaster(new Vector3(), new Vector3(0, -1, 0), 0, 0.0002);
     return ({ at: [x, y, z], feature, onGround }) => {
       ray.ray.origin.set(x, z + 0.0001, -y);
@@ -258,11 +270,50 @@ export class LoadedModel {
     };
   }
 
+  /** A change to one wall need not clip the other walls sharing its material. */
+  #wall(piece: LoadedPiece, source: ArrayLike<number>, regions: WallRegion[]) {
+    const previous = this.#walls.get(piece);
+    if (
+      previous &&
+      previous.regions.length === regions.length &&
+      regions.every((region, i) => region.key === previous.regions[i]?.key)
+    )
+      return previous.result;
+    const result = clipPiece(piece, source, regions);
+    this.#walls.set(piece, { regions, result });
+    return result;
+  }
+
+  #cut(mesh: Mesh, wall: ClippedPiece[], ground: ClippedPiece[]): PieceCuts {
+    this.#terrainCuts.get(mesh)?.remnant.dispose();
+    this.#terrainCuts.delete(mesh);
+    if (ground.length) {
+      const cut = combine(mesh, [...wall, ...ground]);
+      this.#terrainCuts.set(mesh, cut);
+      return cut;
+    }
+    if (!wall.length) return this.#uncut.get(mesh) as PieceCuts;
+    const previous = this.#cuts.get(mesh);
+    if (
+      previous &&
+      previous.wall.length === wall.length &&
+      wall.every((part, i) => part === previous.wall[i])
+    )
+      return previous.cut;
+    previous?.cut.remnant.dispose();
+    const cut = combine(mesh, wall);
+    this.#cuts.set(mesh, { wall, cut });
+    return cut;
+  }
+
   /** Frees the geometries of what regions left of the triangles they cut. */
   dispose() {
-    for (const { remnant } of this.#cuts.values()) remnant.dispose();
+    for (const { cut } of this.#cuts.values()) cut.remnant.dispose();
+    for (const { remnant } of this.#uncut.values()) remnant.dispose();
     for (const { remnant } of this.#terrainCuts.values()) remnant.dispose();
     this.#cuts.clear();
+    this.#walls.clear();
+    this.#uncut.clear();
     this.#terrainCuts.clear();
   }
 
@@ -334,12 +385,96 @@ function isTerrain(piece: LoadedPiece): boolean {
   return piece.part === "ground" || piece.part === "earth";
 }
 
-function appliesTo(
-  region: Region,
+interface WallRegion extends PreparedRegion {
+  key: string;
+}
+
+interface ActiveRegion {
+  region: WallRegion;
+  pieces: LoadedPiece[];
+}
+
+/** Index the active regions by piece, retaining the clipping order at corners. */
+class WallRegions {
+  #key = "";
+  #active = new Map<string, ActiveRegion>();
+  #features = new Map<string, LoadedPiece[]>();
+  #byPiece = new Map<LoadedPiece, WallRegion[]>();
+  #named = new Map<LoadedPiece, WallRegion[]>();
+  #hasPlans = false;
+
+  set(regions: readonly Region[], pieces: LoadedPiece[]) {
+    const key = JSON.stringify(regions);
+    if (this.#key === key) return;
+    this.#key = key;
+    this.#byPiece.clear();
+    this.#named.clear();
+    this.#hasPlans = false;
+    const active = new Map<string, ActiveRegion>();
+    if (!this.#features.size) {
+      for (const piece of pieces) {
+        const group = this.#features.get(piece.feature) ?? [];
+        group.push(piece);
+        this.#features.set(piece.feature, group);
+      }
+    }
+    for (const spec of regions) {
+      const id = JSON.stringify(spec);
+      let entry = this.#active.get(id);
+      if (!entry) {
+        const region = { ...prepareRegion(spec), key: id };
+        const matches = spec.features
+          ? [...new Set(spec.features)].flatMap(
+              (feature) => this.#features.get(feature) ?? [],
+            )
+          : pieces.filter((p) => region.reaches(p));
+        entry = { region, pieces: matches };
+      }
+      active.set(id, entry);
+      if (!spec.features) this.#hasPlans = true;
+      for (const piece of entry.pieces) {
+        const all = this.#byPiece.get(piece) ?? [];
+        all.push(entry.region);
+        this.#byPiece.set(piece, all);
+        if (spec.features) {
+          const named = this.#named.get(piece) ?? [];
+          named.push(entry.region);
+          this.#named.set(piece, named);
+        }
+      }
+    }
+    this.#active = active;
+  }
+
+  forPiece(piece: LoadedPiece, cuts: (piece: LoadedPiece) => boolean) {
+    // Even when no plane reaches it, a picked piece goes after the uncut
+    // pieces in the index buffer, preserving the order of coincident faces.
+    if (this.#hasPlans && cuts(piece)) return this.#byPiece.get(piece) ?? [];
+    return this.#named.get(piece);
+  }
+}
+
+interface ClippedPiece {
+  piece: LoadedPiece;
+  whole: number[];
+  left: Remnant;
+}
+
+function clipPiece(
   piece: LoadedPiece,
-  cuts: (piece: LoadedPiece) => boolean,
-): boolean {
-  return region.features?.includes(piece.feature) ?? cuts(piece);
+  source: ArrayLike<number>,
+  regions: readonly PreparedRegion[],
+): ClippedPiece {
+  const left = new Remnant(piece.mesh);
+  const whole: number[] = [];
+  if (regions.some((region) => region.covers(piece)))
+    return { piece, whole, left };
+  for (let i = piece.start; i < piece.start + piece.count; i += 3) {
+    const corners = [source[i], source[i + 1], source[i + 2]] as number[];
+    if (regions.length === 0 || !left.cut(corners, regions))
+      whole.push(...corners);
+  }
+  return { piece, whole, left };
 }
 
 /** The triangles of some pieces of one mesh, as regions leave them. */
@@ -356,41 +491,23 @@ interface PieceCuts {
   }[];
 }
 
-/** Cuts the triangles of some pieces of one mesh by regions. */
-function cutPieces(
-  mesh: Mesh,
-  source: ArrayLike<number>,
-  pieces: readonly LoadedPiece[],
-  regions: readonly Region[],
-  terrain: readonly LoadedPiece[],
-  sightlines: readonly Region[],
-  cuts: (piece: LoadedPiece) => boolean,
-): PieceCuts {
+/** Assemble the clipped pieces in draw order and locate the floors within them. */
+function combine(mesh: Mesh, clips: readonly ClippedPiece[]): PieceCuts {
   const left = new Remnant(mesh);
   const whole: number[] = [];
   const floors: PieceCuts["floors"] = [];
-  for (const [picked, cut] of [
-    [pieces, regions],
-    [terrain, sightlines],
-  ] as const) {
-    for (const piece of picked) {
-      const start = whole.length;
-      const first = left.count;
-      const relevant =
-        cut === regions
-          ? cut.filter((region) => appliesTo(region, piece, cuts))
-          : cut;
-      for (let i = piece.start; i < piece.start + piece.count; i += 3) {
-        const corners = [source[i], source[i + 1], source[i + 2]] as number[];
-        if (!left.cut(corners, relevant)) whole.push(...corners);
-      }
-      if (isFloor(piece))
-        floors.push({
-          piece,
-          whole: [start, whole.length],
-          left: [first, left.count],
-        });
-    }
+  for (const clip of clips) {
+    const { piece } = clip;
+    const start = whole.length;
+    const first = left.count;
+    for (const corner of clip.whole) whole.push(corner);
+    left.append(clip.left);
+    if (isFloor(piece))
+      floors.push({
+        piece,
+        whole: [start, whole.length],
+        left: [first, left.count],
+      });
   }
   return { whole, remnant: left.geometry(), floors };
 }
@@ -408,11 +525,19 @@ class Remnant {
     this.#values = this.#names.map(() => []);
   }
 
+  append(other: Remnant) {
+    this.count += other.count;
+    other.#values.forEach((values, i) => {
+      const target = this.#values[i] as number[];
+      for (const value of values) target.push(value);
+    });
+  }
+
   /**
    * Cuts a triangle by the regions, keeping what is left outside them, and returns whether any
    * region reached it.
    */
-  cut(corners: number[], regions: readonly Region[]): boolean {
+  cut(corners: number[], regions: readonly PreparedRegion[]): boolean {
     const triangle = corners.map((corner) => this.#vertex(corner));
     const parts = outsideRegions(triangle, regions);
     if (parts.length === 1 && parts[0] === triangle) return false;
@@ -521,7 +646,7 @@ export class Cut {
   ) {
     const heightOf = typeof cut === "function" ? cut : () => cut;
     for (const [back, owner] of this.#backs) {
-      // A remnant's geometry is made anew each time the model is shown.
+      // A remnant can acquire a new geometry when the cut changes.
       back.geometry = (back.parent as Mesh).geometry;
       back.visible = heightOf(owner) !== undefined || open;
     }
@@ -531,6 +656,9 @@ export class Cut {
       this.#planes.set(owner, plane);
       // Clip away faces lying in the plane whole, despite rounding.
       if (height !== undefined) plane.constant = clipHeight(height);
+      if (height === undefined && material.clippingPlanes === null) continue;
+      if (height !== undefined && material.clippingPlanes?.[0] === plane)
+        continue;
       material.clippingPlanes = height === undefined ? null : [plane];
       material.needsUpdate = true;
     }
