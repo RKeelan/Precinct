@@ -1,0 +1,36 @@
+{
+  "$schema": "../schema/landmark-v1.json",
+  "version": 1,
+  "building": "public-baths.building.json",
+  "members": {
+    "shops": {
+      "region": [
+        [0, 0],
+        [36, 0],
+        [36, 6.17],
+        [0, 6.17]
+      ],
+      "floors": ["west-shop", "vestibule", "east-shop"]
+    },
+    "baths": {
+      "region": [
+        [0, 6.17],
+        [36, 6.17],
+        [36, 30],
+        [0, 30]
+      ],
+      "floors": [
+        "west-walk",
+        "east-walk",
+        "frigidarium",
+        "apodyterium",
+        "tepidarium",
+        "caldarium",
+        "furnace",
+        "second-hot",
+        "second-warm",
+        "second-changing"
+      ]
+    }
+  }
+}

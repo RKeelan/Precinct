@@ -1,6 +1,6 @@
 # Building format
 
-A building file describes a precinct: a plot and the buildings that stand on it. It holds positions, dimensions and the names of kinds, and no meshes, materials or colours. The file is JSON in UTF-8, and its name ends in `.building.json`. Its schema is [`schema/building-v1.json`](../../schema/building-v1.json), in JSON Schema draft 2020-12.
+A building file describes a precinct: a plot and the buildings that stand on it. It holds positions, dimensions and the names of kinds, and no meshes, materials or colours. The file is JSON in UTF-8, and its name ends in `.building.json`. Its schema is [`schema/building-v1.json`](../../schema/building-v1.json), in JSON Schema draft 2020-12. An object that has a member twice is an error.
 
 ## The file
 

@@ -10,6 +10,7 @@
 import type { Holder, Id, Wing } from "../model/types.ts";
 import { add, scale } from "../model/vector.ts";
 import type { PlanSpace } from "../walls/plan.ts";
+import type { Stretch } from "../walls/types.ts";
 import type { Layout } from "./layout.ts";
 import type { Placed } from "./opening-checks.ts";
 import { across, opposite, spacesAt } from "./spots.ts";
@@ -38,31 +39,51 @@ function sideSpaces(layout: Layout, p: Placed, outward: boolean): PlanSpace[] {
   return spacesAt(layout, add(p.centre, scale(direction, reach)), z);
 }
 
-/** Whether a space of the plot has a wall along the whole of its outline. */
-function walledRound(layout: Layout, space: PlanSpace): boolean {
+/**
+ * Whether a space of the plot has a wall along the whole of its outline, apart from the stretch
+ * `way`, where one is given.
+ */
+export function walledRound(
+  layout: Layout,
+  space: PlanSpace,
+  way?: Stretch,
+): boolean {
   return space.outline.every((_, edge) => {
     const stretches = layout.walls.stretches.filter((s) =>
       s.edges.some((e) => e.space === space.id && e.edge === edge),
     );
     return (
       stretches.length > 0 &&
-      stretches.every((s) => s.bands.some((b) => b.stands.is === "wall"))
+      stretches.every(
+        (s) => s === way || s.bands.some((b) => b.stands.is === "wall"),
+      )
     );
   });
 }
 
+/**
+ * The entrances of the precinct: those the plot holds or, where it holds none, those of its
+ * buildings that do not lead into a walled space of the plot.
+ */
+export function publicEntrances(layout: Layout, placed: Placed[]): Placed[] {
+  const entrances = placed.filter((p) => p.opening.entrance);
+  const ofPlot = entrances.filter((p) => p.holder.sort === "plot");
+  if (ofPlot.length > 0) return ofPlot;
+  return entrances.filter(
+    (p) =>
+      !sideSpaces(layout, p, true).some(
+        (s) => s.ofPlot && walledRound(layout, s),
+      ),
+  );
+}
+
 /** Reports wrong sides of buildings' entrances, and a precinct with no entrance. */
 export function checkEntrances(layout: Layout, placed: Placed[]): void {
-  let counted = false;
-  let plotHasOne = false;
   for (const p of placed) {
     const { opening } = p;
     if (!opening.entrance) continue;
     const building = buildingOf(p.holder);
-    if (building === undefined) {
-      plotHasOne = true;
-      continue;
-    }
+    if (building === undefined) continue;
     const ofBuilding = (s: PlanSpace) => buildingOf(s.holder) === building;
     const inward = sideSpaces(layout, p, false);
     const outward = sideSpaces(layout, p, true);
@@ -81,10 +102,8 @@ export function checkEntrances(layout: Layout, placed: Placed[]): void {
         `the entrance's outward side is a space of building "${building}"`,
       );
     }
-    if (!outward.some((s) => s.ofPlot && walledRound(layout, s)))
-      counted = true;
   }
-  if (!plotHasOne && !counted) {
+  if (publicEntrances(layout, placed).length === 0) {
     layout.report(layout.model.id, "/plot", "the precinct has no entrance");
   }
 }

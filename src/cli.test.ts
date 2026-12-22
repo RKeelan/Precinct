@@ -1,10 +1,19 @@
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { addressesOf, checkerFor, main } from "./cli.ts";
 import { formatFinding } from "./findings.ts";
+import { checkPlacement } from "./landmark/index.ts";
 import church from "../examples/parish-church.building.json";
 import testLook from "./test-fixtures/look.ts";
 
@@ -476,12 +485,20 @@ describe("precinct validate", () => {
     expect(code).toBe(1);
   });
 
-  test("exits 2 for a file name of neither format", async () => {
+  test("checks a landmark export request against the building file it names", async () => {
+    const { stdout, code } = await run(
+      "validate",
+      "examples/priory.landmark.json",
+    );
+    expect({ stdout, code }).toEqual({ stdout: "", code: 0 });
+  });
+
+  test("exits 2 for a file name of no format", async () => {
     const file = scratchFile("plain.json", "{}");
     const { stdout, stderr, code } = await run("validate", file);
     expect(stdout).toBe("");
     expect(stderr.trim()).toBe(
-      "The file name must end in .building.json or .scene.json",
+      "The file name must end in .building.json, .scene.json or .landmark.json",
     );
     expect(code).toBe(2);
   });
@@ -510,7 +527,7 @@ describe("precinct validate", () => {
     const { stderr, code } = await run(...args);
     expect(stderr.trim().split("\n")).toEqual([
       "Usage: precinct validate <file>",
-      "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>] [--exteriors]",
+      "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>] [--exteriors [--landmark <request>]]",
       "       precinct plan <file> --out <folder>",
       "       precinct serve <path>... [--host <address>] [--port <n>] [--look <module>] [--texture-size <pixels>]",
       "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>] [--texture-size <pixels>]",
@@ -557,7 +574,14 @@ describe("precinct build", () => {
       expect(await Bun.file(path).slice(0, 4).text()).toBe("glTF");
     }
     expect(stdout.match(/triangles, \d+ materials/g)).toHaveLength(2);
+    expect(stdout).toContain("No placement record");
+    expect(stdout).toContain('state "storeys"');
+    expect(stdout).toContain('state "serves"');
+    expect(existsSync(join(folder, "parish-church.placement.json"))).toBe(
+      false,
+    );
   });
+
   test("writes the selected look's material and caps its texture size", async () => {
     const folder = join(scratch, "custom-look");
     const { stdout, stderr, code } = await run(
@@ -746,6 +770,150 @@ describe("precinct build", () => {
   });
 });
 
+describe("precinct build --landmark", () => {
+  const name = "distribution-tank";
+  const example = join(root, "examples", `${name}.building.json`);
+
+  /** Builds a copy of the example's exteriors, with a request beside it where one is given. */
+  async function exportTank(request?: object) {
+    const folder = mkdtempSync(join(scratch, "landmark-"));
+    const building = join(folder, `${name}.building.json`);
+    copyFileSync(example, building);
+    const options: string[] = [];
+    if (request !== undefined) {
+      const path = join(folder, "request.landmark.json");
+      writeFileSync(
+        path,
+        JSON.stringify({
+          version: 1,
+          building: `${name}.building.json`,
+          ...request,
+        }),
+      );
+      options.push("--landmark", path);
+    }
+    const out = join(folder, "out");
+    const lines: string[] = [];
+    const errors: string[] = [];
+    const again = (...args: string[]) =>
+      main(
+        ["build", building, "--exteriors", "--out", out, ...args],
+        (line) => lines.push(line),
+        (line) => errors.push(line),
+      );
+    const code = await again(...options);
+    const files = () => (existsSync(out) ? readdirSync(out).sort() : []);
+    return { code, lines, errors, out, building, files, again };
+  }
+
+  const drawings = [`${name}.mid.glb`, `${name}.near.glb`];
+  const placement = `${name}.placement.json`;
+
+  test("writes the placement record beside the drawings", async () => {
+    const { code, errors, lines, out, files } = await exportTank({
+      members: { castellum: { storeys: 1 } },
+    });
+    expect({ code, errors }).toEqual({ code: 0, errors: [] });
+    expect(files()).toEqual([...drawings, placement]);
+    expect(lines).toContain(`Wrote ${join(out, placement)}`);
+    const record = await Bun.file(join(out, placement)).json();
+    expect(checkPlacement(record)).toEqual([]);
+    expect(Object.keys(record.members)).toEqual(["castellum"]);
+  });
+
+  test("writes the record without a request where nothing is open", async () => {
+    const { code, files } = await exportTank();
+    expect(code).toBe(0);
+    expect(files()).toEqual([...drawings, placement]);
+  });
+
+  test("removes a record that no longer belongs to the drawings", async () => {
+    const { building, out, lines, files, again } = await exportTank();
+    const file = await Bun.file(building).json();
+    // A second block, apart from the first, leaves the partition open.
+    file.buildings.castellum.masses.block = {
+      ...file.buildings.castellum.masses.drum,
+      outline: { rect: [11, 11, 0.5, 0.5] },
+    };
+    writeFileSync(building, JSON.stringify(file));
+    expect(await again()).toBe(0);
+    expect(files()).toEqual(drawings);
+    expect(lines).toContain(`Removed ${join(out, placement)}`);
+    expect(lines.join("\n")).toContain("the member stands in 2 separate parts");
+    expect(lines.join("\n")).toContain("Paths are in the request.");
+  });
+
+  test("says that no request settles a rule the building breaks", async () => {
+    const { building, files, lines, again } = await exportTank();
+    const file = await Bun.file(building).json();
+    // The far side of the plot is curved.
+    file.plot.outline = {
+      points: [
+        [0, 0],
+        [12, 0],
+        [12, 12, 2],
+        [0, 12],
+      ],
+    };
+    writeFileSync(building, JSON.stringify(file));
+    lines.length = 0;
+    expect(await again()).toBe(0);
+    expect(files()).toEqual(drawings);
+    expect(lines[0]).toBe(
+      "No placement record: the building breaks the following rules, whatever the request. Paths are in the record.",
+    );
+    expect(lines.join("\n")).not.toContain("--landmark");
+  });
+
+  test("leaves no file of an earlier build beside a new one when it cannot write", async () => {
+    const { out, errors, files, again } = await exportTank();
+    // A folder in the way of the drawing cannot be removed as a file.
+    rmSync(join(out, drawings[1] as string));
+    mkdirSync(join(out, drawings[1] as string));
+    expect(await again()).toBe(2);
+    expect(errors).toEqual([expect.stringMatching(/^Cannot write to /)]);
+    expect(files()).toEqual([drawings[1] as string]);
+    expect(errors[0]).not.toContain("\n");
+  });
+
+  test.each([
+    [
+      { members: { castellum: { storeys: 2 } } },
+      "/members/castellum/storeys: the usable floors are at 1 height, fewer than 2",
+    ],
+    [{ members: { castellum: { height: 6 } } }, "unknown member"],
+    [
+      { building: "other.building.json" },
+      '/building: "other.building.json" is not the building file being built',
+    ],
+  ])("writes nothing for the request %j", async (request, message) => {
+    const { code, lines, files } = await exportTank(request);
+    expect(code).toBe(1);
+    expect(lines.join("\n")).toContain(message);
+    expect(files()).toEqual([]);
+  });
+
+  test.each([
+    ["request.json", "The request's file name must end in .landmark.json"],
+    ["missing.landmark.json", "Cannot read "],
+  ])("exits 2 for the request file %s", async (path, message) => {
+    const { again, errors } = await exportTank();
+    expect(await again("--landmark", path)).toBe(2);
+    expect(errors.join()).toContain(message);
+  });
+
+  test("needs --exteriors", async () => {
+    const errors: string[] = [];
+    const code = await main(
+      ["build", example, "--out", scratch, "--landmark", "a.landmark.json"],
+      () => {},
+      (line) => errors.push(line),
+    );
+    expect(code).toBe(2);
+    expect(errors[0]).toStartWith("Usage: ");
+  });
+});
+
 describe("precinct plan", () => {
   test("writes a plan of each level, named for the file, the holder and the level", async () => {
     const folder = join(scratch, "plans");
@@ -826,7 +994,7 @@ describe("main", () => {
   test("returns 2 for a file name of neither format", async () => {
     const { err, code } = await runMain("validate", "plain.json");
     expect(err).toEqual([
-      "The file name must end in .building.json or .scene.json",
+      "The file name must end in .building.json, .scene.json or .landmark.json",
     ]);
     expect(code).toBe(2);
   });
@@ -917,7 +1085,7 @@ describe("main", () => {
     const { err, code } = await runMain("unknown");
     expect(err).toEqual([
       "Usage: precinct validate <file>",
-      "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>] [--exteriors]",
+      "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>] [--exteriors [--landmark <request>]]",
       "       precinct plan <file> --out <folder>",
       "       precinct serve <path>... [--host <address>] [--port <n>] [--look <module>] [--texture-size <pixels>]",
       "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>] [--texture-size <pixels>]",
@@ -1162,7 +1330,28 @@ describe("checkerFor", () => {
     ]);
   });
 
-  test("has no check for a file of neither format", () => {
+  test("checks a landmark export request against its building file", async () => {
+    const check = checkerFor(join(root, "examples", "a.landmark.json"));
+    const messages = async (request: object) =>
+      (await check?.(JSON.stringify({ version: 1, ...request })))?.map(
+        formatFinding,
+      );
+    const building = "distribution-tank.building.json";
+    expect(await messages({ building })).toEqual([]);
+    expect(
+      await messages({ building, members: { castellum: { datum: 1 } } }),
+    ).toEqual([
+      "/members/castellum/datum: floor zero is at 0 m, the lowest usable floor above the ground",
+    ]);
+    expect(await messages({ building: "x.building.json" })).toEqual([
+      '/building: cannot read the building file "x.building.json"',
+    ]);
+    expect(await messages({})).toEqual([
+      '/: missing required member "building"',
+    ]);
+  });
+
+  test("has no check for a file of no format", () => {
     expect(checkerFor("a.json")).toBeUndefined();
   });
 });

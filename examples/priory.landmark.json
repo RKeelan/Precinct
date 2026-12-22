@@ -1,0 +1,82 @@
+{
+  "$schema": "../schema/landmark-v1.json",
+  "version": 1,
+  "building": "priory.building.json",
+  "members": {
+    "monastery": {
+      "region": [
+        [18, 37.6],
+        [25.4, 37.6],
+        [28.22, 34.78],
+        [36.78, 34.78],
+        [39.6, 37.6],
+        [39.6, 31.6],
+        [59, 31.6],
+        [59, 55],
+        [18, 55]
+      ],
+      "floors": [
+        "nave",
+        "crossing",
+        "north-transept",
+        "south-transept",
+        "choir",
+        "north-walk"
+      ]
+    },
+    "west": {
+      "region": [
+        [18, 23.4],
+        [25.4, 23.4],
+        [28.22, 26.22],
+        [28.22, 34.78],
+        [25.4, 37.6],
+        [18, 37.6]
+      ],
+      "floors": ["cellar", "priors-chamber", "west-walk"],
+      "storeys": 2
+    },
+    "east": {
+      "region": [
+        [39.6, 14],
+        [50, 14],
+        [50, 31.6],
+        [39.6, 31.6],
+        [39.6, 37.6],
+        [36.78, 34.78],
+        [36.78, 26.22],
+        [39.6, 23.4]
+      ],
+      "floors": [
+        "night-stair",
+        "chapter-house",
+        "warming-room",
+        "dormitory",
+        "east-walk"
+      ],
+      "storeys": 2
+    },
+    "south": {
+      "region": [
+        [18, 14],
+        [39.6, 14],
+        [39.6, 23.4],
+        [36.78, 26.22],
+        [28.22, 26.22],
+        [25.4, 23.4],
+        [18, 23.4]
+      ],
+      "floors": ["refectory", "kitchen", "south-walk"]
+    },
+    "gatehouse": {
+      "floors": ["porter", "lodge", "gate-chamber"],
+      "storeys": 2
+    }
+  },
+  "thresholds": {
+    "gate-passage": {
+      "edge": 3,
+      "serves": ["monastery", "west", "east", "south", "gatehouse"]
+    }
+  }
+}

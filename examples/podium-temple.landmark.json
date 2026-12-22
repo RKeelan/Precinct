@@ -1,0 +1,11 @@
+{
+  "$schema": "../schema/landmark-v1.json",
+  "version": 1,
+  "building": "podium-temple.building.json",
+  "members": {
+    "temple": {
+      "floors": ["porch", "cella", "vault"],
+      "storeys": 2
+    }
+  }
+}

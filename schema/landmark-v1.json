@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/RKeelan/Precinct/main/schema/landmark-v1.json",
+  "title": "Precinct landmark export request, version 1",
+  "description": "The assignments a landmark's placement record needs and a building file's geometry does not express. See docs/specs/landmark.md.",
+  "type": "object",
+  "required": ["version", "building"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "building": {
+      "description": "The path of the building file, relative to the request's folder, with / between its parts.",
+      "type": "string",
+      "pattern": "^[^/\\\\:][^\\\\:]*\\.building\\.json$"
+    },
+    "members": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": { "$ref": "#/$defs/member" }
+    },
+    "thresholds": {
+      "description": "The members each public entrance serves, by the identifier of its opening, or of the space whose edge an unfilled passage crosses.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": { "$ref": "#/$defs/threshold" }
+    },
+    "crossing": { "$ref": "#/$defs/crossing" }
+  },
+  "$defs": {
+    "id": {
+      "description": "An identifier: lower-case kebab-case, and not the word open.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "not": { "const": "open" }
+    },
+    "point": {
+      "description": "A plan position in the plot's frame, [x, y].",
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "position": {
+      "description": "A position in the plot's frame, [x, y, z].",
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "member": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "region": {
+          "description": "A polygon that holds the member's part of the occupied plan and none of another member's.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/point" },
+          "minItems": 3
+        },
+        "floors": {
+          "description": "The spaces whose floors are usable.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/id" },
+          "uniqueItems": true
+        },
+        "datum": {
+          "description": "The height of the member's floor zero above the plot's ground.",
+          "type": "number"
+        },
+        "storeys": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "threshold": {
+      "type": "object",
+      "required": ["serves"],
+      "additionalProperties": false,
+      "properties": {
+        "serves": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/id" },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "edge": {
+          "description": "For an unfilled passage, the edge of the space it crosses.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "at": {
+          "description": "For an unfilled passage, the distance of its middle from the start of the edge. The default is the middle of the edge.",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "dependentRequired": { "at": ["edge"] }
+    },
+    "crossing": {
+      "type": "object",
+      "required": ["anchors", "width"],
+      "additionalProperties": false,
+      "properties": {
+        "anchors": {
+          "description": "The middle of the deck at each abutment.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/position" },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "out": {
+          "description": "The direction of the approach at each anchor, away from the bridge. The default is along the line between the anchors.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/point" },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "width": {
+          "description": "The usable width of the deck.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    }
+  }
+}

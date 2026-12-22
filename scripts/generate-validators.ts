@@ -1,6 +1,6 @@
 /**
  * Writes `src/format/validators.generated.js` and its declarations: the validators for the
- * building and scene schemas, as ES module code that Ajv generates ahead of time, so that the
+ * building, scene and landmark schemas, as ES module code that Ajv generates ahead of time, so that the
  * library compiles no code at run time.
  *
  * For each schema the module has the validator for a whole file and a validator for each branch
@@ -29,6 +29,7 @@ interface Source {
 const sources: Source[] = [
   { name: "building", file: "schema/building-v1.json" },
   { name: "scene", file: "schema/scene-v1.json" },
+  { name: "landmark", file: "schema/landmark-v1.json" },
 ];
 
 /** Keywords whose value maps names to subschemas, so that its members are not keywords. */

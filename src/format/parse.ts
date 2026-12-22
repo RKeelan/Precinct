@@ -1,5 +1,5 @@
 /**
- * Parsing of building and scene files against their JSON Schemas, with Ajv's errors turned into
+ * Parsing of building, scene and landmark files against their JSON Schemas, with Ajv's errors turned into
  * findings a person can act on. The validators are generated from the schemas ahead of time, by
  * `scripts/generate-validators.ts`.
  */
@@ -9,14 +9,18 @@ import {
   type ParseError,
   parse as parseJsonc,
   printParseErrorCode,
+  visit,
 } from "jsonc-parser";
 import buildingSchema from "../../schema/building-v1.json" with { type: "json" };
+import landmarkSchema from "../../schema/landmark-v1.json" with { type: "json" };
 import sceneSchema from "../../schema/scene-v1.json" with { type: "json" };
 import type { Finding } from "../findings.ts";
 import type { BuildingFile } from "./building.ts";
+import type { LandmarkFile } from "./landmark.ts";
 import type { SceneFile } from "./scene.ts";
 import {
   building as buildingValidators,
+  landmark as landmarkValidators,
   scene as sceneValidators,
   type Validators,
 } from "./validators.generated.js";
@@ -33,6 +37,11 @@ export function parseBuilding(input: unknown): ParseResult<BuildingFile> {
 /** Parses a scene file. A string is read as JSON text; anything else as the parsed value. */
 export function parseScene(input: unknown): ParseResult<SceneFile> {
   return parse(scene, input);
+}
+
+/** Parses a landmark export request. A string is read as JSON text; anything else as the parsed value. */
+export function parseLandmark(input: unknown): ParseResult<LandmarkFile> {
+  return parse(landmark, input);
 }
 
 interface Format<T> {
@@ -94,6 +103,11 @@ const scene = format<SceneFile>(sceneSchema, sceneValidators, [
   "cameras",
 ]);
 
+const landmark = format<LandmarkFile>(landmarkSchema, landmarkValidators, [
+  "members",
+  "thresholds",
+]);
+
 /** The validator for the subschema at `pointer`, used to explain the errors of a choice. */
 function branchValidator<T>(fmt: Format<T>, pointer: string): ValidateFunction {
   const validate = fmt.branches[pointer];
@@ -111,6 +125,21 @@ function parse<T>(fmt: Format<T>, input: unknown): ParseResult<T> {
       return {
         ok: false,
         findings: [{ category: "schema", message: invalidJson(text) }],
+      };
+    }
+    const repeated = repeatedMembers(text);
+    if (repeated.length > 0) {
+      return {
+        ok: false,
+        findings: repeated.map((path) => {
+          const feature = featureOf(fmt, path);
+          return {
+            category: "schema",
+            message: "repeated member",
+            ...(feature === undefined ? {} : { feature }),
+            path,
+          };
+        }),
       };
     }
   }
@@ -162,6 +191,32 @@ function invalidJson(text: string): string {
   const reason =
     syntaxMessages[printParseErrorCode(first.error)] ?? "invalid syntax";
   return `Invalid JSON at line ${line}, column ${column}: ${reason}`;
+}
+
+/**
+ * The place of each member that an object of valid JSON has more than once. `JSON.parse` keeps only
+ * the last.
+ */
+function repeatedMembers(text: string): string[] {
+  const repeated = new Set<string>();
+  const objects: Set<string>[] = [];
+  visit(text, {
+    onObjectBegin: () => {
+      objects.push(new Set());
+    },
+    onObjectEnd: () => {
+      objects.pop();
+    },
+    onObjectProperty: (key, _offset, _length, _line, _column, path) => {
+      const keys = objects.at(-1);
+      if (keys?.has(key))
+        repeated.add(
+          [...path(), key].map((s) => `/${escapeSegment(String(s))}`).join(""),
+        );
+      keys?.add(key);
+    },
+  });
+  return [...repeated];
 }
 
 interface Problem {
