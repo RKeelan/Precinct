@@ -27,18 +27,65 @@ export type Region = {
 
 type Side = (vertex: Vertex) => number;
 
+/** Extents in the plot's frame. */
+export interface Bounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  bottom: number;
+  top: number;
+}
+
+export function emptyBounds(): Bounds {
+  return {
+    minX: Infinity,
+    maxX: -Infinity,
+    minY: Infinity,
+    maxY: -Infinity,
+    bottom: Infinity,
+    top: -Infinity,
+  };
+}
+
+export function extendBounds(box: Bounds, x: number, y: number, z: number) {
+  box.minX = Math.min(box.minX, x);
+  box.maxX = Math.max(box.maxX, x);
+  box.minY = Math.min(box.minY, y);
+  box.maxY = Math.max(box.maxY, y);
+  box.bottom = Math.min(box.bottom, z);
+  box.top = Math.max(box.top, z);
+}
+
+export interface PreparedRegion {
+  sides: readonly Side[];
+  /** Can any part of the box reach the region? */
+  reaches: (bounds: Bounds) => boolean;
+  /** A height-only region can remove an entire feature without clipping its faces. */
+  covers: (bounds: Bounds) => boolean;
+}
+
 /**
  * The parts of a convex polygon that lie outside every region, each a convex polygon. A polygon
  * that no region reaches is returned itself, alone in the list.
  */
 export function outsideRegions(
   polygon: Vertex[],
-  regions: readonly Region[],
+  regions: readonly PreparedRegion[],
 ): Vertex[][] {
   let parts = [polygon];
+  // Long walls can reach many regions. Test the triangle once against
+  // each plane before testing its individual fragments.
+  const bounds = regions.length > 1 ? emptyBounds() : undefined;
+  if (bounds) for (const { point } of polygon) extendBounds(bounds, ...point);
   for (const region of regions) {
-    const sides = sidesOf(region);
-    parts = parts.flatMap((part) => outside(part, sides));
+    if (!parts.length) break;
+    if (bounds && !region.reaches(bounds)) continue;
+    const { sides } = region;
+    parts =
+      parts.length === 1
+        ? outside(parts[0] as Vertex[], sides)
+        : parts.flatMap((part) => outside(part, sides));
   }
   return parts;
 }
@@ -60,14 +107,16 @@ function outside(polygon: Vertex[], sides: readonly Side[]): Vertex[][] {
   return parts;
 }
 
-/** For each face of a region, a function that is positive on the region's side of it. */
-function sidesOf(region: Region): Side[] {
+/** Prepare the half-planes once for all triangles cut by this region. */
+export function prepareRegion(region: Region): PreparedRegion {
   const { plan, base, top, sweep } = region;
   const [dx, dy, up] = sweep ?? [0, 0, 1];
+  const edges: { x: number; y: number; u: number; v: number }[] = [];
   const sides: Side[] = plan.map((a, i) => {
     const b = plan[(i + 1) % plan.length] as readonly [number, number];
     const u = b[0] - a[0];
     const v = b[1] - a[1];
+    edges.push({ x: a[0], y: a[1], u, v });
     const drift = u * dy - v * dx;
     // At height z, the outline is expanded by the segment from zero to
     // (z - base) * (dx, dy) / up. Only the leading edges move.
@@ -89,7 +138,30 @@ function sidesOf(region: Region): Side[] {
   }
   if (base !== undefined) sides.push((v) => v.point[2] - base);
   if (top !== undefined) sides.push((v) => top - v.point[2]);
-  return sides;
+  return {
+    sides,
+    covers(box) {
+      return (
+        !sweep &&
+        plan.length === 0 &&
+        (base === undefined || box.bottom > base) &&
+        (top === undefined || box.top < top)
+      );
+    },
+    reaches(box) {
+      if (base !== undefined && box.top < base) return false;
+      if (top !== undefined && box.bottom > top) return false;
+      if (sweep) return true;
+      // Reject only on a clipping plane the polygon test itself uses. A
+      // disjoint plan box alone can still leave a diagonal face subdivided.
+      for (const { x, y, u, v } of edges) {
+        const farX = v > 0 ? box.minX : box.maxX;
+        const farY = u > 0 ? box.maxY : box.minY;
+        if (u * (farY - y) - v * (farX - x) < -1e-8) return false;
+      }
+      return true;
+    },
+  };
 }
 
 /** A convex polygon split by a plane, into the part where `side` is not negative and the rest. */
