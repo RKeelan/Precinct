@@ -1,7 +1,18 @@
 export { type Finding, formatFinding, isError } from "./findings.ts";
 export { checkBuilding } from "./check.ts";
 export type * from "./format/building.ts";
-export { type ParseResult, parseBuilding, parseScene } from "./format/parse.ts";
+export type {
+  CrossingRequest,
+  LandmarkFile,
+  MemberRequest,
+  ThresholdRequest,
+} from "./format/landmark.ts";
+export {
+  type ParseResult,
+  parseBuilding,
+  parseLandmark,
+  parseScene,
+} from "./format/parse.ts";
 export type * from "./format/scene.ts";
 export { encodePng, type GltfOptions, writeGltf } from "./gltf/index.ts";
 export type * from "./look.ts";
@@ -10,6 +21,7 @@ export * as bodies from "./bodies/index.ts";
 export { default as plainLook } from "./looks/plain/index.ts";
 export * as model from "./model/index.ts";
 export { type ResolveResult, resolve } from "./model/resolve.ts";
+export * from "./landmark/index.ts";
 export { buildExteriors } from "./layout/exterior.ts";
 export { build, buildLayout, formatMissingKind } from "./layout/build.ts";
 export { layOut, type Unbuilt, UnbuiltError } from "./layout/index.ts";

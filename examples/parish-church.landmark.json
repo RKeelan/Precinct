@@ -1,0 +1,13 @@
+{
+  "$schema": "../schema/landmark-v1.json",
+  "version": 1,
+  "building": "parish-church.building.json",
+  "members": {
+    "church": {
+      "floors": ["nave", "choir", "north-aisle", "south-aisle", "sacristy"]
+    }
+  },
+  "thresholds": {
+    "churchyard-gate": { "serves": ["church"] }
+  }
+}

@@ -1,27 +1,33 @@
 #!/usr/bin/env bun
 /** The `precinct` command. */
 
-import { mkdirSync, statSync } from "node:fs";
+import { mkdirSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 import { checkBuilding } from "./check.ts";
 import { type Finding, formatFinding, isError } from "./findings.ts";
-import { parseBuilding, parseScene } from "./format/parse.ts";
+import type { LandmarkFile } from "./format/landmark.ts";
+import { parseBuilding, parseLandmark, parseScene } from "./format/parse.ts";
 import { isTextureSize, MAX_TEXTURE_SIZE, writeGltf } from "./gltf/write.ts";
 import type { BuildingModel } from "./model/types.ts";
 import { drawPlans } from "./plan/index.ts";
 import { build, formatMissingKind } from "./layout/build.ts";
 import { buildExteriors } from "./layout/exterior.ts";
 import { UnbuiltError } from "./layout/index.ts";
-import type { Look } from "./look.ts";
+import {
+  checkAssignments,
+  type LandmarkAssignments,
+  placementRecord,
+} from "./landmark/index.ts";
+import type { ExteriorPair, Look } from "./look.ts";
 import plain from "./looks/plain/index.ts";
 import { resolve } from "./model/resolve.ts";
 import * as scene from "./scene/index.ts";
 
 const usage = [
   "Usage: precinct validate <file>",
-  "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>] [--exteriors]",
+  "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>] [--exteriors [--landmark <request>]]",
   "       precinct plan <file> --out <folder>",
   "       precinct serve <path>... [--host <address>] [--port <n>] [--look <module>] [--texture-size <pixels>]",
   "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>] [--texture-size <pixels>]",
@@ -42,15 +48,7 @@ export async function main(
     if (options !== undefined) {
       const look = await loadLook(options.look, err);
       if (look === null) return 1;
-      return buildFile(
-        file,
-        options.out,
-        look ?? plain,
-        options.textureSize,
-        options.exteriors,
-        out,
-        err,
-      );
+      return buildFile(file, { ...options, look: look ?? plain }, out, err);
     }
   }
   if (command === "plan" && file !== undefined) {
@@ -73,7 +71,9 @@ export async function main(
   }
   const check = checkerFor(file);
   if (check === undefined) {
-    err("The file name must end in .building.json or .scene.json");
+    err(
+      "The file name must end in .building.json, .scene.json or .landmark.json",
+    );
     return 2;
   }
   let text: string;
@@ -90,15 +90,23 @@ export async function main(
   return findings.some(isError) ? 1 : 0;
 }
 
+interface BuildOptions<L> {
+  out: string;
+  look: L;
+  textureSize?: number;
+  exteriors: boolean;
+  /** The path of the landmark export request. */
+  landmark?: string;
+}
+
 function buildOptions(
   args: string[],
-):
-  | { out: string; look?: string; textureSize?: number; exteriors: boolean }
-  | undefined {
+): BuildOptions<string | undefined> | undefined {
   let exteriors = false;
   let out: string | undefined;
   let look: string | undefined;
   let textureSize: number | undefined;
+  let landmark: string | undefined;
   for (let i = 0; i < args.length;) {
     const flag = args[i++];
     if (flag === "--exteriors" && !exteriors) {
@@ -109,6 +117,7 @@ function buildOptions(
     if (!value || value.startsWith("--")) return undefined;
     if (flag === "--out" && out === undefined) out = value;
     else if (flag === "--look" && look === undefined) look = value;
+    else if (flag === "--landmark" && landmark === undefined) landmark = value;
     else if (
       flag === "--texture-size" &&
       textureSize === undefined &&
@@ -117,7 +126,9 @@ function buildOptions(
       textureSize = Number(value);
     else return undefined;
   }
-  return out === undefined ? undefined : { out, look, textureSize, exteriors };
+  if (out === undefined || (landmark !== undefined && !exteriors))
+    return undefined;
+  return { out, look, textureSize, exteriors, landmark };
 }
 
 function validTextureSize(value: string): boolean {
@@ -230,69 +241,199 @@ async function readModel(
 }
 
 /**
- * Builds a building file with a look at full detail and writes it to `folder` as a binary
- * glTF file named for the building file. Returns 1, with the findings or what is not built, when
- * the file cannot be built.
+ * Builds a building file with a look at full detail and writes it to the output folder as a binary
+ * glTF file named for the building file, or, for exteriors, as the files of a landmark. Returns 1,
+ * with the findings or what is not built, when the file cannot be built.
  */
 async function buildFile(
   file: string,
-  folder: string,
-  look: Look,
-  textureSize: number | undefined,
-  exteriors: boolean,
+  options: BuildOptions<Look>,
   out: (line: string) => void,
   err: (line: string) => void,
 ): Promise<number> {
   const building = await readModel(file, out, err);
   if (typeof building === "number") return building;
-  const ensureFolder = () => {
-    if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory())
-      mkdirSync(resolvePath(folder), { recursive: true });
-  };
-  let bytes: Uint8Array;
+  const { look, textureSize } = options;
+  const name = basename(file, ".building.json");
+  let request: LandmarkFile | undefined;
+  if (options.landmark !== undefined) {
+    const read = await readLandmark(options.landmark, file, out, err);
+    if (typeof read === "number") return read;
+    request = read;
+  }
+  let outputs: Output[];
   try {
-    if (exteriors) {
-      const pair = buildExteriors(building, look);
-      const assets = [];
-      for (const level of ["near", "mid"] as const) {
-        const drawing = pair[level];
-        const path = join(
-          folder,
-          `${basename(file, ".building.json")}.${level}.glb`,
-        );
-        const count = drawing.pieces.reduce((n, p) => n + p.count / 3, 0);
-        assets.push({
-          path,
-          count,
-          materials: Object.keys(drawing.buffers).length,
-          bytes: await writeGltf(drawing, { textureSize }),
-        });
-      }
-      ensureFolder();
-      for (const asset of assets) {
-        await Bun.write(asset.path, asset.bytes);
-        out(
-          `Wrote ${asset.path} (${asset.count} triangles, ${asset.materials} materials)`,
-        );
-      }
-      return 0;
+    if (options.exteriors) {
+      const made = await landmarkOutputs(
+        name,
+        building,
+        buildExteriors(building, look),
+        request,
+        { ...options, out },
+      );
+      if (made === undefined) return 1;
+      outputs = made;
+    } else {
+      const model = build(building, look, "full");
+      for (const missing of model.missing) out(formatMissingKind(missing));
+      outputs = [
+        { name: `${name}.glb`, data: await writeGltf(model, { textureSize }) },
+      ];
     }
-    const model = build(building, look, "full");
-    for (const missing of model.missing) {
-      out(formatMissingKind(missing));
-    }
-    bytes = await writeGltf(model, { textureSize });
   } catch (error) {
     if (!(error instanceof UnbuiltError || error instanceof RangeError))
       throw error;
     err(error.message);
     return 1;
   }
-  const path = join(folder, `${basename(file, ".building.json")}.glb`);
-  ensureFolder();
-  await Bun.write(path, bytes);
-  out(`Wrote ${path}`);
+  try {
+    await writeOutputs(options.out, outputs, out);
+  } catch (error) {
+    err(
+      `Cannot write to ${options.out}: ${error instanceof Error ? error.message : error}`,
+    );
+    return 2;
+  }
   return 0;
+}
+
+/**
+ * Writes the files of one build. Each is written in full under a temporary name first, and the
+ * files an earlier build left are removed, the last first, before any new one takes its name. So a
+ * failure never leaves files of two builds together.
+ */
+async function writeOutputs(
+  folder: string,
+  outputs: Output[],
+  out: (line: string) => void,
+): Promise<void> {
+  if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory())
+    mkdirSync(resolvePath(folder), { recursive: true });
+  const files = outputs.map((output) => {
+    const path = join(folder, output.name);
+    return { ...output, path, draft: `${path}.tmp` };
+  });
+  try {
+    for (const { data, draft } of files)
+      if (data !== undefined) await Bun.write(draft, data);
+    const removed: string[] = [];
+    for (const { path, data } of files.toReversed()) {
+      if (statSync(path, { throwIfNoEntry: false }) === undefined) continue;
+      rmSync(path);
+      if (data === undefined) removed.push(path);
+    }
+    for (const { path, data, draft, note } of files) {
+      if (data === undefined) continue;
+      renameSync(draft, path);
+      out(`Wrote ${path}${note === undefined ? "" : ` (${note})`}`);
+    }
+    for (const path of removed) out(`Removed ${path}`);
+  } finally {
+    for (const { draft } of files) rmSync(draft, { force: true });
+  }
+}
+
+/** A file of the output folder. One without data is removed if an earlier build left it there. */
+interface Output {
+  name: string;
+  data?: string | Uint8Array;
+  /** What the file holds, for the report. */
+  note?: string;
+}
+
+/**
+ * The files of a landmark: its two exterior drawings and their placement record. Where a request is
+ * given and the record cannot be made, prints why and returns undefined. Without a request, prints
+ * what one must state and leaves the record out.
+ */
+async function landmarkOutputs(
+  name: string,
+  building: BuildingModel,
+  pair: ExteriorPair,
+  request: LandmarkAssignments | undefined,
+  options: { textureSize?: number; out: (line: string) => void },
+): Promise<Output[] | undefined> {
+  const { textureSize, out } = options;
+  const placement = placementRecord(building, pair, request);
+  if (!placement.ok) {
+    if (placement.about === "record")
+      out(
+        "No placement record: the building breaks the following rules, whatever the request. Paths are in the record.",
+      );
+    else if (request === undefined)
+      out(
+        `No placement record: use --landmark <request> with a ${name}.landmark.json that settles the following. Paths are in the request.`,
+      );
+    else
+      out("The request does not match the building. Paths are in the request.");
+    for (const finding of placement.findings) out(formatFinding(finding));
+    if (request !== undefined) return undefined;
+  }
+  const outputs: Output[] = [];
+  for (const level of ["near", "mid"] as const) {
+    const drawing = pair[level];
+    const triangles = drawing.pieces.reduce((n, p) => n + p.count / 3, 0);
+    const materials = Object.keys(drawing.buffers).length;
+    outputs.push({
+      name: `${name}.${level}.glb`,
+      data: await writeGltf(drawing, { textureSize }),
+      note: `${triangles} triangles, ${materials} materials`,
+    });
+  }
+  const record: Output = { name: `${name}.placement.json` };
+  if (placement.ok)
+    record.data = `${JSON.stringify(placement.record, null, 2)}\n`;
+  return [...outputs, record];
+}
+
+/**
+ * Reads the landmark export request for a building file, or prints why it cannot be used and
+ * returns the exit code.
+ */
+async function readLandmark(
+  path: string,
+  buildingFile: string,
+  out: (line: string) => void,
+  err: (line: string) => void,
+): Promise<LandmarkFile | number> {
+  if (!path.endsWith(".landmark.json")) {
+    err("The request's file name must end in .landmark.json");
+    return 2;
+  }
+  let text: string;
+  try {
+    text = await Bun.file(path).text();
+  } catch (error) {
+    err(
+      `Cannot read ${path}: ${error instanceof Error ? error.message : error}`,
+    );
+    return 2;
+  }
+  const parsed = parseLandmark(text);
+  if (!parsed.ok) {
+    for (const finding of parsed.findings) out(formatFinding(finding));
+    return 1;
+  }
+  const { building } = parsed.file;
+  if (!isSameFile(join(dirname(path), building), buildingFile)) {
+    out(
+      formatFinding({
+        category: "consistency",
+        path: "/building",
+        message: `"${building}" is not the building file being built`,
+      }),
+    );
+    return 1;
+  }
+  return parsed.file;
+}
+
+function isSameFile(a: string, b: string): boolean {
+  try {
+    return realpathSync.native(a) === realpathSync.native(b);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -563,8 +704,9 @@ export function addressesOf(
 }
 
 /**
- * The check for a file, chosen by the end of its name: a building file, or a scene file, which is
- * checked against the building file it names, read from the folder that holds the scene file.
+ * The check for a file, chosen by the end of its name: a building file, or a scene file or landmark
+ * export request, which is checked against the building file it names, read from the folder that
+ * holds it.
  */
 export function checkerFor(
   path: string,
@@ -576,26 +718,42 @@ export function checkerFor(
     return async (text) => {
       const parsed = parseScene(text);
       if (!parsed.ok) return parsed.findings;
-      const { building } = parsed.file;
-      let buildingText: string;
-      try {
-        buildingText = await Bun.file(join(dirname(path), building)).text();
-      } catch {
-        return scene.resolveScene(parsed.file, scene.unreadBuilding(building))
-          .findings;
-      }
-      const model = checkBuilding(buildingText).some(isError)
-        ? undefined
-        : parseBuilding(buildingText);
-      return scene.resolveScene(
-        parsed.file,
-        model?.ok
-          ? resolve(model.file).building
-          : scene.faultyBuilding(building),
-      ).findings;
+      const building = await namedBuilding(path, parsed.file.building);
+      return scene.resolveScene(parsed.file, building).findings;
+    };
+  }
+  if (path.endsWith(".landmark.json")) {
+    return async (text) => {
+      const parsed = parseLandmark(text);
+      if (!parsed.ok) return parsed.findings;
+      const building = await namedBuilding(path, parsed.file.building);
+      if (typeof building !== "string")
+        return checkAssignments(building, parsed.file);
+      return [
+        { category: "consistency", message: building, path: "/building" },
+      ];
     };
   }
   return undefined;
+}
+
+/** The model of the building file that the file at `path` names, or why there is none. */
+async function namedBuilding(
+  path: string,
+  building: string,
+): Promise<BuildingModel | string> {
+  let text: string;
+  try {
+    text = await Bun.file(join(dirname(path), building)).text();
+  } catch {
+    return scene.unreadBuilding(building);
+  }
+  const parsed = checkBuilding(text).some(isError)
+    ? undefined
+    : parseBuilding(text);
+  return parsed?.ok
+    ? resolve(parsed.file).building
+    : scene.faultyBuilding(building);
 }
 
 if (import.meta.main) {

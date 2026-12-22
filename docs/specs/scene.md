@@ -1,6 +1,6 @@
 # Scene format
 
-A scene file places figures and saved cameras in the precinct that a building file describes, and may set the time of day. It refers to its building file and changes nothing in it. The file is JSON in UTF-8, and its name ends in `.scene.json`. Its schema is [`schema/scene-v1.json`](../../schema/scene-v1.json), in JSON Schema draft 2020-12.
+A scene file places figures and saved cameras in the precinct that a building file describes, and may set the time of day. It refers to its building file and changes nothing in it. The file is JSON in UTF-8, and its name ends in `.scene.json`. Its schema is [`schema/scene-v1.json`](../../schema/scene-v1.json), in JSON Schema draft 2020-12. An object that has a member twice is an error.
 
 ## The file
 

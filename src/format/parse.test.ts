@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import house from "../../examples/house.building.json";
 import church from "../../examples/parish-church.building.json";
 import type { Finding } from "../findings.ts";
-import { parseBuilding, parseScene } from "./parse.ts";
+import { parseBuilding, parseLandmark, parseScene } from "./parse.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: the tests edit copies of the examples freely.
 type Editable = any;
@@ -547,5 +547,149 @@ describe("parseScene", () => {
       "/building: must be a relative path with / between its parts, ending in .building.json",
       "/light/time: must be a time of day, HH:MM on a 24-hour clock",
     ]);
+  });
+});
+
+describe("parseLandmark", () => {
+  const request = { version: 1, building: "abbey.building.json" };
+
+  test("reads every member of a request", () => {
+    const file = {
+      ...request,
+      members: {
+        west: {
+          region: [
+            [0, 0],
+            [4, 0],
+            [4, 4],
+          ],
+          floors: ["hall"],
+          datum: -0.2,
+          storeys: 2,
+        },
+      },
+      thresholds: { gate: { serves: ["west"], edge: 3, at: 1.5 } },
+      crossing: {
+        anchors: [
+          [0, 0, 0],
+          [4, 0, 0],
+        ],
+        out: [
+          [-1, 0],
+          [1, 0],
+        ],
+        width: 2,
+      },
+    };
+    expect(parseLandmark(JSON.stringify(file))).toEqual({
+      ok: true,
+      file: file as never,
+    });
+  });
+
+  test.each([
+    [{ version: 1 }, "", 'missing required member "building"', undefined],
+    [
+      { ...request, building: "/abbey.building.json" },
+      "/building",
+      "must be a relative path with / between its parts, ending in .building.json",
+      undefined,
+    ],
+    [
+      { ...request, members: { West: {} } },
+      "/members/West",
+      'must be an identifier: lower-case kebab-case, and not the word "open"',
+      "West",
+    ],
+    [
+      { ...request, members: { west: { storeys: 0 } } },
+      "/members/west/storeys",
+      "must be at least 1",
+      "west",
+    ],
+    [
+      { ...request, thresholds: { gate: { serves: [] } } },
+      "/thresholds/gate/serves",
+      "must have at least 1 item",
+      "gate",
+    ],
+    [
+      { ...request, thresholds: { gate: { serves: ["a"], at: 1 } } },
+      "/thresholds/gate",
+      'missing member "edge", which "at" needs',
+      "gate",
+    ],
+    [
+      { ...request, crossing: { anchors: [[0, 0, 0]], width: 1 } },
+      "/crossing/anchors",
+      "must have at least 2 items",
+      undefined,
+    ],
+  ])("finds what is wrong with %j", (file, path, message, feature) => {
+    const result = parseLandmark(file);
+    if (result.ok) throw new Error("expected findings");
+    expect(result.findings).toEqual([
+      {
+        category: "schema",
+        path,
+        message,
+        ...(feature === undefined ? {} : { feature }),
+      },
+    ]);
+  });
+});
+
+describe("a repeated member", () => {
+  const twice = (path: string) => ({
+    category: "schema",
+    path,
+    message: "repeated member",
+  });
+
+  test.each([
+    [
+      "building",
+      parseBuilding,
+      JSON.stringify(house).replace('"version":1', '"version":1,"version":1'),
+      "/version",
+    ],
+    [
+      "scene",
+      parseScene,
+      JSON.stringify(scene).replace(
+        '"figures":{',
+        '"figures":{"car\\u0074er":{"in":"nave"},',
+      ),
+      "/figures/carter",
+    ],
+    [
+      "landmark",
+      parseLandmark,
+      '{"version":1,"building":"a.building.json","members":{"a":{"datum":1,"datum":0}}}',
+      "/members/a/datum",
+    ],
+  ])("is reported in a %s file", (_, parse, text, path) => {
+    const result = parse(text);
+    expect(result.ok ? [] : result.findings).toEqual([
+      expect.objectContaining(twice(path)),
+    ]);
+  });
+
+  test("is in no example", async () => {
+    const folder = new URL("../../examples/", import.meta.url);
+    const files = [
+      ...new Bun.Glob("*.json").scanSync(Bun.fileURLToPath(folder)),
+    ];
+    expect(files.length).toBeGreaterThan(10);
+    for (const file of files) {
+      const text = await Bun.file(new URL(file, folder)).text();
+      const parse = file.endsWith(".scene.json")
+        ? parseScene
+        : file.endsWith(".landmark.json")
+          ? parseLandmark
+          : parseBuilding;
+      const result = parse(text);
+      expect([file, result.ok ? [] : result.findings]).toEqual([file, []]);
+    }
   });
 });

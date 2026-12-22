@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import buildingSchema from "../../schema/building-v1.json";
+import landmarkSchema from "../../schema/landmark-v1.json";
 import sceneSchema from "../../schema/scene-v1.json";
-import { building, scene } from "./validators.generated.js";
+import { building, landmark, scene } from "./validators.generated.js";
 
 /** Draft 2020-12's keywords whose value is a subschema. */
 const single = new Set([
@@ -54,6 +55,7 @@ function branchPointers(schema: unknown, pointer = ""): string[] {
 test.each([
   ["building", buildingSchema, building],
   ["scene", sceneSchema, scene],
+  ["landmark", landmarkSchema, landmark],
 ])(
   "the %s validators explain exactly the schema's choices and contains",
   (_, schema, validators) => {

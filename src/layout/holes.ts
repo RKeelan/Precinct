@@ -306,6 +306,13 @@ function mouth(
   return end >= half - 1e-6 ? result : undefined;
 }
 
+/** The point on the wall's front face, as the shell facets it, at the middle of the opening. */
+export function facePoint({ face, origin, y, mouths }: HoleShape): Point {
+  return mouths === undefined
+    ? face
+    : add([origin[0], origin[1]], scale(y, atX(mouths.front, 0)));
+}
+
 /** The hole and the marks of the spaces beyond its wall. */
 export function holeFrame(context: Context, placed: Placed): HoleFrame {
   const shape = holeShape(placed, context.lod);
@@ -322,7 +329,7 @@ export function holeFrame(context: Context, placed: Placed): HoleFrame {
     if (front && (!shape.through || back)) {
       shape.mouths = { front, back };
       const zero: Point = [shape.origin[0], shape.origin[1]];
-      start = add(zero, scale(inward, atX(front, 0)));
+      start = facePoint(shape);
       if (back) end = add(zero, scale(inward, atX(back, 0)));
     } else
       context.unbuilt(
