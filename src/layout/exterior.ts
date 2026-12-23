@@ -12,6 +12,7 @@ import type {
   MeshData,
   Material,
   Placement,
+  Rgb,
 } from "../look.ts";
 import type { BuildingModel } from "../model/types.ts";
 import {
@@ -32,6 +33,7 @@ import { exteriorLayout, UnbuiltError } from "./index.ts";
 import type { OpenAir } from "./open-air.ts";
 import { boxesOverlap, boxOfRing } from "./floors.ts";
 import { simplifiedArch } from "./holes.ts";
+import { drawsOpaque } from "./wall-dressing.ts";
 
 // Keep the shape of the head but replace each curved side of an arch by one chord.
 // The uncut wall behind the panel provides closure at every viewing angle.
@@ -503,6 +505,51 @@ function compact(source: Model, layout: Layout, openAir: OpenAir): Model {
   };
 }
 
+/** The parts of the shell that take the material of a surface kind. */
+const surfaceParts = new Set<Piece["part"]>([
+  "ground",
+  "floor",
+  "area",
+  "riser",
+]);
+
+/**
+ * Makes surfaces such as water opaque. A kind can use an opaque material at the reduced level of
+ * detail, as a window does in place of glass, but a look gives a surface one material for both
+ * levels. The colour is the one that the surface has over earth, unless a texture is part of
+ * either, and the surface glows as brightly as it does when it is blended. A material that anything
+ * other than a surface uses is left as it is.
+ */
+function opaqueSurfaces(model: Model, earth: Material | undefined) {
+  for (const [name, material] of Object.entries(model.materials)) {
+    const { opacity = 1, alpha, texture, colour, emissive } = material;
+    const uniform = alpha === undefined || (alpha === "blend" && !texture);
+    if (
+      drawsOpaque(material) ||
+      !uniform ||
+      model.pieces.some((p) => p.material === name && !surfaceParts.has(p.part))
+    )
+      continue;
+    const bed = texture || earth?.texture ? undefined : earth?.colour;
+    model.materials[name] = {
+      ...material,
+      colour: bed
+        ? (colour.map(
+            (c, i) => c * opacity + (bed[i] as number) * (1 - opacity),
+          ) as Rgb)
+        : colour,
+      ...(emissive && {
+        emissive: {
+          ...emissive,
+          strength: (emissive.strength ?? 1) * opacity,
+        },
+      }),
+      opacity: 1,
+      alpha: "opaque",
+    };
+  }
+}
+
 function drawing({ layout, openAir }: ExteriorLayout, look: Look) {
   if (layout.lod === "reduced") {
     layout.placements = layout.placements.map((p) =>
@@ -513,6 +560,7 @@ function drawing({ layout, openAir }: ExteriorLayout, look: Look) {
   if (model.missing.length)
     throw new RangeError(model.missing.map(formatMissingKind).join("\n"));
   const exterior = compact(model, layout, openAir);
+  if (layout.lod === "reduced") opaqueSurfaces(exterior, look.materials.earth);
   const problems = [
     ...checkPieces(exterior),
     ...Object.values(exterior.buffers).flatMap(checkMesh),
@@ -533,10 +581,9 @@ function checkFeatures(layout: Layout, model: Model, level: string) {
       throw new RangeError(`Missing ${level} exterior ${p.group} ${p.feature}`);
   }
   if (level !== "mid") return;
-  const clear = Object.keys(model.materials).filter((name) => {
-    const { opacity, alpha } = model.materials[name] as Material;
-    return (opacity ?? 1) < 1 || (alpha ?? "opaque") !== "opaque";
-  });
+  const clear = Object.keys(model.materials).filter(
+    (name) => !drawsOpaque(model.materials[name] as Material),
+  );
   // A filling with an enclosed space behind it is drawn on an unbroken wall. One between two
   // outdoor places is not, so a look can glaze it as it does at full detail.
   const between = layout.placements.filter(
@@ -556,8 +603,13 @@ function checkFeatures(layout: Layout, model: Model, level: string) {
         what: "an exterior opening between two outdoor places with a filling that is not opaque",
       })),
     );
-  if (clear.length)
-    throw new RangeError(`Non-opaque mid exterior material ${clear[0]}`);
+  // Name what stops a surface that shares the material from being made opaque.
+  const users = model.pieces.filter((p) => p.material === clear[0]);
+  const user = users.find((p) => !surfaceParts.has(p.part)) ?? users[0];
+  if (user)
+    throw new RangeError(
+      `Non-opaque mid exterior material ${user.material} in ${user.part} ${user.feature}`,
+    );
 }
 
 /** Two exterior models of the same building and grounds. */

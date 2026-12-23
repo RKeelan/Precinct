@@ -2,6 +2,7 @@
 import type {
   LayoutWallFace,
   Look,
+  Material,
   MeshBuffer,
   MissingKind,
   Vec3,
@@ -35,6 +36,11 @@ export interface Dressing {
 type Buffers = Map<string, MeshBuffer>;
 type Failure = (dressing: Dressing, reason: MissingKind["reason"]) => void;
 
+/** Whether a material hides what is behind it, whatever its texture. */
+export function drawsOpaque({ alpha, opacity = 1 }: Material): boolean {
+  return alpha === undefined ? opacity >= 1 : alpha === "opaque";
+}
+
 export function validateDressing(
   { field, panels }: WallDressing,
   limit: number,
@@ -43,8 +49,7 @@ export function validateDressing(
   const finish = (f: WallFinish) => {
     if (!Object.hasOwn(look.materials, f.material))
       throw new Error(`Unknown wall finish material ${f.material}`);
-    const { alpha, opacity = 1 } = look.materials[f.material] ?? {};
-    if (alpha === undefined ? opacity < 1 : alpha !== "opaque")
+    if (!drawsOpaque(look.materials[f.material] as Material))
       throw new Error(`Wall finish ${f.material} must be opaque`);
     if (f.uv !== undefined && typeof f.uv !== "function")
       throw new Error("Wall finish UV must be a function");
