@@ -905,3 +905,110 @@ function clip(ring: Corner[], keep: (p: Corner) => number): Corner[] {
     ([x, y]) => keep([x, y]),
   ).map(([x, y]): Corner => [x, y]);
 }
+
+/** One of a pair of `houses`: a room with four sides, the first of them its front, under a roof. */
+interface House {
+  /** The third number of a corner is how far the side that starts there bulges out. */
+  points: (Corner | [number, number, number])[];
+  roof: object;
+}
+
+/** Houses that stand side by side, each with a door at the front, in a wide field. */
+export function houses(built: Record<string, House>, rotation: number) {
+  const { plot, ...file } = range();
+  return {
+    ...file,
+    plot: { ...plot, outline: { rect: [0, 0, 80, 80] } },
+    buildings: Object.fromEntries(
+      Object.entries(built).map(([id, { points, roof }]) => {
+        const [[ax, ay], [bx, by]] = points as [Corner, Corner];
+        const outline = { points };
+        const wall = { construction: "masonry", thickness: 0.4 };
+        return [
+          id,
+          {
+            origin: [40, 40],
+            rotation,
+            levels: { ground: 0 },
+            spaces: {
+              [`${id}-room`]: {
+                level: "ground",
+                outline,
+                edges: points.map(() => ({ wall })),
+                ceiling: { kind: "flat", top: 3 },
+              },
+            },
+            openings: {
+              [`${id}-door`]: {
+                on: `${id}-room`,
+                edge: 0,
+                at: Number((Math.hypot(bx - ax, by - ay) / 2).toFixed(3)),
+                width: 1,
+                height: 2,
+                kind: "door",
+                entrance: true,
+              },
+            },
+            roofs: { [`${id}-roof`]: { outline, eaves: 3.4, ...roof } },
+          },
+        ];
+      }),
+    ),
+  };
+}
+
+/**
+ * Two `houses` that share a wall, whose walls are a millimetre out of line, or whose walls are up
+ * to 0.1 m apart, under roofs of their own. The back of each can bulge out.
+ */
+export function randomHouses(seed: number) {
+  const random = randomOf(seed * 7919 + 13);
+  for (let i = 0; i < 5; i++) random();
+  const pick = <T>(from: T[]) => from[Math.floor(random() * from.length)] as T;
+  const between = (low: number, high: number) =>
+    Number((low + random() * (high - low)).toFixed(3));
+  const depth = between(3.5, 5);
+  const [front, back] = [between(-1, 1), between(-1, 1)];
+  const gap = pick([0, 0, 0.001, between(0.41, 0.5)]);
+  const apart = (x: number) => Number((x - gap).toFixed(3));
+  // Only a straight side slopes, and the walls under a sloping roof with a curved side have no level top.
+  const bulge = seed % 2 === 0 ? () => between(0.1, 0.8) : () => 0;
+  const roof = () =>
+    pick([
+      { kind: "flat" },
+      { kind: "flat", eaves: between(3.2, 4.2) },
+      seed % 2 === 0
+        ? { kind: "flat" }
+        : {
+            kind: "pitched",
+            eaves: pick([3.4, between(3.2, 4.2)]),
+            slopes: pick([
+              [between(25, 50), null, between(25, 50), null],
+              [null, between(25, 50), null, between(25, 50)],
+            ]),
+          },
+    ]);
+  return houses(
+    {
+      east: {
+        points: [
+          [front, 0],
+          [between(5, 8), between(-1, 1)],
+          [between(5, 8), depth + between(-1, 1), bulge()],
+          [back, depth],
+        ],
+        roof: roof(),
+      },
+      west: {
+        points: [
+          [between(-8, -5), between(-1, 1)],
+          [apart(front), 0],
+          [apart(back), depth, bulge()],
+          [between(-8, -5), depth + between(-1, 1)],
+        ],
+        roof: roof(),
+      },
+    },
+    pick([0, Math.floor(random() * 360)]),
+  );
+}
