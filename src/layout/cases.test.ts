@@ -2378,6 +2378,31 @@ describe("a curved open edge between two floors", () => {
   });
 });
 
+describe("a wall that bends by less than a millimetre in its thickness", () => {
+  test("is closed at the bend, at both levels of detail", () => {
+    const model = modelOf(
+      overCellar({ rect: [0, 0, 12, 12] }, [1, 3], {
+        walls: {
+          bent: {
+            path: [
+              [1, 2],
+              [5, 2],
+              [9, 2.002],
+            ],
+            construction: "masonry",
+            thickness: 0.5,
+            top: 2.5,
+          },
+        },
+      }),
+    );
+    for (const lod of ["full", "reduced"] as const) {
+      const { layout } = makeLayout(model, lod);
+      expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
+    }
+  });
+});
+
 describe("a round tower that touches a straight wall", () => {
   test("is closed where its face meets the wall's, at both levels of detail", () => {
     const model = modelOf(

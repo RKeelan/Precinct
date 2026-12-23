@@ -125,9 +125,18 @@ function nearestMeeting(a: Edge, b: Edge, near: Point): Point | undefined {
   )[0];
 }
 
-/** The distance along a face to a point on it, kept within the face. */
-function along(face: Edge, p: Point): number {
-  return Math.max(0, Math.min(face.length, distanceAlong(face, p)));
+/**
+ * The distance along a face to a point on it, kept within the face. A whole circle ends where it
+ * starts, and rounding can put a point at its start a whole turn on, so such a point is taken back
+ * to the start.
+ */
+export function alongFace(face: Edge, p: Point): number {
+  const at = Math.max(0, Math.min(face.length, distanceAlong(face, p)));
+  const turned =
+    face.shape === "arc" &&
+    at > face.length - TOLERANCE &&
+    coincide(face.start, p);
+  return turned ? 0 : at;
 }
 
 /** A face as a line: the face itself where it is straight, its tangent at its start otherwise. */
@@ -189,7 +198,7 @@ function toDivider(
   reach: number,
 ): FaceCut {
   if (ahead) {
-    const at = along(face, meet);
+    const at = alongFace(face, meet);
     return { corner: at, point: meet, face: at, covered: reach };
   }
   return {

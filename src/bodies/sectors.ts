@@ -26,7 +26,7 @@ import {
   scale,
   sub,
 } from "../model/vector.ts";
-import type { EndFaces, FaceCut, Join } from "./join.ts";
+import { alongFace, type EndFaces, type FaceCut, type Join } from "./join.ts";
 
 /** How a wall's end cuts its faces, and the points it passes through between its corners. */
 export interface EndCut {
@@ -324,7 +324,7 @@ function cutAt(face: Edge, tangent: Point, p: Point, covered: number): FaceCut {
   if (dot(sub(p, face.start), tangent) < -EPSILON) {
     return { corner: -distance(face.start, p), point: p, face: 0, covered };
   }
-  const at = Math.max(0, Math.min(face.length, distanceAlong(face, p)));
+  const at = alongFace(face, p);
   return { corner: at, point: p, face: at, covered };
 }
 
