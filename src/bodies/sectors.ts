@@ -176,7 +176,15 @@ interface Side {
 interface Seen {
   piece: Piece;
   sides: Side[];
+  /**
+   * The angle about the point of the middle of the ground the piece spans, and how far that ground
+   * reaches either side of it. Absent where the point lies in the piece or beside it.
+   */
+  spans?: { middle: number; half: number };
 }
+
+/** The margin about a piece's angles, in radians, that keeps rays along its corners. */
+const GRAZING = 1e-4;
 
 function seenFrom(node: Point, piece: Piece): Seen {
   const { points } = piece;
@@ -188,7 +196,19 @@ function seenFrom(node: Point, piece: Piece): Seen {
     const inward: Point = [-ab[1] / length, ab[0] / length];
     sides.push({ edge, inward, within: dot(inward, sub(node, a)) });
   }
-  return { piece, sides };
+  if (sides.every(({ within }) => within > -1e-6)) return { piece, sides };
+  // The point lies off a convex piece, which then spans less than half a turn about it.
+  const first = angleOf(node, points[0] as Point);
+  const angles = points.map(
+    (p) => turned(angleOf(node, p) - first + Math.PI) - Math.PI,
+  );
+  const least = Math.min(...angles);
+  const most = Math.max(...angles);
+  const spans = {
+    middle: first + (least + most) / 2,
+    half: (most - least) / 2,
+  };
+  return { piece, sides, spans };
 }
 
 /** Where a piece covers the ray from the point along `u`, and the edge through which it leaves. */
@@ -223,7 +243,14 @@ function outermost(
 ): { piece: Piece; edge: number } | undefined {
   const u = ray(angle);
   const spans: { lo: number; hi: number; edge: number; piece: Piece }[] = [];
-  for (const { piece, sides } of pieces) {
+  for (const { piece, sides, spans: about } of pieces) {
+    if (
+      about !== undefined &&
+      Math.abs(turned(angle - about.middle + Math.PI) - Math.PI) >
+        about.half + GRAZING
+    ) {
+      continue;
+    }
     const c = cover(sides, u);
     if (c !== undefined) spans.push({ ...c, piece });
   }
@@ -268,27 +295,124 @@ function crossing(a: Point, b: Point, c: Point, d: Point): Point | undefined {
 /** The angles about the point at which what covers the ground round it can change. */
 function eventAngles(pieces: Piece[], node: Point): number[] {
   const angles: number[] = [];
-  // Only the outer edges of pieces bound what they cover, so only those need be crossed.
-  const edges: [Point, Point, number][] = [];
+  // Only the outer edges of pieces bound what they cover, so only those need be crossed. Taken from
+  // the least x up, an edge meets none that starts beyond its greatest.
+  const edges: { a: Point; b: Point; piece: number; low: number }[] = [];
   for (const [k, p] of pieces.entries()) {
     for (const [e, a] of p.points.entries()) {
       if (distance(a, node) > EPSILON) angles.push(angleOf(node, a));
       if (p.tags[e]?.kind === "inner") continue;
-      edges.push([a, p.points[(e + 1) % p.points.length] as Point, k]);
+      const b = p.points[(e + 1) % p.points.length] as Point;
+      edges.push({ a, b, piece: k, low: Math.min(a[0], b[0]) });
     }
   }
-  for (let x = 0; x < edges.length; x++) {
-    const [a, b, pa] = edges[x] as [Point, Point, number];
+  edges.sort((e, f) => e.low - f.low);
+  for (const [x, { a, b, piece: of }] of edges.entries()) {
+    const high = Math.max(a[0], b[0]) + EPSILON;
     for (let y = x + 1; y < edges.length; y++) {
-      const [c, d, pb] = edges[y] as [Point, Point, number];
-      if (pa === pb) continue;
-      const meet = crossing(a, b, c, d);
+      const other = edges[y] as (typeof edges)[number];
+      if (other.low > high) break;
+      if (other.piece === of) continue;
+      const meet = crossing(a, b, other.a, other.b);
       if (meet !== undefined && distance(meet, node) > EPSILON) {
         angles.push(angleOf(node, meet));
       }
     }
   }
   return angles;
+}
+
+/** The ground round the point that a wall's end takes: `width` radians, anticlockwise from `from`. */
+interface Sector {
+  from: number;
+  width: number;
+}
+
+/** The least width of a sector, in radians. */
+const SLIVER = 1e-9;
+
+/**
+ * The sector of each wall, or nothing for a wall the walls either side of it cover wholly.
+ *
+ * Each gap's divider is placed by its angles from the directions of the walls either side of it,
+ * which add up to the gap between them, so the sectors and the gaps whose faces open make one whole
+ * turn. A wall whose divider on its left lies on or to the right of the one on its right has no
+ * sector. The walls either side of it are then next to each other, and are divided where their own
+ * faces cross.
+ */
+function sectorsOf(faces: EndFaces[], joins: Join[]): (Sector | undefined)[] {
+  const n = faces.length;
+  // The walls' own ends at the point can lie up to the tolerance apart, so one stands for all.
+  const { node } = faces[0] as EndFaces;
+  const quarter = Math.PI / 2;
+  const directions = faces.map(({ tangent }) =>
+    Math.atan2(tangent[1], tangent[0]),
+  );
+  /** The angle about the point of each gap's divider. */
+  const dividers = joins.map(({ meet }) =>
+    meet === undefined ? undefined : angleOf(node, meet),
+  );
+  /** How far an angle lies to the left of a wall's direction. A divider is never far to the right. */
+  const leftOf = (k: number, angle: number) =>
+    turned(angle - (directions[k] as number) + quarter) - quarter;
+  /** For each wall, the wall next to it on each side, leaving out those with no sector. */
+  const following = faces.map((_, k) => (k + 1) % n);
+  const preceding = faces.map((_, k) => (k - 1 + n) % n);
+  const gaps = faces.map((f, k) => {
+    const { tangent } = faces[(k + 1) % n] as EndFaces;
+    const turn = cross(f.tangent, tangent);
+    if (Math.abs(turn) < 1e-9 && dot(f.tangent, tangent) > 0) return 0;
+    return turned(Math.atan2(turn, dot(f.tangent, tangent)));
+  });
+  /** How far each wall's sector reaches to the left and to the right of its direction. */
+  const lefts = dividers.map((angle, k) =>
+    angle === undefined ? quarter : leftOf(k, angle),
+  );
+  const rights = faces.map((_, k) => {
+    const before = (k - 1 + n) % n;
+    return dividers[before] === undefined
+      ? quarter
+      : (gaps[before] as number) - (lefts[before] as number);
+  });
+  const widthOf = (k: number) => (lefts[k] as number) + (rights[k] as number);
+  const kept = new Set(faces.keys());
+  for (;;) {
+    const covered = [...kept].find((k) => widthOf(k) < SLIVER);
+    if (covered === undefined) break;
+    kept.delete(covered);
+    const i = preceding[covered] as number;
+    const j = following[covered] as number;
+    following[i] = j;
+    preceding[j] = i;
+    const gap = (gaps[i] as number) + (gaps[covered] as number);
+    gaps[i] = gap;
+    // Where the covered wall has less than no ground, its dividers would give some out twice, and the
+    // wall before it gives that up. With no divider before it, a wall has no less than none.
+    const [before, after] = [dividers[i], dividers[covered]];
+    dividers[i] = undefined;
+    if (before === undefined) continue;
+    lefts[i] = (lefts[i] as number) + widthOf(covered);
+    if (after === undefined || i === j) continue;
+    dividers[i] = after;
+    const { left } = faces[i] as EndFaces;
+    const [crossing] = meetings(left, (faces[j] as EndFaces).right).sort(
+      (p, q) => distance(p, node) - distance(q, node),
+    );
+    if (crossing === undefined) continue;
+    const angle = angleOf(node, crossing);
+    dividers[i] = angle;
+    lefts[i] = leftOf(i, angle);
+    rights[j] = gap - (lefts[i] as number);
+  }
+  return faces.map((_, k) => {
+    if (!kept.has(k)) return undefined;
+    // A divider's own angle is the exact one, on both sides of it.
+    const direction = directions[k] as number;
+    const from =
+      dividers[preceding[k] as number] ?? direction - (rights[k] as number);
+    const to = dividers[k] ?? direction + (lefts[k] as number);
+    return { from, width: turned(to - from) };
+  });
 }
 
 /** A stretch of the outer edge of what covers a sector, between two angles. */
@@ -298,39 +422,38 @@ interface Run {
   tag?: Tag;
 }
 
-/** The outer edge of what the pieces cover between two angles, anticlockwise. */
+/** The outer edge of what the pieces cover across a sector, anticlockwise. */
 function runs(
   pieces: Seen[],
   node: Point,
   events: number[],
-  from: number,
-  width: number,
-): Run[] {
+  { from, width }: Sector,
+): [Run, ...Run[]] {
   const within = events
     .map((a) => turned(a - from))
     .filter((a) => a > 1e-10 && a < width - 1e-10);
   const cuts = [0, ...within.sort((a, b) => a - b), width].filter(
     (a, k, all) => k === 0 || a - (all[k - 1] ?? 0) > 1e-10,
   );
-  const result: Run[] = [];
-  for (let k = 1; k < cuts.length; k++) {
-    const a = from + (cuts[k - 1] as number);
-    const b = from + (cuts[k] as number);
+  const between = (start: number, end: number): Run => {
+    const a = from + start;
+    const b = from + end;
     const best = outermost(pieces, (a + b) / 2);
-    if (best === undefined) {
-      result.push({ start: node, end: node });
-      continue;
-    }
+    if (best === undefined) return { start: node, end: node };
     const { points } = best.piece;
     const p = points[best.edge] as Point;
     const q = points[(best.edge + 1) % points.length] as Point;
-    result.push({
+    return {
       start: onRay(node, a, p, q),
       end: onRay(node, b, p, q),
       tag: best.piece.tags[best.edge] as Tag,
-    });
-  }
-  return result;
+    };
+  };
+  const [first = width, ...rest] = cuts.slice(1);
+  return [
+    between(0, first),
+    ...rest.map((cut, k) => between(cuts[k + 1] as number, cut)),
+  ];
 }
 
 function isOf(run: Run | undefined, owner: number, kind: Kind): boolean {
@@ -397,59 +520,24 @@ export function sectorEnds(faces: EndFaces[], joins: Join[]): EndCut[] {
   }
   const events = eventAngles(pieces, node);
   const seen = pieces.map((p) => seenFrom(node, p));
-  const direction = (f: EndFaces) => Math.atan2(f.tangent[1], f.tangent[0]);
-  const boundsOf = (dividers: (Point | undefined)[]) =>
-    faces.map((f, k) => {
-      const before = dividers[(k - 1 + n) % n];
-      const after = dividers[k];
-      const from =
-        before === undefined
-          ? direction(f) - Math.PI / 2
-          : angleOf(node, before);
-      const to =
-        after === undefined ? direction(f) + Math.PI / 2 : angleOf(node, after);
-      const width = turned(to - from);
-      // Where the walls either side overlap this one and their dividers cross, the sector between
-      // them turns the long way round, away from the wall: the wall then has no sector.
-      const crossed =
-        before !== undefined &&
-        after !== undefined &&
-        width > Math.PI &&
-        turned(direction(f) - from) > width;
-      return { from, width, crossed };
-    });
-  // The walls either side of a wall with no sector are divided where their own faces cross.
-  const dividers = [...meets];
-  for (const [k, b] of boundsOf(meets).entries()) {
-    if (!b.crossed) continue;
-    const i = faces[(k - 1 + n) % n] as EndFaces;
-    const j = faces[(k + 1) % n] as EndFaces;
-    const [c] = meetings(i.left, j.right).sort(
-      (p, q) => distance(p, node) - distance(q, node),
-    );
-    if (c === undefined) continue;
-    dividers[(k - 1 + n) % n] = c;
-    dividers[k] = c;
-  }
-  const bounds = boundsOf(dividers).map((b, k) => ({
-    ...b,
-    crossed: b.crossed || (dividers[k] !== meets[k] && b.width < EPSILON),
-  }));
-  const outlines = bounds.map((b) =>
-    b.crossed ? [] : runs(seen, node, events, b.from, b.width),
+  const sectors = sectorsOf(faces, joins);
+  const outlines = sectors.map((s) =>
+    s === undefined ? undefined : runs(seen, node, events, s),
   );
+  const reachOf = (p: Point | undefined) =>
+    p === undefined ? Number.POSITIVE_INFINITY : distance(p, node);
   return faces.map((f, k) => {
-    const list = outlines[k] as Run[];
-    const { from, width, crossed } = bounds[k] as (typeof bounds)[number];
-    if (crossed) {
+    const list = outlines[k];
+    const sector = sectors[k];
+    if (list === undefined || sector === undefined) {
       // The wall ends square at the point, and the walls either side take everything round it.
-      const along: Point = [Math.cos(direction(f)), Math.sin(direction(f))];
       return {
         left: cutAt(f.left, f.tangent, f.left.start, 0),
         right: cutAt(f.right, f.tangent, f.right.start, 0),
-        sector: [along, along],
+        sector: [f.tangent, f.tangent],
       };
     }
+    const { from, width } = sector;
     const after = joins[k] as Join;
     const before = joins[(k - 1 + n) % n] as Join;
     // The middle of the end's outer edge: where it runs along the wall's far edge, or, where the
@@ -465,27 +553,17 @@ export function sectorEnds(faces: EndFaces[], joins: Join[]): EndCut[] {
     const leftCorner = (list[left] as Run).end;
     const rightCorner = (list[right] as Run).start;
     const leftReach = distance((list[list.length - 1] as Run).end, node);
-    const rightReach = distance((list[0] as Run).start, node);
-    const nextList = outlines[(k + 1) % n] as Run[];
-    const lastList = outlines[(k - 1 + n) % n] as Run[];
+    const rightReach = distance(list[0].start, node);
+    const nextStart = outlines[(k + 1) % n]?.[0].start;
+    const lastEnd = outlines[(k - 1 + n) % n]?.at(-1)?.end;
     const leftCovered =
       after.meet === undefined
         ? after.i.covered
-        : Math.min(
-            leftReach,
-            nextList[0] === undefined
-              ? leftReach
-              : distance(nextList[0].start, node),
-          );
+        : Math.min(leftReach, reachOf(nextStart));
     const rightCovered =
       before.meet === undefined
         ? before.j.covered
-        : Math.min(
-            rightReach,
-            lastList.length === 0
-              ? rightReach
-              : distance((lastList[lastList.length - 1] as Run).end, node),
-          );
+        : Math.min(rightReach, reachOf(lastEnd));
     const between = [
       leftCorner,
       ...list.slice(left + 1).flatMap((r) => [r.start, r.end]),
