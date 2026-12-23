@@ -80,6 +80,15 @@ import {
   inEarth,
   markBeyondVertical,
 } from "./context.ts";
+import {
+  baysAcross,
+  baysAt,
+  besideBay,
+  clearedAt,
+  givesWay,
+  inBay,
+  type OpenBay,
+} from "./bays.ts";
 import { alongFace, edgePoints, outlinePoints } from "./facet.ts";
 import {
   type HoleFrame,
@@ -123,6 +132,8 @@ export function mappingFor(normal: Vec3): Mapping {
 /** What a face of a solid belongs to, before its mark is known. */
 type Maker = {
   cut?: PlanSpace;
+  /** The bay that a mass closes, where the side is that of a bay cut from the mass. */
+  bay?: OpenBay;
   facingSpace?: string;
   body?: Body;
   facet?: CurvedFacet;
@@ -1061,7 +1072,7 @@ export function makeWalls(
       earth,
     );
   }
-  addArcades(context, gathered, shell, arcades);
+  const bays = addArcades(context, gathered, shell, arcades);
   const openings: { frame: HoleFrame; cut: HoleCut }[] = [];
   for (const frame of holes) {
     const { opening, stretch } = frame.placed;
@@ -1079,7 +1090,7 @@ export function makeWalls(
   }
   const wallFaces: WallFace[] = [];
   for (const plane of gathered.planes.all)
-    writePlane(context, shell, plane, wallFaces);
+    writePlane(context, shell, plane, wallFaces, bays);
   for (const { frame, cut } of openings)
     if (isCovered(context, frame, cut))
       context.unbuilt(
@@ -1087,7 +1098,7 @@ export function makeWalls(
         "an opening that is not cut through the whole of its wall's face",
       );
   for (const level of gathered.levels.values())
-    writeLevel(context, shell, level);
+    writeLevel(context, shell, level, bays);
   for (const frame of holes) makeReveals(context, shell, frame);
   return wallFaces;
 }
@@ -1207,7 +1218,8 @@ function addArcades(
   gathered: Gathered,
   shell: Shell,
   placements: ArcadePlacement[],
-) {
+): OpenBay[] {
+  const bays: OpenBay[] = [];
   const byName = new Map(placements.map((p) => [p.feature, p]));
   const standings = new Map(
     context.bodies.walls.stretches
@@ -1216,8 +1228,9 @@ function addArcades(
       .filter((s) => s.is === "arcade")
       .map((s) => [arcadeName(s), s]),
   );
+  const { plan, walls } = context.bodies;
   for (const row of context.bodies.arcades) {
-    const space = context.bodies.plan.spaceById.get(row.space);
+    const space = plan.spaceById.get(row.space);
     const edge = space?.outline[row.edge];
     const stands = standings.get(row.name);
     if (!space || edge?.shape !== "segment" || !stands) continue;
@@ -1229,6 +1242,11 @@ function addArcades(
     const beyond = ({ is }: ArcadeEnd, thickness: number) =>
       is === "corner" ? thickness / 2 : is === "support" ? 0 : undefined;
     const construction = arcade.wall?.construction ?? "masonry";
+    const cleared = new Set(
+      plan.masses
+        .filter((mass) => givesWay(plan, walls, stands, mass))
+        .map(({ id }) => id),
+    );
     for (const [index, bay] of row.bays.entries()) {
       const placement = byName.get(bay.name);
       if (!placement) continue;
@@ -1282,7 +1300,9 @@ function addArcades(
         kind: arcade.kind,
         head: arcade.head,
         wall: row.name,
+        bay: true,
       });
+      addBay(gathered, bays, { frame, cleared }, plan.masses, space);
       // Where a support stands alone at the end, the end of the wall is cut away behind it.
       for (const [end, step, last] of [
         [row.start, -1, !before],
@@ -1314,6 +1334,7 @@ function addArcades(
             kind: arcade.kind,
             head: "flat",
             wall: row.name,
+            bay: true,
           },
         );
       }
@@ -1356,6 +1377,54 @@ function addArcades(
         );
       }
     }
+  }
+  return bays;
+}
+
+/**
+ * Notes a bay that a mass stands in. Where a mass gives way to the bay and runs on beyond the wall,
+ * the bay ends at the mass, in the plane of the wall's face.
+ */
+function addBay(
+  gathered: Gathered,
+  bays: OpenBay[],
+  bay: OpenBay,
+  masses: readonly PlanMass[],
+  space: PlanSpace,
+): void {
+  const { frame, cleared } = bay;
+  const faces = holeFaces({ ...frame, back: frame.front });
+  const points = faces.flatMap((face) => face.points);
+  const extent = (axis: 0 | 1 | 2) => {
+    const values = points.map((p) => p[axis]);
+    return [Math.min(...values), Math.max(...values)] as const;
+  };
+  const [x, y, z] = [extent(0), extent(1), extent(2)];
+  const box = {
+    min: [x[0], y[0]],
+    max: [x[1], y[1]],
+  } satisfies PlanMass["box"];
+  const near = masses.filter(
+    (mass) => mass.bottom < z[1] && mass.top > z[0] && boxesMeet(mass.box, box),
+  );
+  if (near.length === 0) return;
+  bays.push(bay);
+  if (!near.some(({ id }) => cleared.has(id))) return;
+  for (const { points, along } of faces) {
+    const a: Point = [points[0]?.[0] ?? 0, points[0]?.[1] ?? 0];
+    // The wall's face looks out of the bay, and the mass's looks in.
+    const found = gathered.planes.of([a[0] + along[0], a[1] + along[1]], a);
+    if (found === undefined) continue;
+    found.plane.faces.push({
+      ring: points.map((p): Point => [uOf(found.plane, [p[0], p[1]]), p[2]]),
+      facing: found.facing,
+      maker: {
+        feature: space.id,
+        buffer: "construction:masonry",
+        cut: space,
+        bay,
+      },
+    });
   }
 }
 
@@ -1412,7 +1481,7 @@ function isCovered(context: Context, frame: HoleFrame, cut: HoleCut): boolean {
 function addHole(
   gathered: Gathered,
   frame: PlaneHole["frame"],
-  metadata: Pick<PlaneHole, "feature" | "kind" | "head" | "wall">,
+  metadata: Pick<PlaneHole, "feature" | "kind" | "head" | "wall" | "bay">,
 ): HoleCut {
   const cut: HoleCut = { front: [], back: [] };
   const origin: Point = [frame.origin[0], frame.origin[1]];
@@ -1484,6 +1553,7 @@ function writePlane(
   shell: Shell,
   plane: Plane,
   wallFaces: WallFace[],
+  bays: readonly OpenBay[],
 ): void {
   if (plane.faces.length === 0) return;
   const rings = [
@@ -1647,6 +1717,33 @@ function writePlane(
       }
     }
   }
+  if (massPlane && bays.length > 0) {
+    for (const [a, b] of baysAcross(bays, onPlane(plane, 0), plane.direction)) {
+      const [from, to] = [Math.max(uMin, a[0]), Math.min(uMax, b[0])];
+      if (a[0] === b[0]) {
+        if (a[0] > uMin && a[0] < uMax) segments.push([a, b]);
+      } else if (to > from) {
+        const at = (u: number): Point => [
+          u,
+          Number.isFinite(a[0] + b[0])
+            ? a[1] + ((b[1] - a[1]) * (u - a[0])) / (b[0] - a[0])
+            : a[1],
+        ];
+        segments.push([at(from), at(to)]);
+      }
+    }
+  }
+  const openContext: Context = { ...context, bays };
+  /** The mark of a mass's face within the opening of a bay, which the arcade's body holds. */
+  const markInBay = (at: Point, normal: Point, z: number) => {
+    const [out, back] = [1e-4, -1e-4].map((d) => add(at, scale(normal, d))) as [
+      Point,
+      Point,
+    ];
+    return inBay(bays, out, z) && !besideBay(bays, back, z)
+      ? markBeyondBoundary(openContext, at, normal, z, at, baysAt(bays, z), at)
+      : undefined;
+  };
   const visible: VisibleFace[] = [];
   const writes: ((faceAt: ReturnType<typeof describeFaces>) => void)[] = [];
   for (const face of arrange(segments)) {
@@ -1657,8 +1754,11 @@ function writePlane(
     const u = middleAcross(face.triangles, face.sample);
     const at = onPlane(plane, u);
     const backing = (facing: number) =>
-      pointBeside(at, scale(l, -facing), regionRings(context, z));
-    const holding = plane.faces.flatMap((f) => {
+      pointBeside(at, scale(l, -facing), [
+        ...regionRings(context, z),
+        ...baysAt(bays, z),
+      ]);
+    let holding = plane.faces.flatMap((f) => {
       if (!inRing(face.sample, f.ring)) return [];
       const { cut } = f.maker;
       if (cut === undefined) {
@@ -1667,13 +1767,19 @@ function writePlane(
         const p = backing(f.facing);
         const carved =
           f.maker.part === "mass"
-            ? !massHolds(context, f.maker.mass, p, z, at)
+            ? !massHolds(context, f.maker.mass, p, z, at) ||
+              (f.maker.mass && clearedAt(bays, f.maker.mass, p, z))
             : massCutAt(context, p, z, undefined, at) !== undefined;
         return carved ? [] : [f];
       }
       const p = backing(f.facing);
-      if (z >= topAt(plan, cut, at)) return [];
       const mass = massAt(context, p, z, at);
+      if (f.maker.bay !== undefined)
+        return mass !== undefined && f.maker.bay.cleared.has(mass.id)
+          ? [{ ...f, maker: massMaker(mass) }]
+          : [];
+      if (z >= topAt(plan, cut, at)) return [];
+      if (mass !== undefined && clearedAt(bays, mass, p, z)) return [];
       const wall =
         cut.space.inWall && mass === undefined
           ? context.bodies.pieces
@@ -1704,6 +1810,13 @@ function writePlane(
         : [{ ...f, maker: massMaker(mass) }];
     });
     const cuts = plane.holes.filter((h) => inRing(face.sample, h.ring));
+    // The bay of an arcade takes the wall's face away and leaves that of a mass in the bay.
+    if (cuts.some((h) => h.bay) && holding.some((f) => f.maker.part === "mass"))
+      holding = holding.filter(
+        (f) =>
+          f.maker.part === "mass" ||
+          !cuts.some((h) => h.bay && h.facing === f.facing),
+      );
     // A face of masonry stands for the side of the earth that lies in it.
     const first =
       holding.find(
@@ -1719,7 +1832,13 @@ function writePlane(
     for (const { facing, take } of cuts)
       if (holding.some((f) => f.facing === facing)) take(face.triangles);
     if (holding.some((f) => f.facing !== first.facing)) continue;
-    if (cuts.some((h) => h.facing === first.facing)) continue;
+    if (
+      cuts.some(
+        (h) =>
+          h.facing === first.facing && !(h.bay && first.maker.part === "mass"),
+      )
+    )
+      continue;
     const normal: Point = [l[0] * first.facing, l[1] * first.facing];
     const to3 = (p: Point): Vec3 => {
       const q = onPlane(plane, p[0]);
@@ -1732,7 +1851,9 @@ function writePlane(
       writeEarth(context, shell, first.maker, at, normal, z, triangles);
       continue;
     }
-    const mark = markBeyondBoundary(context, at, normal, z, at, undefined, at);
+    const mark =
+      markBeyondBoundary(context, at, normal, z, at, undefined, at) ??
+      (first.maker.part === "mass" ? markInBay(at, normal, z) : undefined);
     if (mark === undefined) continue;
     const n3: Vec3 = [normal[0], normal[1], 0];
     const owner = solidOwner(first.maker, mark);
@@ -1835,7 +1956,12 @@ function vaultOutline(context: Context, space: PlanSpace): Edge[] {
 }
 
 /** Divides the tops and feet at one height and writes what shows. */
-function writeLevel(context: Context, shell: Shell, level: Level): void {
+function writeLevel(
+  context: Context,
+  shell: Shell,
+  level: Level,
+  bays: readonly OpenBay[],
+): void {
   const { z } = level;
   const rings = [...level.up, ...level.down].map((f) => f.ring);
   rings.push(...level.open, ...level.through);
@@ -1870,6 +1996,16 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
       rings.push(...standing(edge, ring, profiles, { base: z, top: z }));
     }
   }
+  const ofMass = (faces: LevelFace[]) =>
+    faces.some((f) => f.maker.part === "mass");
+  if (ofMass(level.up)) rings.push(...baysAt(bays, z + 1e-4));
+  if (ofMass(level.down)) rings.push(...baysAt(bays, z - 1e-4));
+  const openContext: Context = { ...context, bays };
+  /** Whether a mass's face is in the opening of a bay, which the arcade's body holds. */
+  const inOpening = (maker: Maker, p: Point, direction: 1 | -1) =>
+    maker.part === "mass" &&
+    inBay(bays, p, z + direction * 1e-4) &&
+    !besideBay(bays, p, z - direction * 1e-4);
   // Where a slab steps at a support, a wall cap can be exposed on just one side.
   if (level.up.length > 0) {
     for (const lower of plan.spaces) {
@@ -1915,7 +2051,8 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
           f.maker.mass,
           p,
           heightBeside(context, p, z, inward),
-        ));
+        )) &&
+      !(f.maker.mass && clearedAt(bays, f.maker.mass, p, z + inward * 1e-4));
     const cap = (faces: LevelFace[], inward: 1 | -1) =>
       faces.find((f) => f.maker.part !== "mass" && visible(f, inward)) ??
       preferredMass(
@@ -1931,7 +2068,12 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
     let side: Side;
     let maker: Maker;
     if (up !== undefined) {
-      const above = beyondVertical(context, p, z, 1);
+      const above = beyondVertical(
+        inOpening(up.maker, p, 1) ? openContext : context,
+        p,
+        z,
+        1,
+      );
       if (above.is === "hidden") continue;
       if (
         (up.maker.part === "mass" ||
@@ -1964,7 +2106,12 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
       if (resting) continue;
       const mark = down?.overVault
         ? besideVault(context, p, z)
-        : markBeyondVertical(context, p, z, -1);
+        : markBeyondVertical(
+            inOpening(maker, p, -1) ? openContext : context,
+            p,
+            z,
+            -1,
+          );
       if (mark === undefined) continue;
       side = mark;
     }

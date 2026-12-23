@@ -10,7 +10,8 @@ import { turn } from "../mesh/data.ts";
 import { dot, sub } from "../mesh/vec3.ts";
 import type { BuildingModel } from "../model/types.ts";
 import { type Box, boxOf, holds } from "../walls/box.ts";
-import type { PlanSpace } from "../walls/plan.ts";
+import { arcadeName } from "../bodies/arcades.ts";
+import type { PlanMass, PlanSpace } from "../walls/plan.ts";
 import {
   arrange,
   inRing,
@@ -27,6 +28,7 @@ import {
   facetedRoofs,
 } from "./context.ts";
 import type { Point } from "../model/vector.ts";
+import { givesWay } from "./bays.ts";
 import { type Detail, type Lod, outlinePoints } from "./facet.ts";
 import { planShafts } from "./floors.ts";
 import { type HoleFrame, holeFrame, simplifiedArch } from "./holes.ts";
@@ -67,12 +69,14 @@ const step = 0.12;
 
 /**
  * What a point lies in, if anything, of the holes that stay open in an exterior drawing. Below its
- * springing an arcade's bay runs on beside its opening, where the support stands.
+ * springing an arcade's bay runs on beside its opening, where the support stands. A hole counts as
+ * running on by `margin` beyond each face of its wall.
  */
-function openHoles(
+export function openHoles(
   context: Context,
   frames: HoleFrame[],
   placements: Placement[],
+  margin = 0.02,
 ) {
   const hole = (
     origin: Vec3,
@@ -80,10 +84,27 @@ function openHoles(
     profile: Ring,
     [front, back]: [number, number],
     springing = -Infinity,
+    masses: PlanMass[] = [],
   ) => {
     const half = Math.max(...profile.map(([x]) => x));
-    return { origin, c, s, profile, front, back, springing, half };
+    return { origin, c, s, profile, front, back, springing, half, masses };
   };
+  // A mass can stand in the bays of an arcade, unless it gives way to a room beside them.
+  const { plan, walls } = context.bodies;
+  const standing = new Map(
+    walls.stretches
+      .flatMap((s) => s.bands)
+      .flatMap(({ stands }) =>
+        stands.is === "arcade"
+          ? [
+              [
+                arcadeName(stands),
+                plan.masses.filter((m) => !givesWay(plan, walls, stands, m)),
+              ] as const,
+            ]
+          : [],
+      ),
+  );
   const holes = [
     ...placements.flatMap((p) =>
       p.group === "arcade"
@@ -97,6 +118,7 @@ function openHoles(
                 : simplifiedArch(p.profile),
               [-p.thickness / 2, p.thickness / 2],
               p.springing,
+              standing.get(p.feature.replace(/:bay-\d+$/, "")),
             ),
           ]
         : [],
@@ -117,9 +139,15 @@ function openHoles(
       const { c, s, origin } = hole;
       const [u, v] = [x - origin[0], y - origin[1]];
       const across = v * c - u * s;
-      if (across < hole.front - 0.02 || across > hole.back + 0.02) continue;
+      if (across < hole.front - margin || across > hole.back + margin) continue;
       const along = u * c + v * s;
       const height = z - origin[2];
+      if (
+        hole.masses.some(
+          (m) => m.bottom < z && z < m.top && holds(m.outline, m.box, [x, y]),
+        )
+      )
+        continue;
       if (inRing([along, height], hole.profile)) return "hole";
       if (height < hole.springing + 0.02 && Math.abs(along) < hole.half + 0.6)
         found = "support";

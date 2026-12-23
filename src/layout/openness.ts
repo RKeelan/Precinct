@@ -19,6 +19,8 @@ import {
   sub,
 } from "../model/vector.ts";
 import type { PlanMass, PlanSpace } from "../walls/plan.ts";
+import type { ArcadeStanding } from "../walls/types.ts";
+import { givesWay } from "./bays.ts";
 import { heightAt } from "../walls/profiles.ts";
 import {
   adjoiningCells,
@@ -95,8 +97,8 @@ interface Layer {
   /** The highest that the top reaches, which is its height wherever it is flat. */
   top?: number;
   mass?: PlanMass;
-  /** The heights between which the bays of an arcade are open. */
-  bays?: [number, number];
+  /** The arcade whose bays are open there, and the heights between which they are. */
+  bays?: { arcade: ArcadeStanding; open: [number, number] };
 }
 
 const always =
@@ -224,7 +226,10 @@ function layersOf(context: Context, roofs: readonly RoofSurface[]): Layer[] {
       return [
         {
           ...layer(outline, low, (p) => Math.min(high(p), sill)),
-          bays: [sill, crown] as [number, number],
+          bays: {
+            arcade: stands,
+            open: [sill, crown] as [number, number],
+          },
         },
         { ...layer(outline, (p) => Math.max(low(p), crown), high), top },
       ];
@@ -358,15 +363,21 @@ function clearHeights(
     if (typeof under === "number" && under < floor)
       solids.push({ low: always(under), high: always(floor) });
   }
-  // The shell draws no face of a mass that stands in the bays of an arcade.
+  const { plan, walls } = context.bodies;
   const bays = layers.flatMap((layer) => (layer.bays ? [layer.bays] : []));
+  const cleared = (mass: PlanMass) =>
+    bays
+      .filter(({ arcade }) => givesWay(plan, walls, arcade, mass))
+      .map(({ open }) => open);
   for (const { low, high, mass } of layers) {
     if (low === high) surfaces.push(low);
     else if (high(p) > low(p))
       fill(
         low,
         high,
-        mass === undefined ? [] : [...cutsAt(context, mass, p), ...bays],
+        mass === undefined
+          ? []
+          : [...cutsAt(context, mass, p), ...cleared(mass)],
       );
   }
   // A roof can bend within the cell, so each clear height keeps between everything that is below it

@@ -8,6 +8,7 @@ import { layoutOf } from "../bodies/derive.ts";
 import { cavityAt, topAt } from "../bodies/interiors.ts";
 import { type Layout as Bodies, sliceAt } from "../bodies/layout.ts";
 import { type Placed, placeAll } from "../bodies/opening-checks.ts";
+import type { Body } from "../bodies/types.ts";
 import type { Placement, Side, Vec3 } from "../look.ts";
 import { type Edge, pathEdges } from "../model/edges.ts";
 import { edgeToPlot, heightOut } from "../model/frames.ts";
@@ -56,6 +57,7 @@ import {
   pointBeside,
   ringArea,
 } from "./arrangement.ts";
+import { type OpenBay, openHeights } from "./bays.ts";
 import { type Detail, type Lod, outlinePoints, uniform } from "./facet.ts";
 import { leastGap, type Openness, opennessOf } from "./openness.ts";
 import { exteriorDetail } from "./plot-curves.ts";
@@ -99,6 +101,11 @@ export interface Context {
   openness: Openness;
   /** The spaces that are enclosed: roofed, and not open to the outdoors. */
   enclosed: Set<Id>;
+  /**
+   * The bays of arcades to leave out of the arcades' bodies, for what lies beside a mass that stands
+   * in one. Without them, an arcade's body is its whole wall.
+   */
+  bays?: readonly OpenBay[];
   /** Notes something the file uses that is not built, once for each feature and description. */
   unbuilt(feature: Id, what: string): void;
   unbuilts: Unbuilt[];
@@ -939,13 +946,13 @@ function masonryAtPoint(
         // shorter wall hides its neighbour only up to the local roof line.
         const { body } = piece;
         const edge = context.bodies.walls.stretches[body.stretch]?.edge;
+        const range: [number, number] = [piece.base, piece.top];
         if (edge?.shape === "segment" && body.top) {
           const at = distanceAlong(edge, heightPoint);
-          ranges.push([
-            Math.max(piece.base, heightAt(body.base, at)),
-            Math.min(piece.top, heightAt(body.top, at)),
-          ]);
-        } else ranges.push([piece.base, piece.top]);
+          range[0] = Math.max(piece.base, heightAt(body.base, at));
+          range[1] = Math.min(piece.top, heightAt(body.top, at));
+        }
+        ranges.push(...outsideBays(context, p, range, body));
       }
     }
   }
@@ -954,10 +961,36 @@ function masonryAtPoint(
       holds(mass.outline) &&
       (z === undefined || !massCutAt(context, p, z, mass, heightPoint))
     ) {
-      ranges.push([mass.bottom, mass.top]);
+      ranges.push(...outsideBays(context, p, [mass.bottom, mass.top], mass));
     }
   }
   return ranges;
+}
+
+/** The parts of a range of masonry at a point that the context's bays leave standing. */
+function outsideBays(
+  { bays = [] }: Context,
+  p: Point,
+  range: [number, number],
+  of: Body | PlanMass,
+): [number, number][] {
+  const cleared = bays.filter((bay) =>
+    "is" in of ? of.is === "arcade" : bay.cleared.has(of.id),
+  );
+  let parts = [range];
+  for (const bay of cleared) {
+    const open = openHeights(bay, p);
+    if (open === undefined) continue;
+    parts = parts.flatMap(([low, high]): [number, number][] =>
+      open[1] <= low || open[0] >= high
+        ? [[low, high]]
+        : [
+            ...(open[0] > low ? [[low, open[0]] as [number, number]] : []),
+            ...(open[1] < high ? [[open[1], high] as [number, number]] : []),
+          ],
+    );
+  }
+  return parts;
 }
 
 /** The heights through which masonry stands at a point: the bodies of walls, junction fills and masses. */
