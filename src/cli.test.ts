@@ -520,6 +520,7 @@ describe("precinct validate", () => {
     [["build", "a.building.json", "--out"]],
     [["build", "a.building.json", "--to", "out"]],
     [["plan", "a.building.json"]],
+    [["daylight", "a.building.json", "b"]],
     [["check-packed", "folder"]],
     [["check-packed", "folder", "--near", "a.glb"]],
     [["check-packed", "folder", "--near", "a.glb", "--mid"]],
@@ -535,6 +536,7 @@ describe("precinct validate", () => {
       "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>] [--exteriors [--landmark <request>]]",
       "       precinct check-packed <folder> --near <file> --mid <file> [--name <name>]",
       "       precinct plan <file> --out <folder>",
+      "       precinct daylight <file>",
       "       precinct serve <path>... [--host <address>] [--port <n>] [--look <module>] [--texture-size <pixels>]",
       "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>] [--texture-size <pixels>]",
     ]);
@@ -1159,6 +1161,35 @@ describe("precinct check-packed", () => {
   });
 });
 
+describe("precinct daylight", () => {
+  test("prints the daylight in each room of a building", async () => {
+    const { stdout, code } = await run(
+      "daylight",
+      "examples/house.building.json",
+    );
+    const lines = stdout.trim().split("\n");
+    expect(lines.slice(0, 3)).toEqual([
+      "No daylight:",
+      "  cellar",
+      "Farthest from daylight:",
+    ]);
+    expect(lines.at(-1)).toBe(
+      "4 of 5 rooms have daylight of their own, 0 borrow it and 1 have none",
+    );
+    expect(code).toBe(0);
+  });
+
+  test("prints the findings of an invalid file and exits 1", async () => {
+    const file = scratchFile(
+      "invalid-daylight.building.json",
+      JSON.stringify({ version: 1, id: "bad", extra: true }),
+    );
+    const { stdout, code } = await run("daylight", file);
+    expect(stdout).toContain("/extra: unknown member");
+    expect(code).toBe(1);
+  });
+});
+
 describe("precinct plan", () => {
   test("writes a plan of each level, named for the file, the holder and the level", async () => {
     const folder = join(scratch, "plans");
@@ -1333,6 +1364,7 @@ describe("main", () => {
       "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>] [--exteriors [--landmark <request>]]",
       "       precinct check-packed <folder> --near <file> --mid <file> [--name <name>]",
       "       precinct plan <file> --out <folder>",
+      "       precinct daylight <file>",
       "       precinct serve <path>... [--host <address>] [--port <n>] [--look <module>] [--texture-size <pixels>]",
       "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>] [--texture-size <pixels>]",
     ]);

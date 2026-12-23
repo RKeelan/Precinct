@@ -1,5 +1,14 @@
 export { type Finding, formatFinding, isError } from "./findings.ts";
 export { checkBuilding } from "./check.ts";
+export {
+  type BlockedOpening,
+  type Blocker,
+  type Daylight,
+  type DaylightReport,
+  daylightReport,
+  formatDaylight,
+  type RoomDaylight,
+} from "./daylight.ts";
 export type * from "./format/building.ts";
 export type {
   CrossingRequest,

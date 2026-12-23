@@ -133,7 +133,7 @@ function inside(
 }
 
 /** A free-standing support's footprint in its holder's frame. */
-function supportFootprint(support: FreeSupport): Edge[] | undefined {
+export function supportFootprint(support: FreeSupport): Edge[] | undefined {
   if (support.diameter !== undefined)
     return [circleEdge(support.position, support.diameter / 2)];
   if (support.width === undefined || support.depth === undefined)
@@ -144,7 +144,7 @@ function supportFootprint(support: FreeSupport): Edge[] | undefined {
 }
 
 /** A fixture's footprint in the plot's frame, or `undefined` where it has none to test. */
-function fixtureFootprint(
+export function fixtureFootprint(
   layout: Layout,
   placed: Placed[],
   holder: Holder,

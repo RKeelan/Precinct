@@ -15,6 +15,7 @@ import { networkInterfaces } from "node:os";
 import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 import { checkBuilding } from "./check.ts";
+import { daylightReport, formatDaylight } from "./daylight.ts";
 import { type Finding, formatFinding, isError } from "./findings.ts";
 import type { LandmarkFile } from "./format/landmark.ts";
 import { parseBuilding, parseLandmark, parseScene } from "./format/parse.ts";
@@ -44,6 +45,7 @@ const usage = [
   "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>] [--exteriors [--landmark <request>]]",
   "       precinct check-packed <folder> --near <file> --mid <file> [--name <name>]",
   "       precinct plan <file> --out <folder>",
+  "       precinct daylight <file>",
   "       precinct serve <path>... [--host <address>] [--port <n>] [--look <module>] [--texture-size <pixels>]",
   "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>] [--texture-size <pixels>]",
 ];
@@ -75,6 +77,12 @@ export async function main(
     if (flag === "--out" && folder !== undefined && extra.length === 0) {
       return planFile(file, folder, out, err);
     }
+  }
+  if (command === "daylight" && file !== undefined && rest.length === 0) {
+    const building = await readModel(file, out, err);
+    if (typeof building === "number") return building;
+    for (const line of formatDaylight(daylightReport(building))) out(line);
+    return 0;
   }
   if (command === "serve" && file !== undefined) {
     const inputs = args.slice(1);
