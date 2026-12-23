@@ -571,11 +571,11 @@ const surfaceParts = new Set<Piece["part"]>([
 ]);
 
 /**
- * Makes surfaces such as water opaque. A kind can use an opaque material at the reduced level of
- * detail, as a window does in place of glass, but a look gives a surface one material for both
- * levels. The colour is the one that the surface has over earth, unless a texture is part of
- * either, and the surface glows as brightly as it does when it is blended. A material that anything
- * other than a surface uses is left as it is.
+ * Makes surfaces such as water opaque, since an exterior drawing has nothing beneath them to see.
+ * A kind can use an opaque material at the reduced level of detail, as a window does in place of
+ * glass, but a look gives a surface one material for both levels. The colour is the one that the
+ * surface has over earth, unless a texture is part of either, and the surface glows as brightly as
+ * it does when it is blended. A material that anything other than a surface uses is left as it is.
  */
 function opaqueSurfaces(model: Model, earth: Material | undefined) {
   for (const [name, material] of Object.entries(model.materials)) {
@@ -617,7 +617,7 @@ function drawing({ layout, openAir }: ExteriorLayout, look: Look) {
   if (model.missing.length)
     throw new RangeError(model.missing.map(formatMissingKind).join("\n"));
   const exterior = compact(model, layout, openAir);
-  if (layout.lod === "reduced") opaqueSurfaces(exterior, look.materials.earth);
+  opaqueSurfaces(exterior, look.materials.earth);
   const problems = [
     ...checkPieces(exterior),
     ...Object.values(exterior.buffers).flatMap(checkMesh),
@@ -637,10 +637,29 @@ function checkFeatures(layout: Layout, model: Model, level: string) {
     if (!visible.has(`${part}/${p.feature}`))
       throw new RangeError(`Missing ${level} exterior ${p.group} ${p.feature}`);
   }
-  if (level !== "mid") return;
   const clear = Object.keys(model.materials).filter(
     (name) => !drawsOpaque(model.materials[name] as Material),
   );
+  // Name what stops a surface that shares the material from being made opaque.
+  const refuse = (name: string | undefined) => {
+    const users = model.pieces.filter((p) => p.material === name);
+    const user = users.find((p) => !surfaceParts.has(p.part)) ?? users[0];
+    if (user)
+      throw new RangeError(
+        `Non-opaque ${level} exterior material ${user.material} in ${user.part} ${user.feature}`,
+      );
+  };
+  if (level !== "mid") {
+    // A kind such as a window can be transparent here, but a surface cannot.
+    refuse(
+      clear.find((name) =>
+        model.pieces.some(
+          (p) => p.material === name && surfaceParts.has(p.part),
+        ),
+      ),
+    );
+    return;
+  }
   // A filling with an enclosed space behind it is drawn on an unbroken wall. One between two
   // outdoor places is not, so a look can glaze it as it does at full detail.
   const between = layout.placements.filter(
@@ -660,13 +679,7 @@ function checkFeatures(layout: Layout, model: Model, level: string) {
         what: "an exterior opening between two outdoor places with a filling that is not opaque",
       })),
     );
-  // Name what stops a surface that shares the material from being made opaque.
-  const users = model.pieces.filter((p) => p.material === clear[0]);
-  const user = users.find((p) => !surfaceParts.has(p.part)) ?? users[0];
-  if (user)
-    throw new RangeError(
-      `Non-opaque mid exterior material ${user.material} in ${user.part} ${user.feature}`,
-    );
+  refuse(clear[0]);
 }
 
 /** Two exterior models of the same building and grounds. */
