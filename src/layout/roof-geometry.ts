@@ -1,5 +1,6 @@
 import type {
   Facet,
+  FacetEdge,
   RoofPenetration,
   RoofPlacement,
   RoofWallBody,
@@ -26,6 +27,10 @@ import {
   level,
   lowest,
 } from "../walls/profiles.ts";
+import { pointOut } from "../model/frames.ts";
+import { baseKind } from "../model/holders.ts";
+import type { Holder, Roof } from "../model/types.ts";
+import type { RoofSurface } from "../walls/roofs.ts";
 import type { BodyPiece } from "../bodies/outlines.ts";
 import type { Edge as PlanEdge } from "../model/edges.ts";
 import { type Lod, outlinePoints } from "./facet.ts";
@@ -235,6 +240,73 @@ export function facetPlane(points: Vec3[]) {
   if (nz <= 0) return undefined;
   const gradient: Vec2 = [-nx / nz, -ny / nz];
   return { gradient, constant: z - dot(gradient, [x, y]) };
+}
+
+/**
+ * The facets of a roof whose surface is not made of planes, over the points of its outline at a
+ * level of detail, in the plot's frame and z.
+ */
+export function curvedFacets(
+  roof: Roof,
+  holder: Holder,
+  surface: RoofSurface,
+  outline: Vec2[],
+  lod: Lod,
+): Omit<Facet, "below">[] {
+  if (baseKind(roof.kind) === "dome")
+    return domeFacets(roof, surface, outline, lod);
+  if (roof.apex === undefined) return [];
+  const apex = pointOut(holder.frame, roof.apex);
+  const top = surface.heightAt(apex);
+  const curved = surface.outline.some((e) => e.shape === "arc");
+  return outline.map((a, i) => {
+    const b = outline[(i + 1) % outline.length] as Vec2;
+    const side: FacetEdge = curved ? "seam" : "hip";
+    return {
+      points: [
+        [a[0], a[1], surface.heightAt(a)],
+        [b[0], b[1], surface.heightAt(b)],
+        [apex[0], apex[1], top],
+      ],
+      edges: ["eaves", side, side],
+    };
+  });
+}
+
+/** The facets of a dome: rings of quadrilaterals up to the crown, or to the rim of its oculus. */
+function domeFacets(
+  roof: Roof,
+  surface: RoofSurface,
+  outline: Vec2[],
+  lod: Lod,
+): Omit<Facet, "below">[] {
+  const circle = surface.outline[0];
+  if (circle?.shape !== "arc") return [];
+  const { centre, radius } = circle;
+  const rings = lod === "full" ? 6 : 3;
+  const inner = roof.oculus === undefined ? 0 : roof.oculus / 2 / radius;
+  const at = (p: Vec2, t: number): Vec3 => {
+    const q = add(centre, scale(sub(p, centre), t));
+    return [q[0], q[1], surface.heightAt(q)];
+  };
+  return Array.from({ length: rings }, (_, k) => k).flatMap((k) => {
+    const t0 = 1 - ((1 - inner) * k) / rings;
+    const t1 = 1 - ((1 - inner) * (k + 1)) / rings;
+    const lowest: FacetEdge = k === 0 ? "eaves" : "seam";
+    const highest: FacetEdge = k === rings - 1 && inner > 0 ? "cut" : "seam";
+    return outline.map((a, i): Omit<Facet, "below"> => {
+      const b = outline[(i + 1) % outline.length] as Vec2;
+      return t1 <= 1e-9
+        ? {
+            points: [at(a, t0), at(b, t0), at(a, 0)],
+            edges: [lowest, "seam", "seam"],
+          }
+        : {
+            points: [at(a, t0), at(b, t0), at(b, t1), at(a, t1)],
+            edges: [lowest, "seam", highest, "seam"],
+          };
+    });
+  });
 }
 
 /** Maps a covering's points out of its placement frame. */

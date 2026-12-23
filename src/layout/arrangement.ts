@@ -267,7 +267,9 @@ function divide(input: [Point, Point][]): {
     const j = pool.index(b);
     if (i !== j) edges.push([i, j]);
   }
-  for (let pass = 0; pass < 4; pass++) {
+  // Lines that nearly coincide can take several passes to settle. An edge left undivided would
+  // break the faces beside it.
+  for (let pass = 0; pass < 32; pass++) {
     const points = pool.list;
     const splits = edges.map(() => [] as Point[]);
     const boxes = edges.map(([i, j]) => {

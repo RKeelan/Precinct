@@ -76,7 +76,7 @@ import {
   sub,
 } from "../model/vector.ts";
 import { thicknessOf } from "../walls/extensions.ts";
-import { boxOf, boxesMeet } from "../walls/box.ts";
+import { boxesMeet } from "../walls/box.ts";
 import type { Plan, PlanSpace } from "../walls/plan.ts";
 import { heightAt } from "../walls/profiles.ts";
 import { planeHeight, type RoofSurface } from "../walls/roofs.ts";
@@ -98,19 +98,22 @@ import {
   buildingFor,
   holderFor,
   markOf,
-  masonryAt,
+  clearedSolidAt,
+  facetedRoofs,
+  partsAlong,
   heightBeside,
   regionRings,
   markBeyondBoundary,
 } from "./context.ts";
 import { stepsOf, windingOf } from "../model/newel.ts";
-import { outlinePoints, pathPoints } from "./facet.ts";
+import { outlinePoints, pathPoints, stepOf } from "./facet.ts";
 import { cutsFloor, type PlanShaft } from "./floors.ts";
 import { type HoleFrame, profile } from "./holes.ts";
 import { needsCavityFacets } from "./cavity-geometry.ts";
 import { between } from "./walls.ts";
 import {
   eavesOf,
+  curvedFacets,
   facetPlane,
   overhangEdge,
   ROOF_COVER_HEIGHT,
@@ -1226,13 +1229,19 @@ function ceilingPlacement(
     if (length <= 1e-9) return;
     const outward: Point = [(b[1] - a[1]) / length, -(b[0] - a[0]) / length];
     const z = (springing + top) / 2;
-    const middle = scale(add(a, b), 0.5);
-    const sample = pointBeside(middle, outward, regionRings(context, z));
-    const masonry = masonryAt(context, sample);
-    if (covers(masonry, springing, top)) return;
+    const rings = regionRings(context, z);
+    const sides = partsAlong(a, b, [0, 0], rings).flatMap((middle) => {
+      const masonry = clearedSolidAt(
+        context,
+        pointBeside(middle, outward, rings),
+      );
+      if (covers(masonry, springing, top)) return [];
+      return [markBeyondBoundary(context, middle, outward, z) ?? "outside"];
+    });
+    if (sides.length === 0) return;
     open.push({
       edge: i,
-      side: markBeyondBoundary(context, middle, outward, z) ?? "outside",
+      side: sides.includes("outside") ? "outside" : "inside",
     });
   });
   const kind = baseKind(ceiling.kind) as VaultPlacement["kind"];
@@ -1612,36 +1621,7 @@ export function cavityPlanOf(
   plan = context.bodies.plan,
 ): Plan {
   if (!needsCavityFacets(plan)) return plan;
-  return {
-    ...plan,
-    roofs: plan.roofs.flatMap((surface): RoofSurface[] => {
-      if (surface.planes !== undefined) return [surface];
-      const roof = holderFor(context, surface.id).roofs.get(surface.id);
-      if (roof === undefined) return [surface];
-      return facetsOf(
-        context,
-        roof,
-        surface,
-        outlinePoints(surface.outline, context.lod),
-      ).flatMap(({ points }) => {
-        const plane = facetPlane(points);
-        if (plane === undefined) return [];
-        const outline = pathEdges(
-          points.map(([x, y]) => [x, y]),
-          true,
-        );
-        return [
-          {
-            id: surface.id,
-            outline,
-            box: boxOf(outline),
-            planes: [plane],
-            heightAt: (p: Point) => planeHeight(plane, p),
-          },
-        ];
-      });
-    }),
-  };
+  return { ...plan, roofs: facetedRoofs(context, plan.roofs) };
 }
 
 /** The facets of a roof's surface, in the plot's frame and z. */
@@ -1721,25 +1701,13 @@ function facetsOf(
     });
     return facets;
   }
-  if (kind === "dome")
-    return domeFacets(context, roof, surface, outline, below);
-  const apex =
-    roof.apex === undefined
-      ? undefined
-      : pointOut(holderFor(context, roof.id).frame, roof.apex);
-  if (apex === undefined) return [];
-  const top = surface.heightAt(apex);
-  const curved = surface.outline.some((e) => e.shape === "arc");
-  return outline.map((a, i) => {
-    const b = outline[(i + 1) % outline.length] as Point;
-    const points: Vec3[] = [
-      [a[0], a[1], surface.heightAt(a)],
-      [b[0], b[1], surface.heightAt(b)],
-      [apex[0], apex[1], top],
-    ];
-    const side: FacetEdge = curved ? "seam" : "hip";
-    return { points, edges: ["eaves", side, side], below: below(points) };
-  });
+  return curvedFacets(
+    roof,
+    holderFor(context, roof.id),
+    surface,
+    outline,
+    context.lod,
+  ).map((facet) => ({ ...facet, below: below(facet.points) }));
 }
 
 function roofFootprint(context: Context, roof: Roof, surface: RoofSurface) {
@@ -1805,54 +1773,6 @@ function onWallRun(
   );
 }
 
-/** The facets of a dome: rings of quadrilaterals up to the crown, or to the rim of its oculus. */
-function domeFacets(
-  context: Context,
-  roof: Roof,
-  surface: RoofSurface,
-  outline: Ring,
-  below: (points: Vec3[]) => Side | null,
-): Facet[] {
-  const circle = surface.outline[0];
-  if (circle?.shape !== "arc") return [];
-  const { centre, radius } = circle;
-  const rings = context.lod === "full" ? 6 : 3;
-  const inner = roof.oculus === undefined ? 0 : roof.oculus / 2 / radius;
-  const facets: Facet[] = [];
-  const at = (p: Point, t: number): Vec3 => {
-    const q: Point = [
-      centre[0] + (p[0] - centre[0]) * t,
-      centre[1] + (p[1] - centre[1]) * t,
-    ];
-    return [q[0], q[1], surface.heightAt(q)];
-  };
-  for (let k = 0; k < rings; k++) {
-    const t0 = 1 - ((1 - inner) * k) / rings;
-    const t1 = 1 - ((1 - inner) * (k + 1)) / rings;
-    outline.forEach((a, i) => {
-      const b = outline[(i + 1) % outline.length] as Point;
-      const lowest: FacetEdge = k === 0 ? "eaves" : "seam";
-      if (t1 <= 1e-9) {
-        const points = [at(a, t0), at(b, t0), at(a, 0)];
-        facets.push({
-          points,
-          edges: [lowest, "seam", "seam"],
-          below: below(points),
-        });
-        return;
-      }
-      const highest: FacetEdge = k === rings - 1 && inner > 0 ? "cut" : "seam";
-      const points = [at(a, t0), at(b, t0), at(b, t1), at(a, t1)];
-      facets.push({
-        points,
-        edges: [lowest, "seam", highest, "seam"],
-        below: below(points),
-      });
-    });
-  }
-  return facets;
-}
-
 /** The part of a ring where `constant + dot(gradient, p) <= 0`. */
 function clipBelow(ring: Ring, gradient: Point, constant: number): Ring {
   const value = (p: Point) => constant + dot(gradient, p);
@@ -1887,7 +1807,7 @@ function clipBelow(ring: Ring, gradient: Point, constant: number): Ring {
   return clean;
 }
 
-/** The number of the outline's edge on which a segment lies, if it lies on one. */
+/** The number of the outline's edge on which a segment lies, or of the arc that it is a facet of. */
 function outlineEdgeOf(
   outline: Edge[],
   a: Point,
@@ -1897,7 +1817,8 @@ function outlineEdgeOf(
     if (distanceTo(edge, a) <= 1e-6 && distanceTo(edge, b) <= 1e-6) {
       if (edge.shape === "segment") return i;
       const middle: Point = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-      if (distanceTo(edge, middle) <= 1e-3) return i;
+      const rise = edge.radius * (1 - Math.cos(stepOf("reduced") / 2));
+      if (distanceTo(edge, middle) <= rise + 1e-6) return i;
     }
   }
   return undefined;

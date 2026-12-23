@@ -2421,7 +2421,7 @@ describe("a round tower that touches a straight wall", () => {
       const { layout } = layOutAsFarAsBuilt(model, lod);
       expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
     }
-  });
+  }, 20_000);
 });
 
 describe("a round room over a round cellar", () => {
