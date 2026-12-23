@@ -1034,6 +1034,240 @@ describe.skipIf(!browser)("the bar", () => {
     await expectClosed();
   }, 60_000);
 
+  test("shortcuts change the view, building and level", async () => {
+    await page.run(choose, "#file-select", "Field");
+    await page.run(settled);
+    const press = async (code: string, number: number) => {
+      await page.key("rawKeyDown", code, number);
+      await page.key("keyUp", code, number);
+      await page.run(settled);
+      return page.run(() => {
+        const label = (selector: string) =>
+          document.querySelector<HTMLSelectElement>(selector)
+            ?.selectedOptions[0]?.text;
+        return {
+          view: document.querySelector<HTMLInputElement>(
+            "#view-select :checked",
+          )?.value,
+          building: label("#subject-select"),
+          level: label("#level-select"),
+        };
+      });
+    };
+    const start = await press("Digit1", 49);
+    expect(start).toMatchObject({ view: "free", building: "Whole precinct" });
+    // The levels are offered only where there is a cut.
+    expect((await press("PageDown", 34)).level).toBe(start.level);
+
+    const names = await page.run(() =>
+      [
+        ...(document.querySelector("#subject-select") as HTMLSelectElement)
+          .options,
+      ].map(({ text }) => text),
+    );
+    expect(names.length).toBeGreaterThan(1);
+    for (const name of [...names.slice(1), "Whole precinct"])
+      expect((await press("End", 35)).building).toBe(name);
+    expect((await press("Home", 36)).building).toBe(names.at(-1));
+
+    expect((await press("Digit2", 50)).view).toBe("three-quarters");
+    // A menu with the focus gives up these keys.
+    await page.run(() =>
+      document.querySelector<HTMLElement>("#subject-select")?.focus(),
+    );
+    const levels = await page.run(() =>
+      [
+        ...(document.querySelector("#level-select") as HTMLSelectElement)
+          .options,
+      ].map(({ text }) => text),
+    );
+    const rising = [...levels.slice(1), "All levels"];
+    for (let i = 0; i < rising.length; i++) await press("PageDown", 34);
+    const found: (string | undefined)[] = [];
+    found.push((await press("PageDown", 34)).level);
+    for (let i = 0; i < rising.length; i++)
+      found.push((await press("PageUp", 33)).level);
+    expect(found).toEqual([...rising, "All levels"]);
+
+    expect((await press("Digit3", 51)).view).toBe("floor-plan");
+    expect((await press("Digit4", 52)).view).toBe("walk");
+    expect((await press("End", 35)).view).toBe("walk");
+    // The slider keeps the keys that move it.
+    await press("Digit2", 50);
+    await press("PageDown", 34);
+    const before = await page.run(() => {
+      const range = document.querySelector("#cut-range") as HTMLInputElement;
+      range.focus();
+      return range.value;
+    });
+    const { level } = await press("Digit2", 50);
+    expect((await press("PageDown", 34)).level).toBe(level);
+    const { building } = await press("Home", 36);
+    expect((await press("End", 35)).building).toBe(building);
+    expect(
+      await page.run(
+        () => (document.querySelector("#cut-range") as HTMLInputElement).value,
+      ),
+    ).not.toBe(before);
+  }, 60_000);
+
+  test("arrow keys turn the view unless a control used from the keyboard has the focus", async () => {
+    await page.run(choose, "#file-select", "Field");
+    await page.run(chooseView, "free");
+    let image = await page.run(settled);
+    const hold = async (code: string, number: number) => {
+      await page.key("rawKeyDown", code, number);
+      await Bun.sleep(200);
+      await page.key("keyUp", code, number);
+      const before = image;
+      image = await page.run(settled);
+      const { view } = await page.run(controls);
+      return { turned: image !== before, view };
+    };
+    const arrows = [
+      ["ArrowLeft", 37],
+      ["ArrowUp", 38],
+      ["ArrowRight", 39],
+      ["ArrowDown", 40],
+    ] as const;
+    for (const [code, number] of arrows)
+      expect(await hold(code, number)).toEqual({ turned: true, view: "free" });
+    // The view stops when the key is let go.
+    expect(await page.run(settled)).toBe(image);
+    // A key let go in another view is not held on return.
+    await page.key("rawKeyDown", "ArrowRight", 39);
+    await page.run(chooseView, "walk");
+    await page.key("keyUp", "ArrowRight", 39);
+    await page.run(chooseView, "free");
+    image = await page.run(settled);
+    expect((await hold("ArrowLeft", 37)).turned).toBe(true);
+    expect(await page.run(settled)).toBe(image);
+
+    // A button pressed with the pointer lets go of the focus, whether or not it was checked.
+    const { boxes } = await page.run(controls);
+    const button = boxes.find(({ name }) => name === "three-quarters");
+    for (let i = 0; i < 2; i++) {
+      await page.click((button?.left ?? 0) + 9, (button?.top ?? 0) + 9);
+      image = await page.run(settled);
+      expect(await hold("ArrowRight", 39)).toEqual({
+        turned: true,
+        view: "three-quarters",
+      });
+    }
+    await page.run(chooseView, "floor-plan");
+    image = await page.run(settled);
+    expect(await hold("ArrowRight", 39)).toEqual({
+      turned: false,
+      view: "floor-plan",
+    });
+    // From the keyboard, the arrow keys go along the buttons as usual.
+    await page.run(chooseView, "free");
+    await page.run(() =>
+      document.querySelector<HTMLElement>("[value=free]")?.focus(),
+    );
+    expect((await hold("ArrowRight", 39)).view).toBe("three-quarters");
+  }, 60_000);
+
+  test("a control gives up the keys if it has the focus from the pointer, and keeps them from the keyboard", async () => {
+    await page.run(choose, "#file-select", "Field");
+    await page.run(chooseView, "free");
+    let image = await page.run(settled);
+    const tap = async (code: string, number: number, hold = 60) => {
+      await page.key("rawKeyDown", code, number);
+      if (hold > 0) await Bun.sleep(hold);
+      await page.key("keyUp", code, number);
+      const before = image;
+      image = await page.run(settled);
+      const state = await page.run(() => ({
+        view: document.querySelector<HTMLInputElement>("#view-select :checked")
+          ?.value,
+        building:
+          document.querySelector<HTMLSelectElement>("#subject-select")?.value,
+      }));
+      return { turned: image !== before, ...state };
+    };
+    const still = { view: "free", building: "" };
+    const middle = (selector: string) =>
+      page.run((selector) => {
+        const box = document.querySelector(selector)?.getBoundingClientRect();
+        if (box === undefined) throw new Error(`Missing ${selector}`);
+        return [
+          (box.left + box.right) / 2,
+          (box.top + box.bottom) / 2,
+        ] as const;
+      }, selector);
+    const point = async (selector: string) =>
+      page.click(...(await middle(selector)));
+    // The shortest tap turns the view.
+    expect(await tap("ArrowUp", 38, 0)).toEqual({ turned: true, ...still });
+
+    // An open menu keeps every key. Left with Esc, it gives them up.
+    await point("#subject-select");
+    expect(await tap("Digit3", 51)).toEqual({ turned: false, ...still });
+    await tap("Escape", 27);
+    expect(await tap("ArrowUp", 38)).toEqual({ turned: true, ...still });
+
+    // The findings' title gives up the keys once clicked, and keeps those that scroll otherwise.
+    await point("#findings-title");
+    expect(await tap("ArrowLeft", 37)).toEqual({ turned: true, ...still });
+    await page.run(() =>
+      document.querySelector<HTMLElement>("#findings-title")?.focus(),
+    );
+    for (const [code, number] of [
+      ["End", 35],
+      ["PageDown", 34],
+      ["ArrowLeft", 37],
+    ] as const)
+      expect(await tap(code, number)).toEqual({ turned: false, ...still });
+    expect((await tap("Digit2", 50)).view).toBe("three-quarters");
+
+    // An arrow key held through a view that does not turn leaves the next one free to.
+    await page.run(chooseView, "free");
+    await page.run(() => (document.activeElement as HTMLElement).blur());
+    await page.key("rawKeyDown", "ArrowRight", 39);
+    await page.run(chooseView, "floor-plan");
+    await page.run(settled);
+    await page.run(chooseView, "free");
+    image = await page.run(settled);
+    expect((await tap("ArrowUp", 38)).turned).toBe(true);
+    await page.key("keyUp", "ArrowRight", 39);
+    // So does one held as the window loses the focus.
+    await page.key("rawKeyDown", "ArrowRight", 39);
+    await page.run(() => window.dispatchEvent(new Event("blur")));
+    image = await page.run(settled);
+    await Bun.sleep(100);
+    expect(await page.run(settled)).toBe(image);
+    await page.key("keyUp", "ArrowRight", 39);
+
+    // A key held down goes along the buildings once.
+    await page.key("rawKeyDown", "End", 35);
+    const { building } = await tap("Shift", 16);
+    expect(building).not.toBe("");
+    for (let i = 0; i < 3; i++)
+      await page.send("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        code: "End",
+        key: "End",
+        windowsVirtualKeyCode: 35,
+        autoRepeat: true,
+      });
+    await page.key("keyUp", "End", 35);
+    expect((await tap("Shift", 16)).building).toBe(building);
+
+    // Chosen by its number from among the buttons, a walk has its keys.
+    await page.run(() =>
+      document.querySelector<HTMLElement>("[value=free]")?.focus(),
+    );
+    expect((await tap("Digit4", 52)).view).toBe("walk");
+    image = await page.run(settled);
+    expect((await tap("KeyE", 69, 300)).turned).toBe(true);
+    // As it does when its button is clicked.
+    await page.run(chooseView, "free");
+    await point("#view-select label:last-child");
+    image = await page.run(settled);
+    expect((await tap("KeyE", 69, 300)).turned).toBe(true);
+  }, 60_000);
+
   test("More leaves the walk its keys", async () => {
     await page.run(chooseView, "walk");
     await page.run(choose, "#scene-select", LONG);

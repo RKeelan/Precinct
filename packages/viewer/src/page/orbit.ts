@@ -2,6 +2,7 @@ import {
   MathUtils,
   OrthographicCamera,
   PerspectiveCamera,
+  Spherical,
   TOUCH,
   Vector3,
 } from "three";
@@ -139,6 +140,35 @@ export class OrbitViewCamera {
     camera.updateProjectionMatrix();
     controls.update();
     this.#settle(view);
+  }
+
+  /** Whether the view on screen is one that turns, as a floor plan is not. */
+  get turns() {
+    return this.#turning !== undefined;
+  }
+
+  get #turning(): OrbitControls | undefined {
+    return [this.controls, this.perspectiveControls].find(
+      (controls) => controls.enabled && controls.enableRotate,
+    );
+  }
+
+  /**
+   * Moves the camera to its right and up by these angles in radians, about the point it looks at
+   * and within the view's range of pitch.
+   */
+  turn(right: number, up: number) {
+    const controls = this.#turning;
+    if (controls === undefined) return;
+    const { object, target, minPolarAngle, maxPolarAngle } = controls;
+    const from = new Spherical().setFromVector3(
+      object.position.clone().sub(target),
+    );
+    from.theta += right;
+    from.phi = MathUtils.clamp(from.phi - up, minPolarAngle, maxPolarAngle);
+    from.makeSafe();
+    object.position.setFromSpherical(from).add(target);
+    controls.update();
   }
 
   #controlsChanged(controls: OrbitControls) {

@@ -42,12 +42,22 @@ test("the views run from Free, the default, to Walk", () => {
   expect(
     attributes('#view-select input[value="three-quarters"]', "aria-label"),
   ).toEqual(["3/4, three-quarters"]);
+  expect(attributes("#view-select input", "aria-keyshortcuts")).toEqual([
+    "1",
+    "2",
+    "3",
+    "4",
+  ]);
 });
 
 test("the controls in the bar have a name and a title, and those under More a caption", () => {
   const names = ["Precinct", "Building", "Level"];
   expect(attributes("#controls .field select", "aria-label")).toEqual(names);
-  expect(attributes("#controls .field select", "title")).toEqual(names);
+  expect(attributes("#controls .field select", "title")).toEqual([
+    "Precinct",
+    "Building (Home or End)",
+    "Level (Page Up or Page Down)",
+  ]);
   const captions: string[] = [];
   new HTMLRewriter()
     .on("#more label .caption", {

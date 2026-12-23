@@ -53,6 +53,16 @@ import {
   takeUp,
 } from "./scenes.ts";
 import { Shades } from "./shades.ts";
+import {
+  isArrow,
+  nextBuilding,
+  nextStorey,
+  noteArrow,
+  type Shortcut,
+  shortcutOf,
+  type Turning,
+  turnOf,
+} from "./shortcuts.ts";
 import { SpaceNames } from "./space-names.ts";
 import {
   boundsOf,
@@ -287,10 +297,13 @@ controls.addEventListener("change", draw);
 perspectiveControls.addEventListener("change", draw);
 canvas.addEventListener("webglcontextrestored", draw);
 for (const orbit of [controls, perspectiveControls]) {
-  orbit.addEventListener("start", () => {
-    moved = true;
-    leaveCamera();
-  });
+  orbit.addEventListener("start", moveCamera);
+}
+
+/** Notes that the user moves the camera of a view from outside. */
+function moveCamera() {
+  moved = true;
+  leaveCamera();
 }
 
 function aspect() {
@@ -769,22 +782,167 @@ canvas.addEventListener("click", () => {
 });
 document.addEventListener("pointerlockchange", showWalkHint);
 
+/** The arrow keys held down in a view that turns. */
+const turning: Turning = {
+  ArrowLeft: false,
+  ArrowRight: false,
+  ArrowUp: false,
+  ArrowDown: false,
+};
+/** When the arrow keys were first held, and the time the view has turned up to, in milliseconds. */
+let turnStart = 0;
+let turnedTo = 0;
+let turnLoop = false;
+
+/** Turns the view for the arrow keys held up to a time. */
+function turnUpTo(time: number) {
+  if (!orbitView.turns) return;
+  const to = Math.max(time, turnedTo);
+  const [right, up] = turnOf(
+    turning,
+    (turnedTo - turnStart) / 1000,
+    (to - turnStart) / 1000,
+  );
+  turnedTo = to;
+  if (right === 0 && up === 0) return;
+  moveCamera();
+  orbitView.turn(right, up);
+}
+
+/** Turns the view while an arrow key is held. A key held into a view that does not turn is let go. */
+function turnFrame(time: number) {
+  if (!orbitView.turns) letGoArrows();
+  turnLoop = Object.values(turning).includes(true);
+  if (!turnLoop) return;
+  turnUpTo(time);
+  requestAnimationFrame(turnFrame);
+}
+
+function letGoArrows() {
+  for (const code of Object.keys(turning)) noteArrow(turning, code, false);
+}
+
+/** Takes an arrow key pressed to turn the view, and returns whether it did. */
+function turnKey(event: KeyboardEvent) {
+  if (!orbitView.turns || !isArrow(event)) return false;
+  if (Object.values(turning).includes(true)) turnUpTo(event.timeStamp);
+  else turnStart = turnedTo = event.timeStamp;
+  noteArrow(turning, event.code, true);
+  if (!turnLoop) requestAnimationFrame(turnFrame);
+  turnLoop = true;
+  return true;
+}
+
+// Whether the pointer was used last, and the control that it gave the focus to.
+let byPointer = false;
+let pointed: EventTarget | null = null;
+document.addEventListener(
+  "pointerdown",
+  ({ target }) => {
+    byPointer = true;
+    const { activeElement } = document;
+    if (target instanceof Node && activeElement?.contains(target))
+      pointed = activeElement;
+  },
+  true,
+);
+document.addEventListener("keydown", () => (byPointer = false), true);
+document.addEventListener("focusin", ({ target }) => {
+  pointed = byPointer ? target : null;
+});
+
+/**
+ * The control that keeps the keys it uses from the page: one that has the focus from the keyboard,
+ * or a menu while it is open. One that has the focus from the pointer gives them up, so that the
+ * keys move the view or the walker again.
+ */
+function keeperOf({ target }: KeyboardEvent): Element | null {
+  if (!(target instanceof Element)) return null;
+  if (target instanceof HTMLSelectElement && isOpen(target)) return target;
+  return target === pointed ? null : target.closest("input, select, #findings");
+}
+
 document.addEventListener("keydown", (event) => onKey(event, true));
 document.addEventListener("keyup", (event) => onKey(event, false));
 window.addEventListener("blur", () => {
   letGo(keys);
+  letGoArrows();
   fingers.clear();
   showKnob();
 });
 
 function onKey(event: KeyboardEvent, down: boolean) {
   const { target } = event;
+  // A key goes up in any view, so that none stays held after the view changes.
+  if (!down && Object.hasOwn(turning, event.code)) {
+    turnUpTo(event.timeStamp);
+    noteArrow(turning, event.code, false);
+  }
   // A menu does not keep the walk's keys: taking them here stops it choosing with them.
   const inField =
-    target instanceof Element && !!target.closest("input, textarea");
+    target instanceof Element &&
+    target !== pointed &&
+    !!target.closest("input, textarea");
   if (press(keys, event.code, down, choice.view === "walk", inField)) {
     event.preventDefault();
+    return;
   }
+  const shortcut = shortcutOf(event);
+  if (!down || (shortcut === undefined && !isArrow(event))) return;
+  const keeper = keeperOf(event);
+  if (keeper === null) {
+    // The control pointed at would use the key too.
+    if (target === pointed && target instanceof HTMLElement) {
+      target.blur();
+      event.preventDefault();
+    }
+    if (turnKey(event)) {
+      event.preventDefault();
+      return;
+    }
+  }
+  if (shortcut === undefined || controlsForm.hidden) return;
+  // The numbers are of no use to a control, unless it is an open menu. A closed one, and the view
+  // buttons, have no need of the rest either.
+  const open = keeper instanceof HTMLSelectElement && isOpen(keeper);
+  const scrolls = keeper === cutRange || keeper?.id === "findings";
+  if (open || (scrolls && shortcut.choose !== "view")) return;
+  event.preventDefault();
+  if (!event.repeat) take(shortcut);
+}
+
+/** Whether a menu is open, where the browser can tell. */
+function isOpen(menu: HTMLSelectElement) {
+  return CSS.supports("selector(:open)") && menu.matches(":open");
+}
+
+/** Does what a shortcut stands for, as if chosen in the bar. */
+function take(shortcut: Shortcut) {
+  if (shortcut.choose === "view") {
+    const button = viewOptions[shortcut.index];
+    if (button === undefined) return;
+    // The focus stays on the checked button, where it is among the views, but not in a walk, whose
+    // keys it would take.
+    if (viewSelect.contains(document.activeElement)) {
+      if (button.value === "walk")
+        (document.activeElement as HTMLElement).blur();
+      else button.focus();
+    }
+    button.click();
+    return;
+  }
+  const building = shortcut.choose === "building";
+  const menu = building ? subjectSelect : levelSelect;
+  if (!building && levelField.hidden) return;
+  const values = [...menu.options].map((item) => item.value);
+  const next = (building ? nextBuilding : nextStorey)(
+    values,
+    menu.value,
+    shortcut.by,
+  );
+  if (next === undefined || next === menu.value) return;
+  menu.value = next;
+  menu.dispatchEvent(new Event("change"));
 }
 
 /**
@@ -980,8 +1138,6 @@ function chooseView(button: HTMLInputElement) {
   if (choice.view === "walk") {
     // The walk starts again in front of the entrance.
     if (walking !== undefined) walking.subject = "";
-    // A pointer selection hands the arrow keys to the walk. Keyboard selection keeps the group focused.
-    if (!button.matches(":focus-visible")) button.blur();
   } else {
     letGo(keys);
     if (document.pointerLockElement === canvas) document.exitPointerLock();
