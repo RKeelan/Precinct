@@ -84,6 +84,20 @@ describe("triangulate", () => {
 });
 
 describe("arrange", () => {
+  test.each([Number.NaN, Infinity, -Infinity])(
+    "throws at once where a coordinate is %p",
+    (value) => {
+      for (const axis of [0, 1]) {
+        const ring = square(0, 0, 4);
+        (ring[2] as Point)[axis] = value;
+        expect(() => arrange(ringSegments([square(1, 1, 5), ring]))).toThrow(
+          "Cannot arrange a point at",
+        );
+      }
+    },
+    1000,
+  );
+
   test("covers nested, bridged and shared regions in seeded simple polygons", () => {
     for (let seed = 1; seed <= 80; seed++) {
       const random = randomOf(seed * 7919);
