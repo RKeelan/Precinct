@@ -1,3 +1,4 @@
+import { describe, test } from "bun:test";
 import type { Layout, Look, Model, Vec3, WallFace } from "../look.ts";
 import plain from "../looks/plain/index.ts";
 import type { BuildingModel } from "../model/types.ts";
@@ -16,7 +17,60 @@ import { rectangle } from "./wall-faces.ts";
 import { checkMassIsolation, checkRoofMasonry } from "./test-masonry.ts";
 
 const tolerance = 2e-5;
-const checked = new WeakMap<BuildingModel, Set<Lod>>();
+/** The checks that each model's layouts have passed, by level of detail and name. */
+const passed = new WeakMap<BuildingModel, Set<string>>();
+
+type Result = ReturnType<typeof makeLayout>;
+
+/** The checks that every layout must pass, whatever else a test asks of it. */
+const layoutChecks: Record<
+  string,
+  (model: BuildingModel, lod: Lod, result: Result) => void
+> = {
+  "has sound pieces and wall faces": (model, lod, { layout }) => {
+    const problems = [
+      ...checkPieces(layout),
+      ...Object.values(layout.buffers).flatMap((buffer) => checkMesh(buffer)),
+    ];
+    if (problems.length > 0)
+      throw new Error(`${model.id} (${lod}): ${JSON.stringify(problems)}`);
+    checkWallFaces(layout, model.id);
+  },
+  "closes the joints of its roofs and masonry": (model, _, result) =>
+    checkRoofMasonry(model, result.layout, result.unbuilt),
+  "keeps each storey apart from a mass on another": (model, lod) => {
+    if (lod === "full") checkMassIsolation(model);
+  },
+  "is the same in any order": (model, lod, result) =>
+    checkOrder(model, lod, result),
+  "can be dressed": (model, _, { layout }) =>
+    checkDressings(layout, model.id, 1409),
+};
+
+function runCheck(
+  name: string,
+  model: BuildingModel,
+  lod: Lod,
+  result: Result,
+): void {
+  const names = passed.get(model) ?? new Set<string>();
+  passed.set(model, names);
+  const key = `${lod}/${name}`;
+  if (names.has(key)) return;
+  layoutChecks[name]?.(model, lod, result);
+  names.add(key);
+}
+
+/**
+ * Runs each check of a model's layout as a test of its own. The tests after it that lay the model
+ * out do not repeat them.
+ */
+export function testLayout(label: string, model: BuildingModel, lod: Lod) {
+  describe(`the layout of ${label} at ${lod} detail`, () => {
+    for (const name of Object.keys(layoutChecks))
+      test(name, () => runCheck(name, model, lod, makeLayout(model, lod)));
+  });
+}
 
 export function layOut(
   model: BuildingModel,
@@ -34,25 +88,9 @@ export function layOutAsFarAsBuilt(
   compareOrdinary = false,
 ) {
   const result = makeLayout(model, lod);
-  const levels = checked.get(model) ?? new Set<Lod>();
   if (compareOrdinary) checkOrdinaryShell(model, result.layout);
-  if (!levels.has(lod)) {
-    const problems = [
-      ...checkPieces(result.layout),
-      ...Object.values(result.layout.buffers).flatMap((buffer) =>
-        checkMesh(buffer),
-      ),
-    ];
-    if (problems.length > 0)
-      throw new Error(`${model.id} (${lod}): ${JSON.stringify(problems)}`);
-    checkWallFaces(result.layout, model.id);
-    checkRoofMasonry(model, result.layout, result.unbuilt);
-    if (lod === "full") checkMassIsolation(model);
-    checkOrder(model, lod, result);
-    checkDressings(result.layout, model.id, 1409);
-    levels.add(lod);
-    checked.set(model, levels);
-  }
+  for (const name of Object.keys(layoutChecks))
+    runCheck(name, model, lod, result);
   return result;
 }
 

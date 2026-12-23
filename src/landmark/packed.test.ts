@@ -1023,20 +1023,22 @@ describe("a damaged file", () => {
     { toString: 1, valueOf: 1 },
   ];
 
-  test.each([
+  for (const [kind, file] of [
     ["packed", packedMid],
     ["uncompressed", readChunks(mid)],
-  ])("that is %s, with any value replaced, never throws", (_, file) => {
+  ] as const) {
     const places = placesIn(file.json);
-    expect(places.length).toBeGreaterThan(200);
-    for (const place of places)
-      for (const wrong of hostile) {
-        const pair = withChange(file, place, (owner, key) => {
-          owner[key] = wrong;
-        });
-        if (isReadable(pair.mid)) messages(pair);
-      }
-  });
+    for (const wrong of hostile)
+      test(`that is ${kind}, with any value replaced by ${JSON.stringify(wrong)}, never throws`, () => {
+        expect(places.length).toBeGreaterThan(200);
+        for (const place of places) {
+          const pair = withChange(file, place, (owner, key) => {
+            owner[key] = wrong;
+          });
+          if (isReadable(pair.mid)) messages(pair);
+        }
+      });
+  }
 
   test("with any member missing is reported, unless it is one the check does not use", () => {
     const missed = new Set<string>();

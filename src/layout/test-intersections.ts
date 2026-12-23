@@ -98,6 +98,18 @@ function cuts(a: Triangle, b: Triangle): boolean {
   );
 }
 
+type Bounds = (readonly [number, number])[];
+
+/** Whether the bounds of two triangles meet along every axis. */
+function boundsMeet(a: Bounds, b: Bounds): boolean {
+  for (let axis = 0; axis < 3; axis++) {
+    const [min, max] = a[axis] as Bounds[number];
+    const [lo, hi] = b[axis] as Bounds[number];
+    if (!(max >= lo - tolerance && hi >= min - tolerance)) return false;
+  }
+  return true;
+}
+
 export function checkReliefIntersections(
   layout: Layout,
   model: Model,
@@ -163,13 +175,7 @@ export function checkReliefIntersections(
       }
       if (lo > right + tolerance) continue;
       if (panel === other) continue;
-      if (
-        !panel.bounds.every(([min, max], i) => {
-          const [lo, hi] = other.bounds[i] as readonly [number, number];
-          return max >= lo - tolerance && hi >= min - tolerance;
-        })
-      )
-        continue;
+      if (!boundsMeet(panel.bounds, other.bounds)) continue;
       if (
         cuts(panel.corners, other.corners) ||
         cuts(other.corners, panel.corners)

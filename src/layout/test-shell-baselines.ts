@@ -50,12 +50,15 @@ export function shellBaseline([lod, input]: ShellCase): string {
   return `${exactJsonDigest(parsed.file)} ${lod} ${shellDigest(layout)}`;
 }
 
-export function formatShellBaselines(cases: ShellCase[]): string {
+export function formatShellBaselines(
+  cases: ShellCase[],
+  baselineOf = shellBaseline,
+): string {
   return [
     "# SHA-256 digests of the attributed, oriented triangle sets for the ordinary shell.",
     "# Columns are building file SHA-256, level of detail, and triangle-set SHA-256.",
     "# Regenerate with bun run baselines.",
-    ...cases.map(shellBaseline).sort(),
+    ...cases.map((entry) => baselineOf(entry)).sort(),
     "",
   ].join("\n");
 }

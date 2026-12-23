@@ -128,6 +128,19 @@ function openHoles(
   };
 }
 
+/** Keeps what a function says of each point, as many sightlines start from one. */
+function remembered<T>(tell: (p: Vec3) => T): (p: Vec3) => T {
+  const told = new WeakMap<Vec3, { is: T }>();
+  return (p) => {
+    let found = told.get(p);
+    if (found === undefined) {
+      found = { is: tell(p) };
+      told.set(p, found);
+    }
+    return found.is;
+  };
+}
+
 /** The regions of the plot that the drawing should show, told from the building alone. */
 function regionsOf(building: BuildingModel, lod: Lod) {
   const context = contextOf(building, lod, true);
@@ -195,14 +208,17 @@ function regionsOf(building: BuildingModel, lod: Lod) {
   const overMass = ([x, y, z]: Vec3) =>
     plan.masses.some((m) => m.top <= z && holds(m.outline, m.box, [x, y])) &&
     roofsOver(x, y).some((roof) => roof > z);
+  /** How far each roof is above a point, or 0 where it is not over or under the point. */
+  const roofsFrom = remembered(([x, y, z]) =>
+    roofs.map((roof) =>
+      inRing([x, y], roof.ring) ? roof.heightAt([x, y]) - z : 0,
+    ),
+  );
   /** Whether two points under or over the same roof are on opposite sides of it. */
-  const crossesRoof = (a: Vec3, b: Vec3) =>
-    roofs.some((roof) => {
-      const [from, to] = [a, b].map(([x, y, z]) =>
-        inRing([x, y], roof.ring) ? roof.heightAt([x, y]) - z : 0,
-      ) as [number, number];
-      return from * to < 0;
-    });
+  const crossesRoof = (a: Vec3, b: Vec3) => {
+    const to = roofsFrom(b);
+    return roofsFrom(a).some((from, i) => from * (to[i] as number) < 0);
+  };
   // Far from everything that is built, or above it, there is only air.
   const built = [
     ...plan.spaces.flatMap((s) =>
@@ -220,7 +236,7 @@ function regionsOf(building: BuildingModel, lod: Lod) {
     roofs.some(
       (roof) => beside(roof.box, p) && p[2] < roof.heightAt([p[0], p[1]]) + 0.5,
     );
-  const classify = (p: Vec3): string => {
+  const classify = remembered((p): string => {
     const [x, y, z] = p;
     if (z > 0 && !near(p)) return "air";
     const hole = inHole(p);
@@ -252,7 +268,7 @@ function regionsOf(building: BuildingModel, lod: Lod) {
     return below?.ceilingTop === undefined || besideVault(below.id, p)
       ? "air"
       : `loft:${below.id}`;
-  };
+  });
   const roofed = plan.spaces.filter((s) => !s.ofPlot && s.roofed);
   const rooms = roofed.filter((s) => !context.enclosed.has(s.id));
   const enclosed = roofed.filter((s) => context.enclosed.has(s.id));

@@ -139,9 +139,6 @@ function heightsOf(model: Model, from: number, to: number): number[] {
     .filter((z, i, list) => i === 0 || z - (list[i - 1] as number) > 1e-4);
 }
 
-/** Marks a point in the body of a wall or a mass, which the flood does not reach. */
-const masonry = 2;
-
 /**
  * Whether points in the plot's frame can be reached from outdoors without crossing a face. A wall
  * has no face where another hides it, so the flood also keeps out of the bodies of walls and masses.
@@ -183,10 +180,26 @@ export function floodOf(
     axis === 2 ? (heights[i] as number) : i;
   const before = (axis: 0 | 1 | 2, v: number) =>
     axis === 2 ? below(v) : Math.floor(v);
-  const strides: Vec3 = [1, size[0], size[0] * size[1]];
-  const count = size[0] * size[1] * size[2];
-  // For each point, a bit for each axis on which a face lies between it and the next point.
-  const shut = new Uint8Array(count);
+  // Each point has a bit in each of these lists, and a word holds 32 points along x. The bits past
+  // the end of a row count as masonry.
+  const row = Math.ceil(size[0] / 32);
+  const layer = row * size[1];
+  const words = layer * size[2];
+  const mark = (list: Uint32Array, x: number, y: number, z: number) => {
+    const word = (x >> 5) + y * row + z * layer;
+    list[word] = (list[word] as number) | (1 << (x & 31));
+  };
+  const marked = (list: Uint32Array, x: number, y: number, z: number) =>
+    (((list[(x >> 5) + y * row + z * layer] as number) >>> (x & 31)) & 1) === 1;
+  /** For each axis, the points with a face between them and the next point along it. */
+  const shut = [
+    new Uint32Array(words),
+    new Uint32Array(words),
+    new Uint32Array(words),
+  ] as const;
+  /** The points in the bodies of walls and masses, which the flood does not reach. */
+  const masonry = new Uint32Array(words);
+  const reached = new Uint32Array(words);
   for (const { corners } of trianglesOf(model.buffers, model.pieces)) {
     const triangle = corners.map(toGrid) as [Vec3, Vec3, Vec3];
     for (const axis of [0, 1, 2] as const) block(triangle, axis);
@@ -213,8 +226,11 @@ export function floodOf(
           a[axis] + s * (b[axis] - a[axis]) + t * (d[axis] - a[axis]),
         );
         if (at < 0 || at >= size[axis] - 1) continue;
-        const cell = i * strides[u] + j * strides[v] + at * strides[axis];
-        shut[cell] = (shut[cell] as number) | (1 << axis);
+        const cell: Vec3 = [0, 0, 0];
+        cell[axis] = at;
+        cell[u] = i;
+        cell[v] = j;
+        mark(shut[axis], ...cell);
       }
   }
 
@@ -239,7 +255,9 @@ export function floodOf(
         : everything,
       p,
     );
-  const reached = new Uint8Array(count);
+  for (let word = row - 1; word < words; word += row)
+    for (let x = size[0] % 32; x > 0 && x < 32; x++)
+      masonry[word] = (masonry[word] as number) | (1 << x);
   for (let x = 0; x < size[0]; x++)
     for (let y = 0; y < size[1]; y++) {
       const [u, v] = [low[0] + x * step[0], low[1] + y * step[1]];
@@ -249,39 +267,69 @@ export function floodOf(
       ])) {
         const first = below(from + 5e-4) + 1;
         const last = below(to - 5e-4);
-        for (let z = first; z <= last; z++)
-          reached[x + y * strides[1] + z * strides[2]] = masonry;
+        for (let z = first; z <= last; z++) mark(masonry, x, y, z);
       }
     }
-  const queue = new Int32Array(count);
-  let length = 0;
-  const reach = (cell: number) => {
-    if (reached[cell]) return;
-    reached[cell] = 1;
-    queue[length++] = cell;
-  };
-  reach(count - 1);
-  /** Reaches the points either side of a cell along an axis, at a place on it. */
-  const spread = (cell: number, at: number, axis: 0 | 1 | 2) => {
-    const stride = strides[axis];
-    const bit = 1 << axis;
-    if (at + 1 < size[axis] && !((shut[cell] as number) & bit))
-      reach(cell + stride);
-    if (at > 0 && !((shut[cell - stride] as number) & bit))
-      reach(cell - stride);
-  };
-  for (let next = 0; next < length; next++) {
-    const cell = queue[next] as number;
-    const z = Math.trunc(cell / strides[2]);
-    const inLayer = cell - z * strides[2];
-    const y = Math.trunc(inLayer / strides[1]);
-    spread(cell, inLayer - y * strides[1], 0);
-    spread(cell, y, 1);
-    spread(cell, z, 2);
+  flood(words - 1, (size[0] - 1) % 32);
+
+  /** Reaches every point that is open to a bit of a word, 32 points of a row at a time. */
+  function flood(start: number, bit: number): void {
+    const [shutX, shutY, shutZ] = shut;
+    // The points of each word that are reached but have not yet spread, and the words that have some.
+    const waiting = new Uint32Array(words);
+    const queue = new Int32Array(words);
+    let [first, length] = [0, 0];
+    const offer = (word: number, bits: number) => {
+      const fresh =
+        bits &
+        ~(
+          (masonry[word] as number) |
+          (reached[word] as number) |
+          (waiting[word] as number)
+        );
+      if (fresh === 0) return;
+      if (waiting[word] === 0) queue[(first + length++) % words] = word;
+      waiting[word] = (waiting[word] as number) | fresh;
+    };
+    offer(start, 1 << bit);
+    while (length > 0) {
+      const word = queue[first] as number;
+      first = (first + 1) % words;
+      length--;
+      const open = ~(masonry[word] as number);
+      const pass = ~(shutX[word] as number);
+      let bits = waiting[word] as number;
+      waiting[word] = 0;
+      // Along the row, up and then down, doubling the distance each time.
+      let up = open & (pass << 1);
+      let down = open & pass;
+      for (let by = 1; by < 32; by *= 2) {
+        bits |= up & (bits << by);
+        up &= up << by;
+      }
+      for (let by = 1; by < 32; by *= 2) {
+        bits |= down & (bits >>> by);
+        down &= down >>> by;
+      }
+      bits &= ~(reached[word] as number);
+      reached[word] = (reached[word] as number) | bits;
+      const across = word % row;
+      if (across + 1 < row) offer(word + 1, (bits & pass) >>> 31);
+      if (across > 0 && (shutX[word - 1] as number) >>> 31 === 0)
+        offer(word - 1, bits << 31);
+      const y = Math.trunc((word % layer) / row);
+      if (y + 1 < size[1]) offer(word + row, bits & ~(shutY[word] as number));
+      if (y > 0) offer(word - row, bits & ~(shutY[word - row] as number));
+      if (word + layer < words)
+        offer(word + layer, bits & ~(shutZ[word] as number));
+      if (word >= layer)
+        offer(word - layer, bits & ~(shutZ[word - layer] as number));
+    }
   }
+
   return (point) => {
     const [x, y, z] = toGrid(point);
     const [i, j] = [Math.round(x), Math.round(y)];
-    return reached[i + j * strides[1] + below(z) * strides[2]] === 1;
+    return marked(reached, i, j, below(z));
   };
 }

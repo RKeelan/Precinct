@@ -24,6 +24,7 @@ import { layOutAsFarAsBuilt as makeLayout, UnbuiltError } from "./index.ts";
 import {
   layOut as checkedLayout,
   layOutAsFarAsBuilt as checkedPartialLayout,
+  testLayout,
 } from "./test-wall-faces.ts";
 import type { Lod } from "./facet.ts";
 
@@ -2221,8 +2222,12 @@ describe("floor areas", () => {
           (p) => p.part === "area" || p.part === "riser",
         ).filter((f) => f.corners.every((c) => Math.abs(c[0] - 8) < 1e-6));
 
-      test("close whatever the neighbouring cellar's floor", () => {
-        for (const floor of [undefined, -2.8, -3.5]) closed(model(floor));
+      test.each([
+        ["as low as the cellar's", undefined],
+        ["between the cellar's and the sump's", -2.8],
+        ["below the sump's", -3.5],
+      ])("close where the neighbouring cellar's floor is %s", (_, floor) => {
+        closed(model(floor));
       });
 
       test("have the sump's side under a neighbouring floor as low as the cellar's", () => {
@@ -2322,14 +2327,14 @@ describe("a curved open edge between two floors", () => {
       }),
     );
 
-  test("is closed where it meets the walls, curving either way, at both levels of detail", () => {
-    for (const bulge of [0.4, -0.4, 1]) {
-      for (const lod of ["full", "reduced"] as const) {
+  for (const bulge of [0.4, -0.4, 1])
+    test.each(["full", "reduced"] as const)(
+      `is closed where it meets the walls, curving by ${bulge} m, at %s detail`,
+      (lod) => {
         const { layout } = layOutAsFarAsBuilt(model(bulge), lod);
         expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
-      }
-    }
-  });
+      },
+    );
 
   test("gives each facet of its riser the normal square to it, towards the lower floor", () => {
     const { layout } = layOutAsFarAsBuilt(model(1), "full");
@@ -2404,24 +2409,25 @@ describe("a wall that bends by less than a millimetre in its thickness", () => {
 });
 
 describe("a round tower that touches a straight wall", () => {
-  test("is closed where its face meets the wall's, at both levels of detail", () => {
-    const model = modelOf(
-      overCellar({ rect: [0, 0, 12, 12] }, [1, 3], {
-        spaces: {
-          tower: {
-            level: "ground",
-            outline: { circle: [6.5, 2, 1.5] },
-            ceiling: { kind: "flat", top: { level: "eaves", offset: -0.3 } },
-          },
+  const model = modelOf(
+    overCellar({ rect: [0, 0, 12, 12] }, [1, 3], {
+      spaces: {
+        tower: {
+          level: "ground",
+          outline: { circle: [6.5, 2, 1.5] },
+          ceiling: { kind: "flat", top: { level: "eaves", offset: -0.3 } },
         },
-        roofs: { r2: { kind: "flat", over: "tower", eaves: "eaves" } },
-      }),
-    );
-    for (const lod of ["full", "reduced"] as const) {
+      },
+      roofs: { r2: { kind: "flat", over: "tower", eaves: "eaves" } },
+    }),
+  );
+  for (const lod of ["full", "reduced"] as const) {
+    testLayout("the tower", model, lod);
+    test(`is closed where its face meets the wall's at ${lod} detail`, () => {
       const { layout } = layOutAsFarAsBuilt(model, lod);
       expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
-    }
-  }, 20_000);
+    });
+  }
 });
 
 describe("a round room over a round cellar", () => {
@@ -2434,6 +2440,18 @@ describe("a round room over a round cellar", () => {
     );
   const inside = round([3, 3]);
   const tangent = round([0, 3]);
+  const tight = { outline: { circle: [2, 2, 1] }, edges: ["thick"] };
+  const small = modelOf(
+    overCellar({ rect: [0, 0, 12, 12] }, [3, 3], {
+      cellar: tight,
+      room: tight,
+    }),
+  );
+  for (const lod of ["full", "reduced"] as const) {
+    testLayout("a room inside the plot", inside, lod);
+    testLayout("a room tangent to the plot edge", tangent, lod);
+    testLayout("a small room with thick walls", small, lod);
+  }
 
   test.each([
     ["inside the plot", "full", inside],
@@ -2448,19 +2466,13 @@ describe("a round room over a round cellar", () => {
     expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
   });
 
-  test("is closed at its seam when small and thick-walled", () => {
-    const tight = { outline: { circle: [2, 2, 1] }, edges: ["thick"] };
-    const model = modelOf(
-      overCellar({ rect: [0, 0, 12, 12] }, [3, 3], {
-        cellar: tight,
-        room: tight,
-      }),
-    );
-    for (const lod of ["full", "reduced"] as const) {
-      const { layout } = layOutAsFarAsBuilt(model, lod);
+  test.each(["full", "reduced"] as const)(
+    "is closed at its seam when small and thick-walled at %s detail",
+    (lod) => {
+      const { layout } = layOutAsFarAsBuilt(small, lod);
       expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
-    }
-  });
+    },
+  );
 
   test("has the outer faces of its curved walls", () => {
     const { layout } = layOutAsFarAsBuilt(inside, "full");
