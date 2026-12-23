@@ -134,7 +134,10 @@ export function ringArea(ring: readonly (readonly [...Point])[]): number {
   return sum;
 }
 
-/** Whether a point lies inside a ring, by the crossing rule. A point on its edge may go either way. */
+/**
+ * Whether a point lies inside a ring, by the crossing rule. A point on its edge may go either way,
+ * but of two rings on either side of an edge with the same ends, exactly one holds it.
+ */
 export function inRing(
   p: Point,
   ring: readonly (readonly [...Point])[],
@@ -143,12 +146,13 @@ export function inRing(
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const a = ring[i] as Point;
     const b = ring[j] as Point;
-    if (
-      a[1] > p[1] !== b[1] > p[1] &&
-      p[0] < ((b[0] - a[0]) * (p[1] - a[1])) / (b[1] - a[1]) + a[0]
-    ) {
-      inside = !inside;
-    }
+    if (a[1] > p[1] === b[1] > p[1]) continue;
+    // Taken from its lower end, an edge crosses at the same place whichever way the ring runs.
+    const low = a[1] < b[1] ? a : b;
+    const high = low === a ? b : a;
+    const crossing =
+      ((high[0] - low[0]) * (p[1] - low[1])) / (high[1] - low[1]) + low[0];
+    if (p[0] < crossing) inside = !inside;
   }
   return inside;
 }

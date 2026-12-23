@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { BuildingFile, Outline, Space } from "../format/building.ts";
-import type { Ring } from "../layout/arrangement.ts";
+import { type Ring, ringArea } from "../layout/arrangement.ts";
 import type { Model } from "../look.ts";
 import {
   checkAssignments,
@@ -17,6 +17,7 @@ import {
   decked,
   drawn,
   modelOf,
+  porch,
   quadrangle,
   quadrangleMembers,
   roundTower,
@@ -491,6 +492,35 @@ test("a floor below the ground can be floor zero", () => {
   expect(members.house).toMatchObject({ datum: -0.5, storeys: 1 });
   expect(members.house?.height).toBeGreaterThan(5.5);
   expect(members.house?.height).toBeLessThan(5.65);
+});
+
+describe("a porch with an open side", () => {
+  const cases = [3, 3.4, 4, 5.3].flatMap((width) =>
+    [2, 2.7, 3].flatMap((depth) =>
+      [0, 10].map((turn): [number, number, number] => [width, depth, turn]),
+    ),
+  );
+
+  test.each(cases)(
+    "%p m by %p m, turned %p degrees, has its floor in the coverage",
+    (width, depth, turn) => {
+      const { coverage } = recordOf(porch(width, depth, turn), {
+        members: { house: { floors: ["room"] } },
+      });
+      const area = coverage
+        .flatMap(({ outer, holes }) => [outer, ...holes])
+        .reduce(
+          (sum, ring) => sum + ringArea(ring.map(([x, y]) => [x, y])) / 2,
+          0,
+        );
+      // The walls are 0.4 m thick and centred on the edges. None stands on the open edge.
+      const occupied = (width + 0.4) * (depth + 4.2);
+      expect(area).toBeCloseTo(
+        20 * 20 - occupied + (width - 0.4) * (depth - 0.2),
+        6,
+      );
+    },
+  );
 });
 
 describe("a round tower", () => {
