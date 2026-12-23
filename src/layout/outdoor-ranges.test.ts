@@ -15,6 +15,7 @@ import {
 } from "./test-sightlines.ts";
 import {
   buriedFaces,
+  faultyMasses,
   missingUndersides,
   modelOf,
   overlaps,
@@ -91,11 +92,13 @@ function checkRange(seed: number): boolean {
     ...misjudged(range, model),
     ...buriedFaces(full, model),
     ...missingUndersides(full, model),
+    ...faultyMasses(full, model),
     ...[pair.near, pair.mid].flatMap((drawing) => [
       ...describeProblems(sightlineProblems(model, drawing, { rays: 40 })).map(
         (line) => `${drawing.lod}: ${line}`,
       ),
       ...viewDifferences(full, drawing, view),
+      ...faultyMasses(drawing, model, true),
     ]),
     ...overlaps(pair).flat(),
   ];
@@ -131,13 +134,13 @@ describe("the rooms of random ranges are enclosed where the flood does not reach
 });
 
 describe("random ranges look right from outdoors", () => {
-  // Each batch is its own test, so that none runs for long. It has a range with narrow gaps, a round
-  // building and one other range.
+  // Each batch is its own test, so that none runs for long. It has a range with narrow gaps and a
+  // round building.
   for (const batch of [0, 1])
     test(`batch ${batch + 1}`, () => {
       let built = 0;
       const first = batch * 1000 + 5;
-      for (let seed = first; built < 3; seed++) {
+      for (let seed = first; built < 2; seed++) {
         expect(seed).toBeLessThan(first + 50);
         if (checkRange(seed)) built++;
       }
@@ -146,9 +149,11 @@ describe("random ranges look right from outdoors", () => {
   // side, a sliver of a wall top, a loft that opens over a low wall beside a vault, rooms seen only
   // through a loft, a slab over such a wall, a loft beneath the foot of an upper wall, a vault that
   // opens to a room within a mass, a mass over a low wall beside a vault, a wall top with slivers
-  // of no area, and masses through a roof, over the heads of walls and thin above them.
+  // of no area, and masses through a roof, over the heads of walls, thin above them, and beside a
+  // gable.
   for (const seed of [
-    104, 617, 688, 833, 5394, 805000, 868000, 94002, 3084, 441, 579, 1239,
+    104, 617, 688, 833, 5394, 805000, 868000, 94002, 3084, 441, 579, 1239, 7,
+    1007,
   ])
     test(`range ${seed}`, () => {
       expect(checkRange(seed)).toBe(true);
