@@ -514,7 +514,8 @@ async function checkPackedFiles(
     const ending = ".report.json";
     const names = readdirSync(folder)
       .filter((file) => file.endsWith(ending))
-      .map((file) => basename(file, ending));
+      .map((file) => basename(file, ending))
+      .sort();
     const [only, ...others] = names;
     const name = options.name ?? only;
     if (name === undefined) {
