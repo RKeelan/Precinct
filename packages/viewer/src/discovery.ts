@@ -9,24 +9,36 @@ export const isBuilding = (path: string) => /\.building\.json$/i.test(path);
 export const isFolder = (path: string) =>
   statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
 
-export type ReadScene = { file?: SceneFile; findings: string[] };
+/** The text of a file, or, where it cannot be read, the reason in brackets if there is one. */
+export type Source = { text: string } | { reason: string };
 
-export async function readScene(path: string): Promise<ReadScene> {
-  let text: string;
+export async function readSource(path: string): Promise<Source> {
   try {
-    text = await Bun.file(path).text();
+    return { text: await Bun.file(path).text() };
   } catch (error) {
     const code = (error as { code?: unknown } | null)?.code;
-    return {
-      findings: [
-        `Cannot read ${basename(path)}${typeof code === "string" ? ` (${code})` : ""}`,
-      ],
-    };
+    return { reason: typeof code === "string" ? ` (${code})` : "" };
   }
-  const parsed = parseScene(text);
+}
+
+export type ReadScene = {
+  source: Source;
+  file?: SceneFile;
+  findings: string[];
+};
+
+export async function readScene(path: string): Promise<ReadScene> {
+  const source = await readSource(path);
+  if ("reason" in source)
+    return {
+      source,
+      findings: [`Cannot read ${basename(path)}${source.reason}`],
+    };
+  const parsed = parseScene(source.text);
   return parsed.ok
-    ? { file: parsed.file, findings: [] }
+    ? { source, file: parsed.file, findings: [] }
     : {
+        source,
         findings: parsed.findings.map(
           (f) => `${basename(path)}: ${formatFinding(f)}`,
         ),
@@ -122,5 +134,13 @@ export async function discover(
     building.scenes.push(input);
     previousScenes.set(key, input.file);
   }
-  return { buildings, initial, initialBuilding, unresolved, scanned };
+  return {
+    buildings,
+    /** Every scene file that was read, whether or not its building is served. */
+    scenes: [...scenes.values()],
+    initial,
+    initialBuilding,
+    unresolved,
+    scanned,
+  };
 }

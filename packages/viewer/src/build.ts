@@ -18,6 +18,7 @@ import {
   walls,
   writeGltf,
 } from "precinct";
+import { readSource, type Source } from "./discovery.ts";
 import type { Subject } from "./report.ts";
 import { layoutWithLabels } from "./floor-labels.ts";
 import { subjectOf } from "./subjects.ts";
@@ -61,6 +62,8 @@ export interface BuildOptions {
    * path should not. The default is the file's name.
    */
   label?: string;
+  /** What the file holds, where it has been read already. */
+  source?: Source;
   /** The look the building is made with. The default is the plain look. */
   look?: Look;
   textureSize?: number;
@@ -72,16 +75,16 @@ export interface BuildOptions {
  */
 export async function buildFile(
   path: string,
-  { label = basename(path), look = plainLook, textureSize }: BuildOptions = {},
+  {
+    label = basename(path),
+    source,
+    look = plainLook,
+    textureSize,
+  }: BuildOptions = {},
 ): Promise<Outcome> {
-  let text: string;
-  try {
-    text = await Bun.file(path).text();
-  } catch (error) {
-    const code = (error as { code?: unknown } | null)?.code;
-    const reason = typeof code === "string" ? ` (${code})` : "";
-    return failed(`Cannot read ${label}${reason}`);
-  }
+  const read = source ?? (await readSource(path));
+  if ("reason" in read) return failed(`Cannot read ${label}${read.reason}`);
+  const { text } = read;
   let building: m.BuildingModel | undefined;
   try {
     // A file with no errors always parses.
