@@ -22,8 +22,10 @@
  *   where the other face crosses that wall's end, so that past the end the other wall keeps its
  *   strip.
  * - Where the walls leave in opposite directions, the faces are parallel: nothing is filled, and
- *   the faces step. The divider is square to the walls. Walls that leave in one direction close
- *   on each other where a curved face meets the other.
+ *   the faces step. The divider is square to the walls.
+ * - Walls that leave in one direction close on each other where a curved face meets the other, or
+ *   where one of them ends first. Where they are the only walls at the point, nothing is filled
+ *   behind their square ends.
  *
  * Faces are straight lines through the junction, but a curved face that reaches the crossing is
  * followed to where it really meets the other face; behind its end, a curved face is continued
@@ -247,13 +249,30 @@ function beyond(face: Edge, p: Point): boolean {
   return distanceTo(face, p) > TOLERANCE;
 }
 
-/** Where `other` crosses the square end of the wall whose face is `face`, nearest the point. */
-function endCrossing(face: Edge, other: Edge, node: Point): Point | undefined {
-  const { point, tangent } = stationAt(face, face.length);
-  const across: Point = [-tangent[1], tangent[0]];
+/**
+ * Where `other` crosses the square end of a wall, nearest the point. `face` is the wall's face
+ * beside the gap, and the end runs from it across the wall and on: to the `side` of the face's
+ * direction, 1 for its left and -1 for its right. A curved wall ends no more than half a turn on, as
+ * its strip does, and its end stops at the centre of the curve: a round room's wall ends where it
+ * starts, which is no end for a wall beside it there.
+ */
+function endCrossing(
+  face: Edge,
+  side: 1 | -1,
+  other: Edge,
+  node: Point,
+): Point | undefined {
+  const at =
+    face.shape === "arc"
+      ? Math.min(face.length, Math.PI * face.radius)
+      : face.length;
+  const { point, tangent } = stationAt(face, at);
+  const across: Point = [-side * tangent[1], side * tangent[0]];
+  const inward =
+    face.shape === "arc" && dot(sub(face.centre, point), across) > 0;
   const end = segment(
-    sub(point, scale(across, FAR)),
-    add(point, scale(across, FAR)),
+    point,
+    add(point, scale(across, inward ? face.radius : FAR)),
   );
   return nearestMeeting(other, end, node);
 }
@@ -276,21 +295,51 @@ function reaching(face: Edge, node: Point, b: Point, limit: number): Point {
   return at((lo + hi) / 2);
 }
 
+/** How sharply a wall turns to its left as it leaves the point: negative where it turns right. */
+function turning({ left, right }: EndFaces): number {
+  if (left.shape !== "arc" || right.shape !== "arc") return 0;
+  return (2 * Math.sign(left.sweep)) / (left.radius + right.radius);
+}
+
+/**
+ * The gap between two walls that leave in one direction. Walls round a point stand in anticlockwise
+ * order, and of two that leave in one direction the one that turns further right comes first. So
+ * where `i` turns further right than `j`, the gap is no turn at all: the faces close on each other
+ * where they meet, or, where one wall ends before they do, at its end. Otherwise the two are the
+ * only walls at the point, and the gap is the whole turn behind their square ends.
+ */
+function alongside(i: EndFaces, j: EndFaces): Join {
+  const { node, tangent } = i;
+  if (turning(i) > turning(j)) {
+    const covered = Math.min(i.half, j.half);
+    const square: FaceCut = { corner: 0, face: 0, covered };
+    return {
+      kind: "opening",
+      i: square,
+      j: { ...square },
+      path: polyline([i.left.start, j.right.start]),
+    };
+  }
+  const meet = nearestMeeting(i.left, j.right, node);
+  const ahead = add(node, scale(tangent, FAR));
+  return closing(
+    i,
+    j,
+    meet === undefined || coincide(meet, node) ? ahead : meet,
+    true,
+    true,
+  );
+}
+
 /** Applies the junction rule to the gap between `i`'s left face and `j`'s right face. */
 export function join(i: EndFaces, j: EndFaces): Join {
-  const { node } = i;
   const pi = i.left.start;
   const pj = j.right.start;
   const di = i.tangent;
   const dj = j.tangent;
   const turn = cross(di, dj);
   if (Math.abs(turn) < 1e-9) {
-    // Walls that leave in one direction close on each other where their curved faces meet.
-    const meet =
-      dot(di, dj) > 0 ? nearestMeeting(i.left, j.right, node) : undefined;
-    if (meet !== undefined && !coincide(meet, node)) {
-      return closing(i, j, meet, true, true);
-    }
+    if (dot(di, dj) > 0) return alongside(i, j);
     const covered = Math.min(i.half, j.half);
     return {
       kind: "parallel",
@@ -341,8 +390,8 @@ function closing(
     // Where the faces cross beyond the end of a wall, the divider ends where the other face
     // crosses that wall's end, so that past its end the other wall takes all of its own strip.
     const ends = [
-      ...(beyond(i.left, meet) ? [endCrossing(i.left, j.right, node)] : []),
-      ...(beyond(j.right, meet) ? [endCrossing(j.right, i.left, node)] : []),
+      ...(beyond(i.left, meet) ? [endCrossing(i.left, -1, j.right, node)] : []),
+      ...(beyond(j.right, meet) ? [endCrossing(j.right, 1, i.left, node)] : []),
     ];
     const [divider = meet] = ends
       .filter((p) => p !== undefined)
