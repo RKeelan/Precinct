@@ -137,7 +137,7 @@ The building that carries the deck is the bridge: it is not a member, its entran
 
 `coverage` has the ground of the plot, the floors of its spaces, and the floors of the buildings' spaces that are open to the air and no higher than the ground. A raised porch or terrace is part of its building and claims nothing. The base kind of the surface decides the layer: `water` is water, `stone`, `tile` and `timber` are paving, and `earth`, `grass` and `gravel` are ground. Adjoining surfaces of one layer at one height are one entry.
 
-The reduced drawing divides the model's own curves more coarsely, so its ground can differ from the coverage beside a curved wall by the depth of a chord. It does not differ along the plot's outline: a plot whose drawn ground reaches a curved part of its outline has no placement record.
+The reduced drawing divides the model's own curves more coarsely, so its ground can differ from the coverage beside a curved wall by the depth of a chord. Along the plot's outline the two drawings have the same points, on curved sides as well, and so does the record. [Exterior drawings](look.md#exterior-drawings) says which curves the reduced drawing divides finely.
 
 ## Limits
 

@@ -56,8 +56,9 @@ import {
   pointBeside,
   ringArea,
 } from "./arrangement.ts";
-import { type Lod, outlinePoints } from "./facet.ts";
+import { type Detail, type Lod, outlinePoints, uniform } from "./facet.ts";
 import { leastGap, type Openness, opennessOf } from "./openness.ts";
+import { exteriorDetail } from "./plot-curves.ts";
 import {
   clipCover,
   curvedFacets,
@@ -79,7 +80,8 @@ export type Beyond =
 
 export interface Context {
   model: BuildingModel;
-  lod: Lod;
+  /** The level of detail, with the curves that the layout divides more finely than the level does. */
+  lod: Detail;
   bodies: Bodies;
   cavityPlan: Plan;
   /** The spaces within walls, which the layout leaves out with everything in or on them. */
@@ -102,8 +104,12 @@ export interface Context {
   unbuilts: Unbuilt[];
 }
 
-/** The context of a model's layout at a level of detail. */
-export function contextOf(model: BuildingModel, lod: Lod): Context {
+/** The context of a model's layout at a level of detail, or of that of an exterior drawing. */
+export function contextOf(
+  model: BuildingModel,
+  level: Lod,
+  exterior = false,
+): Context {
   const walls = deriveWalls(model).walls;
   const { layout: derived } = layoutOf(model, walls, () => {});
   // The masonry cavity builder handles spaces that meet a subtractive mass. Wall-only passages are omitted
@@ -125,6 +131,10 @@ export function contextOf(model: BuildingModel, lod: Lod): Context {
             spaceById: new Map(spaces.map((s) => [s.id, s])),
           },
         };
+  const lod =
+    exterior && level === "reduced"
+      ? exteriorDetail(model, bodies)
+      : uniform[level];
   const unbuilts: Unbuilt[] = [];
   const seen = new Set<string>();
   const context: Context = {
@@ -391,7 +401,7 @@ function openSpansOf(context: Context): OpenSpan[] {
 }
 
 /** Whether a point lies on the segment from `a` to `b`. */
-function onSegment(p: Point, a: Point, b: Point): boolean {
+export function onSegment(p: Point, a: Point, b: Point): boolean {
   const d: Point = [b[0] - a[0], b[1] - a[1]];
   const length = Math.hypot(d[0], d[1]);
   if (length <= 1e-9) return false;
@@ -401,7 +411,7 @@ function onSegment(p: Point, a: Point, b: Point): boolean {
 }
 
 /** The plot's outline in its frame, anticlockwise. */
-function plotRing(model: BuildingModel, lod: Lod): Ring {
+function plotRing(model: BuildingModel, lod: Detail): Ring {
   const ring = outlinePoints(
     model.plot.outline.edges.map((e) => edgeToPlot(model.plot.frame, e)),
     lod,
@@ -829,13 +839,23 @@ interface Faceted {
   max: Point;
 }
 
-const faceted: Record<Lod, WeakMap<readonly Edge[], Faceted>> = {
-  full: new WeakMap(),
-  reduced: new WeakMap(),
-};
+const faceted = new WeakMap<Detail, WeakMap<readonly Edge[], Faceted>>();
+
+/** What is kept for one way of dividing curves. */
+function cacheOf<K extends object, V>(
+  caches: WeakMap<Detail, WeakMap<K, V>>,
+  lod: Detail,
+): WeakMap<K, V> {
+  let cache = caches.get(lod);
+  if (cache === undefined) {
+    cache = new WeakMap();
+    caches.set(lod, cache);
+  }
+  return cache;
+}
 
 function facetedOutline(context: Context, outline: readonly Edge[]): Faceted {
-  const cache = faceted[context.lod];
+  const cache = cacheOf(faceted, context.lod);
   let found = cache.get(outline);
   if (found === undefined) {
     const ring = outlinePoints(outline, context.lod);
@@ -1078,14 +1098,11 @@ interface AreaOutline {
   size: number;
 }
 
-const areaOutlines: Record<Lod, WeakMap<PlanSpace, AreaOutline[]>> = {
-  full: new WeakMap(),
-  reduced: new WeakMap(),
-};
+const areaOutlines = new WeakMap<Detail, WeakMap<PlanSpace, AreaOutline[]>>();
 
 /** The floor areas of a space, in the plot's frame and z, faceted at a level of detail. */
-export function areasIn(space: PlanSpace, lod: Lod): AreaOutline[] {
-  const cache = areaOutlines[lod];
+export function areasIn(space: PlanSpace, lod: Detail): AreaOutline[] {
+  const cache = cacheOf(areaOutlines, lod);
   let areas = cache.get(space);
   if (areas === undefined) {
     areas = [...space.space.areas.values()].map((area) => {

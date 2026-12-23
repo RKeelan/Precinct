@@ -116,7 +116,7 @@ function makeLayout(
   exterior: boolean,
   visitFloor?: VisitFloor,
 ) {
-  const context = contextOf(building, lod);
+  const context = contextOf(building, lod, exterior);
   context.cavityPlan = cavityPlanOf(context);
   if (lod === "reduced" && !exterior) {
     context.unbuilt(building.id, "the caps of the reduced level of detail");

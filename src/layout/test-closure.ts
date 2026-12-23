@@ -108,7 +108,18 @@ export function openEdges(
         continue;
       }
       const { a, b } = edges[j] as OpenEdge;
-      if (off(a) > tolerance || off(b) > tolerance) continue;
+      // The line of the longer edge is the better known, so either may lie along the other.
+      const back = sub(b, a);
+      const reach = Math.hypot(...back);
+      const offBack = (p: Vec3) =>
+        distanceFromLine(sub(p, a), back.map((v) => v / reach) as Vec3);
+      if (
+        (off(a) > tolerance || off(b) > tolerance) &&
+        (reach < length ||
+          offBack(edge.a) > tolerance ||
+          offBack(edge.b) > tolerance)
+      )
+        continue;
       const ta = along(a);
       const tb = along(b);
       // An edge meets this one when it runs the other way along the same line.

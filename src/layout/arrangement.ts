@@ -88,6 +88,44 @@ export interface Face {
   area: number;
 }
 
+/** A cell narrower than this comes from outlines that agree only within the format's tolerance. */
+const SLIVER = 0.0012;
+
+/** Whether a cell is too narrow to be a region of its own. */
+export function isSliver({
+  outer,
+  holes,
+}: Pick<Face, "outer" | "holes">): boolean {
+  const rings = [outer, ...holes];
+  const area = rings.reduce((sum, ring) => sum + ringArea(ring) / 2, 0);
+  const perimeter = rings.reduce(
+    (sum, ring) =>
+      sum +
+      ring.reduce((length, p, i) => {
+        const [x, y] = sub(ring[(i + 1) % ring.length] as Point, p);
+        return length + Math.hypot(x, y);
+      }, 0),
+    0,
+  );
+  return (2 * area) / perimeter < SLIVER;
+}
+
+/**
+ * Whether a cell is as narrow as a sliver all along, with no wider part. A strip that tapers to
+ * nothing is up to twice as wide as it is on average.
+ */
+export function isSliverThroughout({
+  triangles,
+}: Pick<Face, "triangles">): boolean {
+  return triangles.every((ring) => {
+    const sides = ring.map((p, i) => {
+      const [x, y] = sub(ring[(i + 1) % 3] as Point, p);
+      return Math.hypot(x, y);
+    });
+    return ringArea(ring) / Math.max(...sides) < 2 * SLIVER;
+  });
+}
+
 /**
  * Triangulates the polygon whose outer ring is `outer`, less `holes`, by ear clipping. The rings
  * may run either way. Returns triangles as triples of indices into `[...outer, ...holes.flat()]`,

@@ -5,6 +5,7 @@ import {
   arrange,
   type Face,
   inRing,
+  isSliver,
   type Ring,
   ringSegments,
 } from "../layout/arrangement.ts";
@@ -22,7 +23,7 @@ import {
   scale,
   sub,
 } from "../model/vector.ts";
-import { absorbSlivers, hitsAlong, isSliver, show } from "./rings.ts";
+import { absorbSlivers, hitsAlong, show } from "./rings.ts";
 import type { Report, Site } from "./site.ts";
 import type { LandmarkCrossing } from "./types.ts";
 

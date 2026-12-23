@@ -315,7 +315,7 @@ export function facePoint({ face, origin, y, mouths }: HoleShape): Point {
 
 /** The hole and the marks of the spaces beyond its wall. */
 export function holeFrame(context: Context, placed: Placed): HoleFrame {
-  const shape = holeShape(placed, context.lod);
+  const shape = holeShape(placed, context.lod.level);
   const { face, y: inward } = shape;
   const { opening, thickness } = placed;
   const middle = placed.sill + opening.height / 2;

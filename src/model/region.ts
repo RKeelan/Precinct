@@ -89,6 +89,12 @@ function placePieces(
   return new Set(pieceMiddles(edges, other).map((p) => placePoint(p, other)));
 }
 
+/** Whether some length of an edge lies within an outline or along its edges. */
+export function runsThrough(edge: Edge, outline: readonly Edge[]): boolean {
+  const places = placePieces([edge], outline);
+  return places.has("inside") || places.has("on");
+}
+
 /** The middle of each piece of the edges, the edges being cut wherever they meet `cutters`. */
 function pieceMiddles(
   edges: readonly Edge[],

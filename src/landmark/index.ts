@@ -6,7 +6,12 @@
 import type { Finding } from "../findings.ts";
 import type { LandmarkFile } from "../format/landmark.ts";
 import type { Ring } from "../layout/arrangement.ts";
-import { arrange, inRing, ringSegments } from "../layout/arrangement.ts";
+import {
+  arrange,
+  inRing,
+  isSliver,
+  ringSegments,
+} from "../layout/arrangement.ts";
 import type { ExteriorPair, Vec2, Vec3 } from "../look.ts";
 import type { BuildingModel, Id } from "../model/types.ts";
 import { distance, type Point } from "../model/vector.ts";
@@ -15,7 +20,7 @@ import { coverageFaults, coverageOf, drawnGround } from "./coverage.ts";
 import { crossingOf } from "./crossing.ts";
 import { boundsOf, highestOver, roofFaces } from "./drawings.ts";
 import { type MemberPlan, membersOf, occupiedPlan } from "./members.ts";
-import { areaOf, clean, cleanPoint, isSliver, show } from "./rings.ts";
+import { areaOf, clean, cleanPoint, show } from "./rings.ts";
 import { type Report, reportTo, type Site, siteOf } from "./site.ts";
 import { thresholdsOf } from "./thresholds.ts";
 import type {

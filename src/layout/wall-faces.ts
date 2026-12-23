@@ -292,7 +292,8 @@ function describe(
     sign === 1 ? ring.map(local) : ring.map(local).reverse();
   const outline = localRing(polygon.outer);
   const party = owner.part === "party";
-  const projection = context.lod === "full" && !party ? MAX_PROJECTION : 0;
+  const projection =
+    context.lod.level === "full" && !party ? MAX_PROJECTION : 0;
   const run = runOf(context, body, axis, origin, first.facet);
   const storeys = storeysOf(
     context,
@@ -385,7 +386,7 @@ function describe(
     storeys,
     boundaries,
     junctions,
-    lod: context.lod,
+    lod: context.lod.level,
     seed: seedOf(owner.feature),
     projection,
     flat: [],

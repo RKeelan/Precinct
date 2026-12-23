@@ -36,6 +36,7 @@ import {
   arrange,
   boundaryStations,
   inRing,
+  isSliverThroughout,
   type Ring,
   type RegionSample,
   type Face,
@@ -60,6 +61,7 @@ import {
   beyondBoundary,
   markBeyondBoundary,
   heightBeside,
+  onSegment,
 } from "./context.ts";
 import { outlinePoints } from "./facet.ts";
 import { bends } from "./openness.ts";
@@ -1078,6 +1080,9 @@ export function makeGround(
   ];
   for (const face of arrange(ringSegments(rings))) {
     if (!inPlot(face.sample) || carrierOf(face.sample) !== undefined) continue;
+    // A wall along the plot's edge can leave a strip of ground too narrow to see. The two drawings of
+    // an exterior have the same points there, so both leave it out.
+    if (isSliverThroughout(face) && isAlong(face.outer, plot)) continue;
     writeFlat(
       shell,
       {
@@ -1113,6 +1118,17 @@ export function makeGround(
       false,
     );
   }
+}
+
+/** Whether a side of one ring lies along a side of another. */
+function isAlong(ring: Ring, other: Ring): boolean {
+  return ring.some((a, i) => {
+    const b = ring[(i + 1) % ring.length] as Point;
+    return other.some((from, j) => {
+      const to = other[(j + 1) % other.length] as Point;
+      return onSegment(a, from, to) && onSegment(b, from, to);
+    });
+  });
 }
 
 /**

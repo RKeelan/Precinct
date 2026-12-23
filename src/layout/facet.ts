@@ -5,7 +5,8 @@
  * it and the outline a kind is given all meet without a gap.
  */
 
-import type { Edge } from "../model/edges.ts";
+import type { Arc, Edge } from "../model/edges.ts";
+import { edgeToPlot, type Frame, pointIn } from "../model/frames.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
 import type { Point } from "../model/vector.ts";
 
@@ -16,10 +17,45 @@ export function stepOf(lod: Lod): number {
   return lod === "full" ? Math.PI / 24 : Math.PI / 8;
 }
 
-/** The points of an edge, from its start to its end, with a curve divided into segments. */
-export function edgePoints(edge: Edge, lod: Lod): Point[] {
+/** How a drawing divides its curves. */
+export interface Detail {
+  level: Lod;
+  /**
+   * For a reduced drawing that divides some curves as finely as a full one: whether it does so to an
+   * arc's circle over the step of the reduced level that starts at the given multiple of it.
+   */
+  isFine?: (circle: Arc, step: number) => boolean;
+}
+
+/** Every curve divided by the step of one level of detail. */
+export const uniform: Readonly<Record<Lod, Detail>> = {
+  full: { level: "full" },
+  reduced: { level: "reduced" },
+};
+
+/** The steps of the full level of detail in one of the reduced level. */
+const STEPS = Math.round(stepOf("reduced") / stepOf("full"));
+
+/**
+ * The points of an edge in the plot's frame, from its start to its end, with a curve divided into
+ * segments. `like` is a concentric arc to divide it in line with, such as the face of the wall whose
+ * centreline it is.
+ */
+export function edgePoints(
+  edge: Edge,
+  lod: Lod | Detail,
+  like: Edge = edge,
+): Point[] {
   if (edge.shape === "segment") return [edge.start, edge.end];
-  const step = stepOf(lod);
+  const { level, isFine } = typeof lod === "string" ? uniform[lod] : lod;
+  // The points of a drawing that is fine in places are those of the full level, without the ones it
+  // leaves out, so that the two levels have the same numbers.
+  const step = stepOf(isFine === undefined ? level : "full");
+  const circle = like.shape === "arc" ? like : edge;
+  const isPoint = (k: number) =>
+    isFine === undefined ||
+    k % STEPS === 0 ||
+    isFine(circle, Math.floor(k / STEPS));
   const a0 = edge.startAngle;
   const a1 = edge.startAngle + edge.sweep;
   const lo = Math.min(a0, a1);
@@ -27,7 +63,7 @@ export function edgePoints(edge: Edge, lod: Lod): Point[] {
   const angles: number[] = [];
   const slack = 1e-9 + TOLERANCE / Math.max(edge.radius, TOLERANCE);
   for (let k = Math.ceil((lo + slack) / step); k * step < hi - slack; k++) {
-    angles.push(k * step);
+    if (isPoint(k)) angles.push(k * step);
   }
   if (edge.sweep < 0) angles.reverse();
   const at = (angle: number): Point => [
@@ -37,8 +73,11 @@ export function edgePoints(edge: Edge, lod: Lod): Point[] {
   return [edge.start, ...angles.map(at), edge.end];
 }
 
-/** A closed outline as a polygon, without the first point repeated at the end. */
-export function outlinePoints(edges: readonly Edge[], lod: Lod): Point[] {
+/** A closed outline in the plot's frame as a polygon, without the first point repeated at the end. */
+export function outlinePoints(
+  edges: readonly Edge[],
+  lod: Lod | Detail,
+): Point[] {
   const points: Point[] = [];
   for (const edge of edges) {
     const list = edgePoints(edge, lod);
@@ -65,11 +104,23 @@ export function outlinePoints(edges: readonly Edge[], lod: Lod): Point[] {
   return points;
 }
 
-/** An open path as a list of points. */
-export function pathPoints(edges: readonly Edge[], lod: Lod): Point[] {
+/**
+ * An open path in a holder's frame as a list of points in that frame. Its curves are divided in the
+ * plot's frame, in line with what stands beside them.
+ */
+export function pathPoints(
+  frame: Frame,
+  edges: readonly Edge[],
+  lod: Lod | Detail,
+): Point[] {
   const points: Point[] = [];
   for (const edge of edges) {
-    const list = edgePoints(edge, lod);
+    const between = edgePoints(edgeToPlot(frame, edge), lod).slice(1, -1);
+    const list = [
+      edge.start,
+      ...between.map((p) => pointIn(frame, p)),
+      edge.end,
+    ];
     points.push(...(points.length === 0 ? list : list.slice(1)));
   }
   return points;

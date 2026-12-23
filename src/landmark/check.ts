@@ -5,6 +5,7 @@ import {
   arrange,
   type Face,
   inRing,
+  isSliver,
   ringSegments,
   SNAP,
 } from "../layout/arrangement.ts";
@@ -12,14 +13,7 @@ import type { Vec2, Vec3 } from "../look.ts";
 import { pointer } from "../model/pointer.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
 import { distance, dot, normalise, type Point, sub } from "../model/vector.ts";
-import {
-  areaOf,
-  holdsRing,
-  isSliver,
-  offRing,
-  ringFault,
-  show,
-} from "./rings.ts";
+import { areaOf, holdsRing, offRing, ringFault, show } from "./rings.ts";
 import { type Report, reportTo } from "./site.ts";
 import type { PlacementRecord } from "./types.ts";
 

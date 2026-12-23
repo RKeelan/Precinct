@@ -33,7 +33,7 @@ import type { Holder, Roof } from "../model/types.ts";
 import type { RoofSurface } from "../walls/roofs.ts";
 import type { BodyPiece } from "../bodies/outlines.ts";
 import type { Edge as PlanEdge } from "../model/edges.ts";
-import { type Lod, outlinePoints } from "./facet.ts";
+import { type Detail, type Lod, outlinePoints } from "./facet.ts";
 
 type Edge = [Vec2, Vec2];
 
@@ -46,7 +46,7 @@ const planeRoundoff = 1e-12;
 export function roofWallBody(
   piece: BodyPiece,
   edge: PlanEdge | undefined,
-  lod: Lod,
+  lod: Lod | Detail,
   limit: number,
 ): RoofWallBody {
   const { body } = piece;
@@ -251,7 +251,7 @@ export function curvedFacets(
   holder: Holder,
   surface: RoofSurface,
   outline: Vec2[],
-  lod: Lod,
+  lod: Detail,
 ): Omit<Facet, "below">[] {
   if (baseKind(roof.kind) === "dome")
     return domeFacets(roof, surface, outline, lod);
@@ -278,12 +278,12 @@ function domeFacets(
   roof: Roof,
   surface: RoofSurface,
   outline: Vec2[],
-  lod: Lod,
+  lod: Detail,
 ): Omit<Facet, "below">[] {
   const circle = surface.outline[0];
   if (circle?.shape !== "arc") return [];
   const { centre, radius } = circle;
-  const rings = lod === "full" ? 6 : 3;
+  const rings = lod.level === "full" ? 6 : 3;
   const inner = roof.oculus === undefined ? 0 : roof.oculus / 2 / radius;
   const at = (p: Vec2, t: number): Vec3 => {
     const q = add(centre, scale(sub(p, centre), t));
