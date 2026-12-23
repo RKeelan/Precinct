@@ -5,10 +5,10 @@
  * it and the outline a kind is given all meet without a gap.
  */
 
-import type { Arc, Edge } from "../model/edges.ts";
+import { type Arc, type Edge, stationAt } from "../model/edges.ts";
 import { edgeToPlot, type Frame, pointIn } from "../model/frames.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
-import type { Point } from "../model/vector.ts";
+import { cross, type Point, sub } from "../model/vector.ts";
 
 export type Lod = "full" | "reduced";
 
@@ -124,4 +124,18 @@ export function pathPoints(
     points.push(...(points.length === 0 ? list : list.slice(1)));
   }
   return points;
+}
+
+/** Whether an edge of a piece continues the plane or curve of a wall face. */
+export function alongFace(a: Point, b: Point, face: Edge): boolean {
+  const onLine = (p: Point, at: Point, direction: Point) =>
+    Math.abs(cross(sub(p, at), direction)) <= 1e-6;
+  const onTangent = (distance: number) => {
+    const { point, tangent } = stationAt(face, distance);
+    return onLine(a, point, tangent) && onLine(b, point, tangent);
+  };
+  if (face.shape === "segment") return onTangent(0);
+  const onCircle = (p: Point) =>
+    Math.abs(Math.hypot(...sub(p, face.centre)) - face.radius) <= 1e-6;
+  return (onCircle(a) && onCircle(b)) || onTangent(0) || onTangent(face.length);
 }

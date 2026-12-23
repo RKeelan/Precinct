@@ -107,6 +107,8 @@ export interface PlaneHole {
   kind?: string;
   head: WallHole["head"];
   wall: Stretch | string;
+  /** Notes a part of the wall's face that the hole takes away. */
+  take: (triangles: readonly [Point, Point, Point][]) => void;
 }
 
 const pointKey = (p: Point) => p.join(",");
