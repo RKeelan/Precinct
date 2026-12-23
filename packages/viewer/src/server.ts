@@ -35,6 +35,8 @@ import {
   isFolder,
   isScene,
   pathKey,
+  readSource,
+  type Source,
 } from "./discovery.ts";
 import type {
   FileReport,
@@ -169,31 +171,49 @@ export async function serve(
   };
   const event = () => `event: report\ndata: ${JSON.stringify(snapshot)}\n\n`;
 
+  /** Finds the files to build, and watches them unless the build is fixed. */
+  const findFiles = async () => {
+    const found = await discover(
+      explicit,
+      folders,
+      previousScenes,
+      options.stills !== undefined,
+    );
+    if (options.stills === undefined) {
+      watchFiles(
+        [
+          ...explicit,
+          ...[...found.buildings.values()].flatMap(({ path, scenes }) => [
+            path,
+            ...scenes.map((s) => s.path),
+          ]),
+        ],
+        found.scanned,
+      );
+    }
+    return found;
+  };
+  /** The names and contents of the files of a build, as one string to compare with another's. */
+  const contentsOf = (
+    found: Awaited<ReturnType<typeof discover>>,
+    sources: Map<string, Source>,
+  ) =>
+    JSON.stringify([
+      found.scenes.map(({ path, read }) => [path, read.source]),
+      [...sources],
+    ]);
+  /** The contents of the files that the latest build was made from. */
+  let builtFrom: string | undefined;
+
   /**
    * Builds the building file once, keeping the last model that built when this build fails, and
    * checks the scene against it.
    */
   const buildOnce = async (): Promise<Report> => {
     canRender = false;
-    const { buildings, initial, initialBuilding, unresolved, scanned } =
-      await discover(
-        explicit,
-        folders,
-        previousScenes,
-        options.stills !== undefined,
-      );
-    if (options.stills === undefined) {
-      watchFiles(
-        [
-          ...explicit,
-          ...[...buildings.values()].flatMap(({ path, scenes }) => [
-            path,
-            ...scenes.map((s) => s.path),
-          ]),
-        ],
-        scanned,
-      );
-    }
+    const found = await findFiles();
+    const { buildings, initial, initialBuilding, unresolved } = found;
+    const sources = new Map<string, Source>();
     const unresolvedFindings = unresolved.flatMap(
       (input) => input.read.findings,
     );
@@ -202,7 +222,10 @@ export async function serve(
     const sceneKey = initial === undefined ? null : publicKey(initial);
     for (const [key, { path, scenes }] of buildings) {
       const name = basename(path);
+      const source = await readSource(path);
+      sources.set(path, source);
       const outcome = await buildFile(path, {
+        source,
         label: labelOf(path, cwd),
         look:
           typeof options.look === "function"
@@ -288,6 +311,7 @@ export async function serve(
       report = { ...report, file: basename(initial), scene: initialScene };
     }
     builds = next;
+    builtFrom = contentsOf(found, sources);
     snapshot = {
       files: listed,
       initialFile: first?.key ?? null,
@@ -317,6 +341,22 @@ export async function serve(
     });
     return again;
   };
+
+  /**
+   * Builds again if the files are not as they were for the latest build. Systems also report a
+   * change to a file that was written before it was watched, or whose contents are the same.
+   */
+  const rebuildIfChanged = async (): Promise<void> => {
+    for (let build = again ?? running; build; build = again ?? running)
+      await build;
+    if (stopped) return;
+    const found = await findFiles();
+    const sources = new Map<string, Source>();
+    for (const { path } of found.buildings.values())
+      sources.set(path, await readSource(path));
+    if (contentsOf(found, sources) !== builtFrom) await rebuild();
+  };
+  let checking: Promise<void> | undefined;
 
   // The files' folders are watched, not the files, since an editor may save a file by replacing it.
   // Where a file is a link, the folder of the file it points to is watched. Where a folder does not
@@ -397,7 +437,13 @@ export async function serve(
           );
         if (changed !== null && !matches) return;
         clearTimeout(timer);
-        timer = setTimeout(() => void rebuild(), settle);
+        timer = setTimeout(() => {
+          // One check runs at a time, so that two do not both find the same change.
+          checking = Promise.resolve(checking).then(
+            rebuildIfChanged,
+            rebuildIfChanged,
+          );
+        }, settle);
       });
       watchers.set(folder, watcher);
     }
@@ -537,7 +583,7 @@ export async function serve(
       clearInterval(beat);
       for (const stream of streams) stream.close();
       streams.clear();
-      await Promise.all([running, again]);
+      await Promise.all([running, again, checking]);
       await server.stop(true);
     },
   };

@@ -387,6 +387,46 @@ describe("serve", () => {
   });
 });
 
+test(
+  "builds once when a file is reported as changed and its contents are the same",
+  async () => {
+    const folder = mkdtempSync(join(scratch, "same-"));
+    const copy = join(folder, "house.building.json");
+    copyFileSync(join(examples, "house.building.json"), copy);
+    const text = await readFile(copy, "utf8");
+    const builds: string[] = [];
+    const own = await serve(copy, {
+      port: 0,
+      log: (line) => builds.push(line),
+      look() {
+        // The folder is watched by now, and the build has not finished.
+        writeFileSync(copy, text);
+        return undefined;
+      },
+    });
+    const events = await connect(own);
+    try {
+      await Bun.sleep(1000);
+      expect(builds).toEqual(["Built house.building.json"]);
+      writeFileSync(copy, text);
+      await Bun.sleep(1000);
+      expect(builds).toEqual(["Built house.building.json"]);
+      // A change is still built, though the look writes the old text back while it is.
+      const first = own.report;
+      await edit(copy, (old) => old.replace('"top": 2.0', '"top": 4.0'));
+      const changed = await events.until((r) => r.model !== first.model);
+      await events.until((r) => r.model !== changed.model && r.built);
+      await Bun.sleep(1000);
+      expect(await readFile(copy, "utf8")).toBe(text);
+      expect(own.report.pieces).toEqual(first.pieces);
+    } finally {
+      await events.cancel();
+      await own.stop();
+    }
+  },
+  timeout,
+);
+
 test("builds nothing once stopped, even a build that was waiting", async () => {
   const builds: string[] = [];
   const own = await serve(file, { port: 0, log: (line) => builds.push(line) });
