@@ -530,6 +530,53 @@ test("Free turns about the middle of its subject, from above it to below", () =>
   expect(position.y).toBeLessThan(0);
 });
 
+test.each(["free", "saved-whole", "three-quarters"] as const)(
+  "turning %s moves the camera right and up about its target, within the pitch range",
+  (view) => {
+    const { orbit, frame } = framedOrbit();
+    frame(view);
+    expect(orbit.turns).toBe(true);
+    const camera = isPerspective(view) ? orbit.perspective : orbit.parallel;
+    const { target } = isPerspective(view)
+      ? orbit.perspectiveControls
+      : orbit.controls;
+    const from = camera.position.clone();
+    const centre = target.clone();
+    const distance = from.distanceTo(centre);
+    const side = new Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+    const pitch = pitchOf(direction(camera));
+    orbit.turn(0.1, 0.2);
+    expect(camera.position.clone().sub(from).dot(side)).toBeGreaterThan(0);
+    expect(camera.position.y).toBeGreaterThan(from.y);
+    expect(pitchOf(direction(camera))).toBeCloseTo(
+      pitch - MathUtils.radToDeg(0.2),
+      6,
+    );
+    expect(target.distanceTo(centre)).toBe(0);
+    expect(camera.position.distanceTo(centre)).toBeCloseTo(distance, 9);
+    // The view keeps its direction when it is framed again.
+    const aim = direction(camera);
+    frame(view);
+    expect(direction(camera).distanceTo(aim)).toBeCloseTo(0, 8);
+    orbit.turn(0, -9);
+    expect(pitchOf(direction(camera))).toBeCloseTo(view === "free" ? 90 : 0, 2);
+    orbit.turn(0, 9);
+    expect(pitchOf(direction(camera))).toBeCloseTo(-90, 2);
+  },
+);
+
+test("a floor plan and a walk do not turn", () => {
+  const { orbit, frame } = framedOrbit();
+  frame("floor-plan");
+  const before = orbit.parallel.position.clone();
+  expect(orbit.turns).toBe(false);
+  orbit.turn(1, 1);
+  expect(orbit.parallel.position.distanceTo(before)).toBe(0);
+  frame("free");
+  orbit.enable("walk");
+  expect(orbit.turns).toBe(false);
+});
+
 test.each(["free", "saved-free"] as const)(
   "the far plane stays beyond the subject as %s zooms out",
   (view) => {

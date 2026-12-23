@@ -24,34 +24,57 @@
           <select
             id="subject-select"
             aria-label="Building"
-            title="Building"
+            aria-keyshortcuts="Home End"
+            title="Building (Home or End)"
           ></select>
         </div>
         <fieldset id="view-select" aria-label="View" title="View">
-          <label>
-            <input type="radio" name="view" value="free" checked />
+          <label title="Free (1)">
+            <input
+              type="radio"
+              name="view"
+              value="free"
+              aria-keyshortcuts="1"
+              checked
+            />
             <span>Free</span>
           </label>
-          <label title="Three-quarters">
+          <label title="Three-quarters (2)">
             <input
               type="radio"
               name="view"
               value="three-quarters"
               aria-label="3/4, three-quarters"
+              aria-keyshortcuts="2"
             />
             <span>3/4</span>
           </label>
-          <label>
-            <input type="radio" name="view" value="floor-plan" />
+          <label title="Floor plan (3)">
+            <input
+              type="radio"
+              name="view"
+              value="floor-plan"
+              aria-keyshortcuts="3"
+            />
             <span>Floor plan</span>
           </label>
-          <label>
-            <input type="radio" name="view" value="walk" />
+          <label title="Walk (4)">
+            <input
+              type="radio"
+              name="view"
+              value="walk"
+              aria-keyshortcuts="4"
+            />
             <span>Walk</span>
           </label>
         </fieldset>
         <div class="field" id="level-field" hidden>
-          <select id="level-select" aria-label="Level" title="Level"></select>
+          <select
+            id="level-select"
+            aria-label="Level"
+            aria-keyshortcuts="PageUp PageDown"
+            title="Level (Page Up or Page Down)"
+          ></select>
         </div>
         <div id="cut-field" title="Cut height" hidden>
           <label class="caption" for="cut-range">Cut</label>
