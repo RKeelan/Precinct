@@ -233,6 +233,9 @@ class Points {
 
   /** The index of the point, or of a point already within `SNAP` of it. */
   index(p: Point): number {
+    // Such a point equals no other, not even itself, so the arrangement would never settle.
+    if (!Number.isFinite(p[0]) || !Number.isFinite(p[1]))
+      throw new Error(`Cannot arrange a point at ${p[0]}, ${p[1]}`);
     // A point within `SNAP` lies in another cell only across a side of this one that is as near.
     const cell = (at: number) => Math.floor(at / Points.CELL);
     // Twice `SNAP` allows for rounding.
