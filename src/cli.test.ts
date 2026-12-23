@@ -17,6 +17,7 @@ import { checkPlacement } from "./landmark/index.ts";
 import { pack } from "./landmark/test-packed.ts";
 import church from "../examples/parish-church.building.json";
 import testLook from "./test-fixtures/look.ts";
+import { range } from "./layout/test-ranges.ts";
 
 const root = join(import.meta.dir, "..");
 const cli = join(import.meta.dir, "cli.ts");
@@ -947,23 +948,23 @@ describe("precinct build --landmark", () => {
 describe("a landmark over its limits", () => {
   const building = join(root, "examples", "priory.building.json");
 
-  async function buildPriory(out: string, change?: object) {
-    const args = ["build", building, "--exteriors", "--out", out];
-    if (change !== undefined) {
-      const request = await Bun.file(
-        join(root, "examples", "priory.landmark.json"),
-      ).json();
-      // The request names its building relative to its own folder.
-      const folder = mkdtempSync(join(scratch, "priory-"));
-      copyFileSync(building, join(folder, "priory.building.json"));
-      args[1] = join(folder, "priory.building.json");
-      const path = join(folder, "priory.landmark.json");
-      writeFileSync(path, JSON.stringify({ ...request, ...change }));
-      args.push("--landmark", path);
-    }
+  async function buildPriory(out: string, change: object) {
+    const request = await Bun.file(
+      join(root, "examples", "priory.landmark.json"),
+    ).json();
+    // The request names its building relative to its own folder.
+    const folder = mkdtempSync(join(scratch, "priory-"));
+    const copy = join(folder, "priory.building.json");
+    copyFileSync(building, copy);
+    const path = join(folder, "priory.landmark.json");
+    writeFileSync(path, JSON.stringify({ ...request, ...change }));
+    return buildExteriors(copy, out, "--landmark", path);
+  }
+
+  async function buildExteriors(path: string, out: string, ...more: string[]) {
     const lines: string[] = [];
     const code = await main(
-      args,
+      ["build", path, "--exteriors", "--out", out, ...more],
       (line) => lines.push(line),
       () => {},
     );
@@ -1021,16 +1022,37 @@ describe("a landmark over its limits", () => {
   });
 
   test("is written without a request, with its report", async () => {
-    const { code, lines, files } = await buildPriory(
-      join(scratch, "priory-look"),
+    // A range of rooms with enough round columns beside it to go over a limit.
+    const file = range();
+    Object.assign(file.buildings, {
+      stoa: {
+        origin: [2, 17],
+        levels: { stylobate: 0 },
+        masses: Object.fromEntries(
+          Array.from({ length: 8 }, (_, i) => [
+            `column-${i}`,
+            {
+              outline: { circle: [2 * i, 0, 0.4] },
+              bottom: 0,
+              top: 3,
+            },
+          ]),
+        ),
+      },
+    });
+    const path = join(scratch, "columns.building.json");
+    writeFileSync(path, JSON.stringify(file));
+    const { code, lines, files } = await buildExteriors(
+      path,
+      join(scratch, "columns"),
     );
     expect(code).toBe(0);
     expect(files).toEqual([
-      "priory.mid.glb",
-      "priory.near.glb",
-      "priory.report.json",
+      "columns.mid.glb",
+      "columns.near.glb",
+      "columns.report.json",
     ]);
-    expect(lines.join("\n")).toContain("over the standard limit of 6000");
+    expect(lines.join("\n")).toContain("over the standard limit of 400");
   });
 });
 

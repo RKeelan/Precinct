@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import house from "../../examples/house.building.json";
 import { parseBuilding } from "../format/parse.ts";
@@ -36,35 +36,63 @@ test.each(["house", "parish-church"])(
   },
 );
 
-test("the ordinary shell baseline file matches the regeneration script", async () => {
-  const result = Bun.spawnSync([process.execPath, script, "--stdout"]);
-  expect(result.exitCode, result.stderr.toString()).toBe(0);
-  const file = Bun.file(
-    new URL("./ordinary-shell-baselines.txt", import.meta.url),
+/** Runs the regeneration script, and gives what it writes, its errors and its exit code. */
+async function regenerate(...options: string[]) {
+  const child = Bun.spawn([process.execPath, ...options, script, "--stdout"], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+}
+
+// The script runs beside the tests that need neither run of it, one run at a time to save memory.
+const regenerated = regenerate();
+const widened = regenerated.then(() =>
+  regenerate(
+    "--preload",
+    fileURLToPath(new URL("../test-fixtures/widen-house.ts", import.meta.url)),
+  ),
+);
+const recorded = await Bun.file(
+  new URL("./ordinary-shell-baselines.txt", import.meta.url),
+).text();
+const cases = await ordinaryShellCases();
+
+describe("the ordinary shell baseline file", () => {
+  const known = new Map<unknown, string>();
+  const baselineOf: typeof shellBaseline = (entry) => {
+    const baseline = known.get(entry) ?? shellBaseline(entry);
+    known.set(entry, baseline);
+    return baseline;
+  };
+
+  test.each(cases.map((entry, i) => [i + 1, entry] as const))(
+    "has the baseline of case %i",
+    (_, entry) => {
+      const lines = recorded.split("\n");
+      expect(lines, baselineUpdateHint).toContain(baselineOf(entry));
+    },
   );
-  const expected = formatShellBaselines(await ordinaryShellCases());
-  expect(await file.text(), baselineUpdateHint).toBe(expected);
-  expect(result.stdout.toString()).toBe(expected);
-}, 120_000);
+
+  test("matches the regeneration script", async () => {
+    const expected = formatShellBaselines(cases, baselineOf);
+    expect(recorded, baselineUpdateHint).toBe(expected);
+    const [text, errors, code] = await regenerated;
+    expect(code, errors).toBe(0);
+    expect(text).toBe(expected);
+  }, 120_000);
+});
 
 test("baseline regeneration follows a widened house with stale GLB expectations", async () => {
-  const preload = fileURLToPath(
-    new URL("../test-fixtures/widen-house.ts", import.meta.url),
-  );
-  const result = Bun.spawnSync([
-    process.execPath,
-    "--preload",
-    preload,
-    script,
-    "--stdout",
-  ]);
-  expect(result.exitCode, result.stderr.toString()).toBe(0);
+  const [text, errors, code] = await widened;
+  expect(code, errors).toBe(0);
   const [input, , shell] = shellBaseline(["full", house]).split(" ");
-  const rows = result.stdout
-    .toString()
-    .split("\n")
-    .filter((line) => line && !line.startsWith("#"));
-  expect(rows).toHaveLength((await ordinaryShellCases()).length);
+  const rows = text.split("\n").filter((line) => line && !line.startsWith("#"));
+  expect(rows).toHaveLength(cases.length);
   expect(
     rows.some(
       (row) => row.startsWith(`${input} `) || row.endsWith(` ${shell}`),

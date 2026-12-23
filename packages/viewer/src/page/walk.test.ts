@@ -513,9 +513,10 @@ describe("a walk through the house", () => {
     expect(inside.at[1]).toBeGreaterThan(1);
   });
 
-  test("goes up a main stair of any steepness", async () => {
-    // The stair climbs 2.8 in 16 steps over `run`, down to a going of 0.03.
-    for (const run of [1.8, 1, 0.5]) {
+  // The stair climbs 2.8 in 16 steps over `run`, down to a going of 0.03.
+  test.each([1.8, 1, 0.5])(
+    "goes up a main stair that climbs over %p m",
+    async (run) => {
       const file = await house();
       const building = file.buildings?.house;
       if (building?.stairs === undefined || building.shafts === undefined) {
@@ -535,8 +536,8 @@ describe("a walk through the house", () => {
       const { at } = walkFor(worldOf(file), [0.7, 0.6, 0.2], Math.PI / 2, 4);
       expect(at[2]).toBeCloseTo(3);
       expect(at[1]).toBeGreaterThan(1.5 + run);
-    }
-  });
+    },
+  );
 
   test("is stopped by a ladder, which it does not climb", async () => {
     const file = await house();
@@ -577,13 +578,14 @@ describe("a walk through the house", () => {
     expect(walker.onFloor).toBe(true);
   });
 
-  test("goes round and up a newel stair under the hall's beamed ceiling", async () => {
-    for (const [clockwise, exits] of [
-      [false, [270, 270]],
-      [true, [270, 270]],
-      [false, [270, 90]],
-      [true, [270, 90]],
-    ] as const) {
+  test.each([
+    ["anticlockwise with its head over its foot", false, [270, 270]],
+    ["clockwise with its head over its foot", true, [270, 270]],
+    ["anticlockwise with its head opposite its foot", false, [270, 90]],
+    ["clockwise with its head opposite its foot", true, [270, 90]],
+  ] as const)(
+    "goes round and up a newel stair, %s, under the hall's beamed ceiling",
+    async (_, clockwise, exits) => {
       const file = await house();
       const building = file.buildings?.house;
       if (building?.stairs === undefined || building.shafts === undefined) {
@@ -626,8 +628,8 @@ describe("a walk through the house", () => {
         highest = Math.max(highest, toPlot(walker.foot)[2]);
       }
       expect(highest).toBeCloseTo(3);
-    }
-  });
+    },
+  );
 
   test("goes from the hall down the cellar stair, under the main stair, to the cellar floor", async () => {
     const world = worldOf(await house());

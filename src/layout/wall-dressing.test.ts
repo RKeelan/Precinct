@@ -1,5 +1,5 @@
 import type { LookInput } from "../look.ts";
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { parseBuilding } from "../format/parse.ts";
 import type { BuildingEntry, FreeWall } from "../format/building.ts";
 import type {
@@ -2414,15 +2414,26 @@ function jettied(ceilingOffset: number) {
   );
 }
 
-test("a jetty describes the offset and leaves the ledge clear", () => {
-  const layout = jettied(-0.3);
-  const changes = layout.wallFaces.flatMap((r) =>
-    r.face.boundaries.filter((b) => b.kind === "jetty"),
-  );
-  expect(changes.some((b) => Math.abs((b.offset ?? 0) - 1) < 1e-6)).toBe(true);
-  expect(changes.some((b) => Math.abs((b.offset ?? 0) + 1) < 1e-6)).toBe(true);
-  checked(layout, bare);
-  checked(layout, frameLook);
+describe("a jetty", () => {
+  let laidOut: ReturnType<typeof jettied> | undefined;
+  const layout = () => (laidOut ??= jettied(-0.3));
+  test("describes the offset", () => {
+    const changes = layout().wallFaces.flatMap((r) =>
+      r.face.boundaries.filter((b) => b.kind === "jetty"),
+    );
+    expect(changes.some((b) => Math.abs((b.offset ?? 0) - 1) < 1e-6)).toBe(
+      true,
+    );
+    expect(changes.some((b) => Math.abs((b.offset ?? 0) + 1) < 1e-6)).toBe(
+      true,
+    );
+  });
+  test.each([
+    ["bare", bare],
+    ["timber-framed", frameLook],
+  ])("leaves the ledge clear with a %s look", (_, look) => {
+    checked(layout(), look);
+  });
 });
 
 test("a jettied slab over the street uses the local underside rather than the ceiling below", () => {

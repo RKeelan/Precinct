@@ -242,6 +242,8 @@ function wallOutlines(svg: string): number[][][] {
     );
 }
 
+const shellCases = await ordinaryShellCases();
+
 describe("drawPlans", () => {
   const housePlans = plansOf(house);
 
@@ -295,12 +297,15 @@ describe("drawPlans", () => {
     );
   });
 
-  test("sections every opening in the ordinary shell fixtures", async () => {
-    const files = new Set(
-      (await ordinaryShellCases()).map(([, input]) => JSON.stringify(input)),
-    );
-    for (const file of files) checkOpeningSections(JSON.parse(file));
-  });
+  const fixtures = new Set(
+    shellCases.map(([, input]) => JSON.stringify(input)),
+  );
+  test.each([...fixtures].map((file, i) => [i + 1, file] as const))(
+    "sections every opening in ordinary shell fixture %i",
+    (_, file) => {
+      checkOpeningSections(JSON.parse(file));
+    },
+  );
 
   test("sections every opening in the sunken room fixture", () => {
     checkOpeningSections(sunkenRoom);

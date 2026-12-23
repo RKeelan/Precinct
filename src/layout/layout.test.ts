@@ -35,6 +35,7 @@ import { houseWithHalfCellar } from "./test-shell-baselines.ts";
 import {
   layOut as checkedLayout,
   layOutAsFarAsBuilt as checkedPartialLayout,
+  testLayout,
 } from "./test-wall-faces.ts";
 import type { Lod } from "./facet.ts";
 
@@ -1246,6 +1247,7 @@ describe("the parish church", () => {
     }
   });
 
+  testLayout("the church", churchModel, "reduced");
   for (const lod of ["full", "reduced"] as const) {
     test(`closes the turret and stair linings at ${lod} detail`, () => {
       const model =
