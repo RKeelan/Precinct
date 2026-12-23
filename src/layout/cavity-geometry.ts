@@ -12,9 +12,7 @@ export function needsCavityFacets(plan: Plan): boolean {
   return plan.spaces.some(
     (space) =>
       space.space.ceiling === "roof" &&
-      plan.masses.some(
-        (mass) => mass.mode === "subtractive" && boxesMeet(space.box, mass.box),
-      ) &&
+      plan.masses.some((mass) => boxesMeet(space.box, mass.box)) &&
       plan.roofs.some(
         (roof) => roof.planes === undefined && boxesMeet(space.box, roof.box),
       ),

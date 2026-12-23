@@ -81,6 +81,8 @@ export function randomRange(seed: number) {
   // Every tenth seed builds something round, and another two in ten have narrow gaps over walls.
   if (seed % 10 === 6) return randomRound(random);
   const tight = seed % 10 === 5 || seed % 10 === 9;
+  // Every twentieth has tall masses against a wall that rises to a gable.
+  const gabled = seed % 20 === 7;
   const pick = <T>(from: T[]) => from[Math.floor(random() * from.length)] as T;
   const wall = { construction: "masonry", thickness: 0.4 };
   const storeys = random() < 0.35;
@@ -186,7 +188,7 @@ export function randomRange(seed: number) {
     );
   const slopes = pick([
     [40, null, 40, null],
-    [40, 40, 40, 40],
+    gabled ? [40, null, 40, null] : [40, 40, 40, 40],
     [30, null, null, null],
   ]);
   // Masses against the outer edges. One along the whole side of a room leaves the top of it open.
@@ -260,6 +262,7 @@ export function randomRange(seed: number) {
     if (!vaulted) mass(id, outline.rect, 3);
   }
   if (tight) narrowGaps(spaces, random);
+  if (gabled) massesAtGable(spaces, mass, random);
   const file = onPlot({
     ...base,
     origin: [16, 12],
@@ -332,7 +335,9 @@ function boundsOf(
 }
 
 /** A plot with a building, and a hut that has the entrance every plot must have. */
-function onPlot<T extends { spaces: Record<string, unknown> }>(building: T) {
+export function onPlot<T extends { spaces: Record<string, unknown> }>(
+  building: T,
+) {
   return {
     ...range(),
     plot: {
@@ -391,6 +396,27 @@ function narrowGaps(spaces: Record<string, unknown>, random: () => number) {
     if (top === undefined || shut.length === 0 || random() < 0.4) continue;
     const low = Number((top - pick(narrow)).toFixed(3));
     edges?.splice(pick(shut), 1, { wall, top: low });
+  }
+}
+
+/** Shuts the rooms at the start of a range, and puts masses partway along their end wall. */
+function massesAtGable(
+  spaces: Record<string, unknown>,
+  mass: (id: string, rect: number[], top: number) => void,
+  random: () => number,
+) {
+  const rooms = ["room-0-0", "room-0-1"].flatMap((id) => spaces[id] ?? []);
+  for (const { edges } of rooms as { edges: unknown[] }[])
+    edges.splice(3, 1, null);
+  for (const [i, from] of [0.3, 3.2].entries()) {
+    const long = 0.6 + 0.9 * random();
+    const rect = [-0.5, from + 0.8 * random(), 0.5 + 0.5 * random(), long];
+    const top = 4 + 5 * random();
+    mass(
+      `gable-${i}`,
+      rect.map((v) => Number(v.toFixed(2))),
+      Number(top.toFixed(2)),
+    );
   }
 }
 

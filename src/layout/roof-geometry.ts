@@ -166,6 +166,10 @@ export function crossesMasonry(
   tolerance = 1e-5,
 ): boolean {
   return cells.some((planes) => {
+    // Most triangles lie wholly beyond one side of a cell, which is quicker to find than to clip.
+    const beyond = (signed: PlaneDistance) =>
+      triangle.every((p) => signed(p) - tolerance < -planeRoundoff);
+    if (planes.some(beyond)) return false;
     const inside = planes.reduce(
       (face, signed) => clipFace(face, (p) => signed(p) - tolerance),
       triangle,

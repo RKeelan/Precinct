@@ -91,7 +91,8 @@ export class Shell {
 
   /**
    * Appends triangles with one flat normal. Each triangle is turned to run anticlockwise seen
-   * from the side `normal` points to; one with no area is left out.
+   * from the side `normal` points to. One with no area is left out, and so is one so thin that it
+   * is flat or turned over once its corners are rounded to the single precision of the buffers.
    */
   triangles(
     owner: Owner,
@@ -107,10 +108,14 @@ export class Shell {
       normal[2] / length,
     ];
     const { mesh, runs } = this.group(owner);
-    for (const [a, b, c] of triangles) {
-      const area = cross(sub(b, a), sub(c, a));
-      const facing = dot(area, n);
+    const facingOf = ([a, b, c]: readonly [Vec3, Vec3, Vec3]) =>
+      dot(cross(sub(b, a), sub(c, a)), n);
+    for (const triangle of triangles) {
+      const [a, b, c] = triangle;
+      const facing = facingOf(triangle);
       if (!(Math.abs(facing) > 1e-12)) continue;
+      if (!(facing * facingOf([rounded(a), rounded(b), rounded(c)]) > 0))
+        continue;
       const last = runs.at(-1);
       if (
         last === undefined ||
@@ -220,6 +225,11 @@ export class Shell {
     for (const [name, mesh] of merged) buffers[name] = freezeMesh(mesh);
     return { buffers, pieces, facePieces };
   }
+}
+
+/** A point as a buffer holds it, in single precision. */
+function rounded([x, y, z]: Vec3): Vec3 {
+  return [Math.fround(x), Math.fround(y), Math.fround(z)];
 }
 
 const seamTolerance = 1e-6;

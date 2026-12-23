@@ -6,11 +6,15 @@ import { parseBuilding } from "../format/parse.ts";
 import type { Model, Vec3 } from "../look.ts";
 import { resolve } from "../model/resolve.ts";
 import type { BuildingModel } from "../model/types.ts";
+import { pathEdges } from "../model/edges.ts";
 import { heightOut, pointOut } from "../model/frames.ts";
+import { distanceTo } from "../model/region.ts";
+import { TOLERANCE } from "../model/tolerance.ts";
 import { distance, type Point } from "../model/vector.ts";
 import { boxesMeet } from "../walls/box.ts";
-import { cross, sub } from "../mesh/vec3.ts";
+import { cross, dot, sub } from "../mesh/vec3.ts";
 import {
+  beyond,
   ceilingSlice,
   clearedSolidAt,
   contextOf,
@@ -21,12 +25,15 @@ import type { buildExteriors } from "./exterior.ts";
 import {
   arrange,
   inRing,
+  type RegionSample,
   type Ring,
   ringArea,
   ringSegments,
 } from "./arrangement.ts";
 import { boxOfRing } from "./floors.ts";
+import { outlinePoints } from "./facet.ts";
 import { layOut } from "./index.ts";
+import { cavityPlanOf } from "./placements.ts";
 import { trianglesOf } from "./test-closure.ts";
 import { describeOverlaps, overlappingFaces } from "./test-overlaps.ts";
 
@@ -111,13 +118,23 @@ export function buriedFaces(full: Model, model: BuildingModel): string[] {
   return [...undersides, ...vaults];
 }
 
+/** The context of a drawing, with the curved roofs as the flat facets that the shell draws. */
+function drawnContextOf(model: BuildingModel, lod: Model["lod"]) {
+  const context = contextOf(model, lod);
+  // A room open to the roof is cut from a mass up to these facets.
+  const plan = cavityPlanOf(context);
+  context.cavityPlan = plan;
+  context.bodies = { ...context.bodies, plan };
+  return context;
+}
+
 /**
  * The places in or over a room where masonry or a floor stands over open space and nothing faces
  * down to close it: beside a vault, beneath a mass, and over the head of a low wall, whatever the
  * room's ceiling. A vault closes what it covers.
  */
 export function missingUndersides(full: Model, model: BuildingModel): string[] {
-  const context = contextOf(model, "full");
+  const context = drawnContextOf(model, "full");
   const { spaces, masses } = context.bodies.plan;
   const down = trianglesOf(full.buffers, full.pieces).flatMap(
     ({ corners: [a, b, c] }) => {
@@ -236,5 +253,157 @@ export function holesFromAbove(
           `${drawing.lod}: a hole ${(width * 1000).toFixed(1)} mm wide at ${sample.map((v) => v.toFixed(3))}`,
         ]
       : [];
+  });
+}
+
+/**
+ * The places on the sides and tops of masses where a face is missing, so that the inside of the
+ * masonry shows, or where one is drawn against masonry or a floor, which hides it. It looks above
+ * the ground and clear of arcades, at masses with no opening through them. An exterior drawing is
+ * checked only where no roof is overhead, since it leaves out what the roofs hide.
+ */
+export function faultyMasses(
+  drawing: Model,
+  model: BuildingModel,
+  exterior = false,
+): string[] {
+  const context = drawnContextOf(model, drawing.lod);
+  const { pieces, fills, plan } = context.bodies;
+  // The shell draws no face of a mass that stands in the bays of an arcade.
+  const arcades = pieces
+    .flat()
+    .flatMap(({ body, outline }) => (body.is === "arcade" ? [outline] : []));
+  const triangles = trianglesOf(drawing.buffers, drawing.pieces).flatMap(
+    ({ corners, piece }) => {
+      const [a, b, c] = corners;
+      const across = cross(sub(b, a), sub(c, a));
+      const size = Math.hypot(...across);
+      const normal = across.map((x) => x / size) as Vec3;
+      return size < 1e-9 ? [] : [{ corners, normal, part: piece.part }];
+    },
+  );
+  const columns = new Map<string, [number, number][]>();
+  const solid = ([x, y, z]: Vec3) => {
+    const key = `${x},${y}`;
+    const column = columns.get(key) ?? clearedSolidAt(context, [x, y]);
+    columns.set(key, column);
+    return column.some(([a, b]) => a < z && z < b);
+  };
+  const covered = ([x, y, z]: Vec3) =>
+    plan.roofs.some(
+      (roof) =>
+        holdsAt(context, roof.outline, [x, y]) && roof.heightAt([x, y]) > z,
+    );
+  const [step, nudge, depth] = [0.13, 0.005, 0.002];
+  const upright = [...pieces.flat(), ...fills, ...plan.masses]
+    .flatMap(({ outline }) =>
+      pathEdges(outlinePoints(outline, drawing.lod), true),
+    )
+    .map((edge) => {
+      const [x, y] = [0, 1].map(
+        (i) =>
+          ((edge.end[i] as number) - (edge.start[i] as number)) / edge.length,
+      ) as Point;
+      return { edge, normal: [y, -x, 0] as Vec3 };
+    });
+  /**
+   * Whether a point on a face lies just beside an upright surface of the masonry that runs nearly
+   * along the face, so that the points in front of it and behind it can be across that surface. The
+   * points checked beside it fall on both sides of a surface that runs across the face.
+   */
+  const doubtful = ([x, y]: Vec3, out: Vec3) =>
+    upright.some(({ edge, normal }) => {
+      if (Math.abs(dot(normal, out)) < 0.8) return false;
+      const [u, v] = edge.start;
+      const inPlane = Math.abs(dot(normal, [x - u, y - v, 0])) <= 1e-6;
+      // The margin takes in the tolerance within which an outline holds a point.
+      return !inPlane && distanceTo(edge, [x, y]) < depth + 2 * TOLERANCE;
+    });
+
+  /** Checks the rectangle that runs from a corner along two axes, whose cross product faces out. */
+  const check = (
+    mass: string,
+    corner: Vec3,
+    [along, up]: [Vec3, Vec3],
+    [width, height]: Point,
+  ): string[] => {
+    const out = cross(along, up);
+    const pointAt = (u: number, v: number, w: number) =>
+      corner.map(
+        (x, i) =>
+          x +
+          u * (along[i] as number) +
+          v * (up[i] as number) +
+          w * (out[i] as number),
+      ) as Vec3;
+    const faces = triangles.flatMap(({ corners, normal, part }) => {
+      if (dot(normal, out) < 1 - 1e-5) return [];
+      if (Math.abs(dot(sub(corners[0], corner), out)) > 1e-3) return [];
+      const flat = corners.map((p): Point => {
+        const from = sub(p, corner);
+        return [dot(from, along), dot(from, up)];
+      });
+      return [{ part, flat }];
+    });
+    /** Whether the masonry behind a point is open to view, and whether a face must show there. */
+    const stateAt = ([u, v]: Point) => {
+      const front = pointAt(u, v, depth);
+      const place = [front[0], front[1]] as unknown as RegionSample;
+      const open =
+        solid(pointAt(u, v, -depth)) &&
+        beyond(context, place, front[2]).is !== "hidden";
+      // The fill of a junction hides a face, though one may still be drawn against it.
+      const shown = open && !solid(front) && !(exterior && covered(front));
+      return { open, shown };
+    };
+    const faults: string[] = [];
+    for (let u = step / 3; u < width; u += step)
+      for (let v = step / 3; v < height; v += step) {
+        const point = pointAt(u, v, 0);
+        const [x, y] = point;
+        if (arcades.some((bays) => holdsAt(context, bays, [x, y]))) continue;
+        const found = faces.filter(({ flat }) =>
+          flat.every((a, i) => {
+            const b = flat[(i + 1) % 3] as Point;
+            return (
+              (b[0] - a[0]) * (v - a[1]) >= (b[1] - a[1]) * (u - a[0]) - 1e-9
+            );
+          }),
+        );
+        // Points beside an edge of a face can belong to either side of it.
+        const about = [-nudge, nudge].flatMap((du) =>
+          [-nudge, nudge].map((dv): Point => [u + du, v + dv]),
+        );
+        const missing =
+          found.length === 0 && about.every((p) => stateAt(p).shown);
+        const hidden =
+          found.some(({ part }) => part === "mass") &&
+          !about.some((p) => stateAt(p).open);
+        if ((!missing && !hidden) || doubtful(point, out)) continue;
+        const at = point.map((n) => n.toFixed(2)).join(", ");
+        faults.push(`${mass} has ${missing ? "no" : "a hidden"} face at ${at}`);
+      }
+    return faults;
+  };
+
+  return plan.masses.flatMap(({ id, outline, box, bottom, top }) => {
+    const { min, max } = box;
+    const foot = Math.max(bottom, 0);
+    const ring = outlinePoints(outline, drawing.lod);
+    const sides = ring.flatMap((a, i) => {
+      const b = ring[(i + 1) % ring.length] as Point;
+      const [x, y] = [b[0] - a[0], b[1] - a[1]];
+      const length = Math.hypot(x, y);
+      const along: Vec3 = [x / length, y / length, 0];
+      const size: Point = [length, top - foot];
+      return check(id, [a[0], a[1], foot], [along, [0, 0, 1]], size);
+    });
+    const axes: [Vec3, Vec3] = [
+      [1, 0, 0],
+      [0, 1, 0],
+    ];
+    const size: Point = [max[0] - min[0], max[1] - min[1]];
+    const upper = top > 0 ? check(id, [min[0], min[1], top], axes, size) : [];
+    return [...sides, ...upper];
   });
 }

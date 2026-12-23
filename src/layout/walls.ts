@@ -21,6 +21,7 @@ import type {
 } from "../look.ts";
 import { newell } from "../mesh/vec3.ts";
 import * as vector3 from "../mesh/vec3.ts";
+import type { BodyPiece } from "../bodies/outlines.ts";
 import type { ArcadeEnd, Body } from "../bodies/types.ts";
 import { type Edge, type Segment, stationAt } from "../model/edges.ts";
 import { distanceAlong, distanceTo, overlap, within } from "../model/region.ts";
@@ -1376,6 +1377,45 @@ function addHole(
   }
 }
 
+/**
+ * The sloping or stepped top and foot of a piece of a wall where a plane passes through it, between
+ * the outermost of the places where the piece's outline crosses the plane. The parts that lie at
+ * the piece's own top and base are left out.
+ */
+function slopesAcross(
+  plane: Plane,
+  { body, base, top }: BodyPiece,
+  stretch: Segment,
+  crossings: number[],
+): [Point, Point][] {
+  const from = Math.min(...crossings);
+  const to = Math.max(...crossings);
+  if (body.top === undefined || !(to - from > 1e-6)) return [];
+  const samples = bodyHeights(
+    stretch,
+    body.base,
+    body.top,
+    base,
+    top,
+  )(onPlane(plane, from), onPlane(plane, to));
+  const u = (at: number) => from + (to - from) * at;
+  const level = (ends: Point) =>
+    [base, top].some((z) => ends.every((end) => Math.abs(end - z) <= 1e-9));
+  return samples.slice(1).flatMap((b, i) => {
+    const a = samples[i] as typeof b;
+    const lines: Point[] = [
+      [a.base, b.base],
+      [a.top, b.top],
+    ];
+    return lines
+      .filter((ends) => !level(ends))
+      .map(([za, zb]): [Point, Point] => [
+        [u(a.at), za],
+        [u(b.at), zb],
+      ]);
+  });
+}
+
 /** Divides a plane's faces and writes what shows. */
 function writePlane(
   context: Context,
@@ -1414,18 +1454,9 @@ function writePlane(
       ]);
   }
   const l = left(plane.direction);
-  /** Divides the face upright wherever a ring crosses the plane. */
-  const divide = (ring: Ring, top = zMax): boolean => {
-    let crossed = false;
-    const at = (u: number) => {
-      if (u > uMin + 1e-6 && u < uMax - 1e-6) {
-        crossed = true;
-        segments.push([
-          [u, zMin],
-          [u, top],
-        ]);
-      }
-    };
+  /** Where a ring crosses the plane, along it. */
+  const crossings = (ring: Ring): number[] => {
+    const found: number[] = [];
     // How far each point lies to the left of the plane, taken as 0 within a tolerance.
     const sides = ring.map((p) => {
       const s = dot(p, l) - plane.offset;
@@ -1437,10 +1468,25 @@ function writePlane(
       const sp = sides[i] as number;
       const sq = sides[(i + 1) % ring.length] as number;
       // A point on the plane divides it, so a ring that crosses at a corner is not missed.
-      if (sp === 0) at(uOf(plane, p));
+      if (sp === 0) found.push(uOf(plane, p));
       if (!(sp * sq < 0)) continue;
       const t = sp / (sp - sq);
-      at(uOf(plane, [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]));
+      found.push(
+        uOf(plane, [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]),
+      );
+    }
+    return found;
+  };
+  /** Divides the face upright wherever a ring crosses the plane. */
+  const divide = (ring: Ring, top = zMax): boolean => {
+    let crossed = false;
+    for (const u of crossings(ring)) {
+      if (u <= uMin + 1e-6 || u >= uMax - 1e-6) continue;
+      crossed = true;
+      segments.push([
+        [u, zMin],
+        [u, top],
+      ]);
     }
     return crossed;
   };
@@ -1521,10 +1567,16 @@ function writePlane(
   if (massPlane || plane.faces.some((f) => f.maker.part === "earth")) {
     const { pieces, fills } = context.bodies;
     for (const piece of pieces.flat()) {
-      if (divide(outlinePoints(piece.outline, context.lod)) || massPlane) {
+      const ring = outlinePoints(piece.outline, context.lod);
+      if (divide(ring) || massPlane) {
         across(piece.base);
         if (massPlane) across(piece.top);
       }
+      const { edge } = context.bodies.walls.stretches[
+        piece.body.stretch
+      ] as Stretch;
+      if (massPlane && edge.shape === "segment")
+        segments.push(...slopesAcross(plane, piece, edge, crossings(ring)));
     }
     for (const fill of fills) {
       if (divide(outlinePoints(fill.outline, context.lod)) || massPlane) {
@@ -1729,16 +1781,34 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
   const rings = [...level.up, ...level.down].map((f) => f.ring);
   rings.push(...level.open);
   const { plan } = context.bodies;
-  const atMass = plan.masses.some(
+  const masses = plan.masses.filter(
     (m) => m.bottom <= z + 1e-6 && z <= m.top + 1e-6,
   );
+  const atMass = masses.length > 0;
   if (atMass) {
     rings.push(...regionRings(context, z, true));
-    for (const mass of plan.masses) {
-      if (mass.bottom <= z + 1e-6 && z <= mass.top + 1e-6)
-        rings.push(
-          ...cavityRoofRings(context.cavityPlan, mass.box, z, context.lod),
-        );
+    for (const { box } of masses)
+      rings.push(...cavityRoofRings(context.cavityPlan, box, z, context.lod));
+    // The top of a mass divides where the sloping top or foot of a wall passes through it.
+    for (const {
+      body,
+      base,
+      top,
+      outline,
+      box,
+    } of context.bodies.pieces.flat()) {
+      const edge = context.bodies.walls.stretches[body.stretch]?.edge;
+      if (
+        edge?.shape !== "segment" ||
+        !body.top ||
+        z <= base ||
+        z >= top ||
+        !masses.some((mass) => boxesMeet(mass.box, box))
+      )
+        continue;
+      const ring = outlinePoints(outline, context.lod);
+      const profiles = { base: body.base, top: body.top };
+      rings.push(...standing(edge, ring, profiles, { base: z, top: z }));
     }
   }
   // Where a slab steps at a support, a wall cap can be exposed on just one side.
@@ -1768,11 +1838,8 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
   // open air.
   if (z <= 1e-6) rings.push(context.plot);
   // It divides at the outline of a mass it meets, since what lies beyond is masonry within it.
-  for (const mass of context.bodies.plan.masses) {
-    if (mass.bottom <= z + 1e-6 && z <= mass.top + 1e-6) {
-      rings.push(outlinePoints(mass.outline, context.lod));
-    }
-  }
+  for (const mass of masses)
+    rings.push(outlinePoints(mass.outline, context.lod));
   const segments: [Point, Point][] = [];
   for (const ring of rings) {
     for (let i = 0; i < ring.length; i++) {
