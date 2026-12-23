@@ -10,11 +10,15 @@ export interface LandmarkFile {
   version: 1;
   /** The path of the building file, relative to the request's folder. */
   building: string;
+  /** Which limits the drawings of the plot are held to. The default is `standard`. */
+  class?: LandmarkClass;
   members?: Record<Id, MemberRequest>;
   /** The members each public entrance serves, by the identifier of its opening or passage. */
   thresholds?: Record<Id, ThresholdRequest>;
   crossing?: CrossingRequest;
 }
+
+export type LandmarkClass = "standard" | "compound";
 
 export interface MemberRequest {
   /**

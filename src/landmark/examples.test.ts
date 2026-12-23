@@ -3,7 +3,9 @@
 import { expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { basename, join } from "node:path";
+import { validateBytes } from "gltf-validator";
 import type { LandmarkFile } from "../format/landmark.ts";
+import { writeGltf } from "../gltf/write.ts";
 import { parseBuilding, parseLandmark } from "../format/parse.ts";
 import { buildExteriors } from "../layout/exterior.ts";
 import { highestTop } from "../bodies/interiors.ts";
@@ -19,11 +21,15 @@ import type { Point } from "../model/vector.ts";
 import { highest } from "../walls/profiles.ts";
 import {
   checkAssignments,
+  checkLimits,
+  checkPacked,
   checkPlacement,
   type LandmarkMember,
+  landmarkReport,
   type PlacementRecord,
   placementRecord,
 } from "./index.ts";
+import { pack } from "./test-packed.ts";
 
 const examples = join(import.meta.dir, "..", "..", "examples");
 const files = readdirSync(examples);
@@ -86,6 +92,66 @@ test("every request is of an example that can be drawn", async () => {
     expect(drawn.map((made) => made.name)).toContain(name);
   }
 });
+
+test("the examples with exterior drawings are these", () => {
+  expect(
+    Object.fromEntries(
+      drawn.map(({ name, request }) => [name, request?.class ?? "none"]),
+    ),
+  ).toEqual({
+    "distribution-tank": "none",
+    "parish-church": "standard",
+    "podium-temple": "standard",
+    priory: "compound",
+    "public-baths": "compound",
+  });
+});
+
+test.each(drawn)(
+  "the drawings of $name are within its limits, and pass the check once packed",
+  async ({ building, pair, request, record }) => {
+    const report = landmarkReport(building, pair, request?.class);
+    expect(checkLimits(report)).toEqual([]);
+    const files = {
+      near: await writeGltf(pair.near),
+      mid: await writeGltf(pair.mid),
+    };
+    for (const level of ["near", "mid"] as const) {
+      const { triangles, materials, byMaterial, byFeature } = report[level];
+      const { info } = await validateBytes(files[level]);
+      expect({ triangles, materials }).toEqual({
+        triangles: info.totalTriangleCount,
+        materials: info.materialCount,
+      });
+      for (const counts of [byMaterial, byFeature]) {
+        const listed = Object.values(counts);
+        expect(listed.reduce((a, b) => a + b, 0)).toBe(triangles);
+        expect(listed).toEqual(listed.toSorted((a, b) => b - a));
+      }
+      // Every feature listed is one the author wrote, not a copy or a part of it.
+      for (const id of Object.keys(byFeature)) {
+        const feature = building.features.get(id);
+        expect(feature, id).toBeDefined();
+        expect(feature?.copyOf, id).toBeUndefined();
+      }
+    }
+    const exported = {
+      ...files,
+      report: JSON.parse(JSON.stringify(report)),
+      placement: JSON.parse(JSON.stringify(record)),
+    };
+    const packed = { near: pack(files.near), mid: pack(files.mid) };
+    const check = checkPacked(exported, packed);
+    expect(check.findings).toEqual([]);
+    expect(check.packed).toMatchObject({
+      near: {
+        triangles: report.near.triangles,
+        materials: report.near.materials,
+      },
+      mid: { triangles: report.mid.triangles, materials: report.mid.materials },
+    });
+  },
+);
 
 test.each(drawn)("the record of $name survives being written", ({ record }) => {
   const written = JSON.parse(JSON.stringify(record));

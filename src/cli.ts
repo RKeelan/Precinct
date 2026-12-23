@@ -1,7 +1,16 @@
 #!/usr/bin/env bun
 /** The `precinct` command. */
 
-import { mkdirSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { networkInterfaces } from "node:os";
 import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -17,7 +26,12 @@ import { buildExteriors } from "./layout/exterior.ts";
 import { UnbuiltError } from "./layout/index.ts";
 import {
   checkAssignments,
-  type LandmarkAssignments,
+  checkLimits,
+  checkPacked,
+  type DrawingLimits,
+  landmarkLimits,
+  type LandmarkReport,
+  landmarkReport,
   placementRecord,
 } from "./landmark/index.ts";
 import type { ExteriorPair, Look } from "./look.ts";
@@ -28,6 +42,7 @@ import * as scene from "./scene/index.ts";
 const usage = [
   "Usage: precinct validate <file>",
   "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>] [--exteriors [--landmark <request>]]",
+  "       precinct check-packed <folder> --near <file> --mid <file> [--name <name>]",
   "       precinct plan <file> --out <folder>",
   "       precinct serve <path>... [--host <address>] [--port <n>] [--look <module>] [--texture-size <pixels>]",
   "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>] [--texture-size <pixels>]",
@@ -50,6 +65,10 @@ export async function main(
       if (look === null) return 1;
       return buildFile(file, { ...options, look: look ?? plain }, out, err);
     }
+  }
+  if (command === "check-packed" && file !== undefined) {
+    const options = packedOptions(rest);
+    if (options !== undefined) return checkPackedFiles(file, options, out, err);
   }
   if (command === "plan" && file !== undefined) {
     const [flag, folder, ...extra] = rest;
@@ -269,7 +288,7 @@ async function buildFile(
         building,
         buildExteriors(building, look),
         request,
-        { ...options, out },
+        { folder: options.out, textureSize, out },
       );
       if (made === undefined) return 1;
       outputs = made;
@@ -322,10 +341,10 @@ async function writeOutputs(
       rmSync(path);
       if (data === undefined) removed.push(path);
     }
-    for (const { path, data, draft, note } of files) {
+    for (const { path, data, draft } of files) {
       if (data === undefined) continue;
       renameSync(draft, path);
-      out(`Wrote ${path}${note === undefined ? "" : ` (${note})`}`);
+      out(`Wrote ${path}`);
     }
     for (const path of removed) out(`Removed ${path}`);
   } finally {
@@ -337,23 +356,26 @@ async function writeOutputs(
 interface Output {
   name: string;
   data?: string | Uint8Array;
-  /** What the file holds, for the report. */
-  note?: string;
 }
 
 /**
- * The files of a landmark: its two exterior drawings and their placement record. Where a request is
- * given and the record cannot be made, prints why and returns undefined. Without a request, prints
- * what one must state and leaves the record out.
+ * The files of a landmark: its two exterior drawings, the report of what they use and their
+ * placement record. Where a request is given, and the record cannot be made or the drawings are
+ * over the limits of the landmark's class, prints why and returns undefined. Without a request,
+ * prints the same but returns the drawings, with the record left out if it cannot be made.
  */
 async function landmarkOutputs(
   name: string,
   building: BuildingModel,
   pair: ExteriorPair,
-  request: LandmarkAssignments | undefined,
-  options: { textureSize?: number; out: (line: string) => void },
+  request: LandmarkFile | undefined,
+  options: {
+    folder: string;
+    textureSize?: number;
+    out: (line: string) => void;
+  },
 ): Promise<Output[] | undefined> {
-  const { textureSize, out } = options;
+  const { folder, textureSize, out } = options;
   const placement = placementRecord(building, pair, request);
   if (!placement.ok) {
     if (placement.about === "record")
@@ -367,23 +389,175 @@ async function landmarkOutputs(
     else
       out("The request does not match the building. Paths are in the request.");
     for (const finding of placement.findings) out(formatFinding(finding));
-    if (request !== undefined) return undefined;
+  }
+  const report = landmarkReport(building, pair, request?.class);
+  const within = printReport(report, request, out);
+  if (request !== undefined && !(placement.ok && within)) {
+    const earlier = ["near.glb", "mid.glb", "report.json", "placement.json"]
+      .map((ending) => join(folder, `${name}.${ending}`))
+      .some((path) => existsSync(path));
+    out(
+      `Nothing was written.${earlier ? ` The files of an earlier build in ${folder} are unchanged.` : ""} Use --exteriors without --landmark to write the drawings.`,
+    );
+    return undefined;
   }
   const outputs: Output[] = [];
   for (const level of ["near", "mid"] as const) {
-    const drawing = pair[level];
-    const triangles = drawing.pieces.reduce((n, p) => n + p.count / 3, 0);
-    const materials = Object.keys(drawing.buffers).length;
     outputs.push({
       name: `${name}.${level}.glb`,
-      data: await writeGltf(drawing, { textureSize }),
-      note: `${triangles} triangles, ${materials} materials`,
+      data: await writeGltf(pair[level], { textureSize }),
     });
   }
+  outputs.push({
+    name: `${name}.report.json`,
+    data: `${JSON.stringify(report, null, 2)}\n`,
+  });
   const record: Output = { name: `${name}.placement.json` };
   if (placement.ok)
     record.data = `${JSON.stringify(placement.record, null, 2)}\n`;
   return [...outputs, record];
+}
+
+/** The most features listed for a drawing that is over its limits. */
+const MOST_FEATURES = 8;
+
+/**
+ * Prints what the drawings use of their limits and, for one that is over, what uses the most.
+ * Returns whether both are within them.
+ */
+function printReport(
+  report: LandmarkReport,
+  request: LandmarkFile | undefined,
+  out: (line: string) => void,
+): boolean {
+  for (const level of ["near", "mid"] as const)
+    out(usageLine(level, report[level], report[level].limits));
+  const findings = checkLimits(report);
+  if (findings.length === 0) return true;
+  for (const finding of findings) out(formatFinding(finding));
+  for (const level of ["near", "mid"] as const) {
+    const { triangles, materials, limits, byFeature, byMaterial } =
+      report[level];
+    if (triangles <= limits.triangles && materials <= limits.materials)
+      continue;
+    const features = Object.entries(byFeature);
+    const most = features.slice(0, MOST_FEATURES);
+    const more = features.length - most.length;
+    out(
+      `Triangles in the ${level} drawing by feature: ${listCounts(most)}${more > 0 ? ` and ${more} more` : ""}`,
+    );
+    out(
+      `Triangles in the ${level} drawing by material: ${listCounts(Object.entries(byMaterial))}`,
+    );
+  }
+  if (request?.class === undefined)
+    out(
+      'These are the limits of a standard landmark. A request can state "class": "compound" for a larger one.',
+    );
+  return false;
+}
+
+function usageLine(
+  level: string,
+  used: DrawingLimits,
+  limits: DrawingLimits,
+): string {
+  return `${level} drawing: ${used.triangles} of ${limits.triangles} triangles, ${used.materials} of ${limits.materials} materials`;
+}
+
+function listCounts(counts: [string, number][]): string {
+  return counts.map(([name, count]) => `${name} ${count}`).join(", ");
+}
+
+interface PackedOptions {
+  near: string;
+  mid: string;
+  /** The name of the export, where the folder holds several. */
+  name?: string;
+}
+
+function packedOptions(args: string[]): PackedOptions | undefined {
+  const given = new Map<string, string>();
+  for (let i = 0; i < args.length; i += 2) {
+    const [flag, value] = [args[i] as string, args[i + 1]];
+    if (
+      !["--near", "--mid", "--name"].includes(flag) ||
+      given.has(flag) ||
+      !value ||
+      value.startsWith("--")
+    )
+      return undefined;
+    given.set(flag, value);
+  }
+  const [near, mid] = [given.get("--near"), given.get("--mid")];
+  if (near === undefined || mid === undefined) return undefined;
+  return { near, mid, name: given.get("--name") };
+}
+
+/**
+ * Checks a packed pair of drawings against the export in a folder. Returns 1 where they do not
+ * match it or are over its limits, and 2 where a file cannot be read.
+ */
+async function checkPackedFiles(
+  folder: string,
+  options: PackedOptions,
+  out: (line: string) => void,
+  err: (line: string) => void,
+): Promise<number> {
+  let reading = folder;
+  const read = (path: string) => {
+    reading = path;
+    return readFileSync(path);
+  };
+  let files: Parameters<typeof checkPacked>;
+  try {
+    const ending = ".report.json";
+    const names = readdirSync(folder)
+      .filter((file) => file.endsWith(ending))
+      .map((file) => basename(file, ending));
+    const [only, ...others] = names;
+    const name = options.name ?? only;
+    if (name === undefined) {
+      err(
+        `${folder} has no export report. Use precinct build --exteriors to write one.`,
+      );
+      return 2;
+    }
+    if (options.name === undefined && others.length > 0) {
+      err(
+        `${folder} has more than one export: ${names.join(", ")}. Use --name <name> to choose one.`,
+      );
+      return 2;
+    }
+    const part = (ending: string) => read(join(folder, `${name}.${ending}`));
+    const json = (ending: string): unknown =>
+      JSON.parse(part(ending).toString("utf8"));
+    files = [
+      {
+        report: json("report.json"),
+        placement: json("placement.json"),
+        near: part("near.glb"),
+        mid: part("mid.glb"),
+      },
+      { near: read(options.near), mid: read(options.mid) },
+    ];
+  } catch (error) {
+    err(
+      `Cannot read ${reading}: ${error instanceof Error ? error.message : error}`,
+    );
+    return 2;
+  }
+  const { packed, findings } = checkPacked(...files);
+  if (packed !== undefined) {
+    const limits = landmarkLimits[packed.class];
+    for (const level of ["near", "mid"] as const)
+      out(usageLine(level, packed[level], limits[level]));
+    out(
+      `packed pair: ${packed.download} of ${limits.download} bytes to download, ${packed.resident} of ${limits.resident} bytes in memory`,
+    );
+  }
+  for (const finding of findings) out(formatFinding(finding));
+  return findings.some(isError) ? 1 : 0;
 }
 
 /**
