@@ -3,6 +3,7 @@ import type { Point } from "../model/vector.ts";
 import {
   arrange,
   inFace,
+  inRing,
   ringArea,
   ringSegments,
   triangulate,
@@ -28,6 +29,26 @@ function triangulatedArea(points: Point[], indices: number[]): number {
   }
   return total;
 }
+
+describe("inRing", () => {
+  test("puts a point on the edge between two rings in exactly one of them", () => {
+    const random = randomOf(7);
+    const coordinate = () => Math.round(random() * 200) / 10;
+    for (let i = 0; i < 2000; i++) {
+      const a: Point = [coordinate(), coordinate()];
+      const b: Point = [coordinate() + 20, coordinate()];
+      const left: Point = [(a[0] + b[0]) / 2, 40];
+      const right: Point = [(a[0] + b[0]) / 2, -20];
+      const t = random();
+      const p: Point = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+      const held = [
+        [a, b, left],
+        [b, a, right],
+      ].filter((ring) => inRing(p, ring));
+      expect(held, `${p} between ${a} and ${b}`).toHaveLength(1);
+    }
+  });
+});
 
 describe("triangulate", () => {
   test("triangulates a polygon with a hole, anticlockwise", () => {

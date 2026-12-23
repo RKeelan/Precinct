@@ -190,6 +190,55 @@ export const quadrangleMembers: Record<string, { region: [number, number][] }> =
     },
   };
 
+/** A room 4 m deep, entered from the back, with a porch in front that is open along its front edge. */
+export const porch = (
+  width: number,
+  depth: number,
+  rotation = 0,
+): BuildingFile => ({
+  ...defaults,
+  defaults: { wall: "thin", partition: "thin", surface: "stone" },
+  plot: { outline: { rect: [0, 0, 20, 20] }, frontage: [0], surface: "grass" },
+  buildings: {
+    house: {
+      origin: [8, 6.3],
+      rotation,
+      levels: { ground: 0 },
+      spaces: {
+        porch: {
+          level: "ground",
+          outline: { rect: [0, 0, width, depth] },
+          ceiling: { kind: "flat", top: 3 },
+          edges: ["open", null, null, null],
+        },
+        room: {
+          level: "ground",
+          outline: { rect: [0, depth, width, 4] },
+          ceiling: { kind: "flat", top: 3 },
+        },
+      },
+      openings: {
+        door: {
+          on: "room",
+          edge: 2,
+          at: width / 2,
+          width: 1,
+          height: 2,
+          kind: "door",
+          entrance: true,
+        },
+      },
+      roofs: {
+        roof: {
+          kind: "flat",
+          outline: { rect: [0, 0, width, depth + 4] },
+          eaves: 3.4,
+        },
+      },
+    },
+  },
+});
+
 /** A round tower on grass, reached by a gate in the plot's wall. */
 export const roundTower: BuildingFile = {
   ...defaults,
