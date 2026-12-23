@@ -209,8 +209,25 @@ function arcsMeet(a: Arc, b: Arc): Point[] {
   return points.filter((p) => onArc(a, p) && onArc(b, p));
 }
 
+/** Whether two edges are too far apart along an axis to meet, an arc being taken as its whole circle. */
+function apartAlong(axis: 0 | 1, a: Edge, b: Edge): boolean {
+  const least = (edge: Edge) =>
+    edge.shape === "arc"
+      ? edge.centre[axis] - edge.radius
+      : Math.min(edge.start[axis], edge.end[axis]);
+  const greatest = (edge: Edge) =>
+    edge.shape === "arc"
+      ? edge.centre[axis] + edge.radius
+      : Math.max(edge.start[axis], edge.end[axis]);
+  // Ten times the tolerance allows for the rounding of edges that are nearly parallel.
+  const gap = 10 * TOLERANCE;
+  return least(a) > greatest(b) + gap || least(b) > greatest(a) + gap;
+}
+
 /** The points where two edges meet, with the ends of the length they share where they overlap. */
 export function meetings(a: Edge, b: Edge): Point[] {
+  const sound = a.length > 0 && b.length > 0;
+  if (sound && (apartAlong(0, a, b) || apartAlong(1, a, b))) return [];
   const shared = sharedLength(a, b);
   if (shared !== undefined) return shared;
   if (a.shape === "segment" && b.shape === "segment") {
