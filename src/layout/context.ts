@@ -4,29 +4,28 @@
  * marks of the spaces and a way to tell what lies beyond a face.
  */
 
-import type { Placement, Side, Vec3 } from "../look.ts";
 import { layoutOf } from "../bodies/derive.ts";
+import { cavityAt, topAt } from "../bodies/interiors.ts";
 import { type Layout as Bodies, sliceAt } from "../bodies/layout.ts";
 import { type Placed, placeAll } from "../bodies/opening-checks.ts";
-import { cavityAt, topAt } from "../bodies/interiors.ts";
-import { heightAt, highest, lowest } from "../walls/profiles.ts";
-import { distanceAlong, overlap } from "../model/region.ts";
-import { TOLERANCE } from "../model/tolerance.ts";
-import { type Edge, stationAt } from "../model/edges.ts";
+import type { Placement, Side, Vec3 } from "../look.ts";
+import { type Edge, pathEdges } from "../model/edges.ts";
 import { edgeToPlot, heightOut } from "../model/frames.ts";
 import { holderById } from "../model/queries.ts";
+import { distanceAlong, overlap } from "../model/region.ts";
+import { TOLERANCE } from "../model/tolerance.ts";
 import type { BuildingModel, Holder, Id, Wing } from "../model/types.ts";
 import {
   add,
+  distance,
   left,
   normalise,
   type Point,
   scale,
   sub,
 } from "../model/vector.ts";
-import { boxesMeet } from "../walls/box.ts";
+import { boxesMeet, boxOf } from "../walls/box.ts";
 import { deriveWalls } from "../walls/derive.ts";
-import { thicknessOf } from "../walls/extensions.ts";
 import {
   compareMasses,
   cutsMass,
@@ -34,24 +33,37 @@ import {
   type PlanMass,
   type PlanSpace,
 } from "../walls/plan.ts";
+import { heightAt, highest, lowest } from "../walls/profiles.ts";
+import {
+  highestAt,
+  type Plane,
+  planeHeight,
+  type RoofSurface,
+} from "../walls/roofs.ts";
 import {
   affectsSlabBearing,
   ceilingBeneath,
   unsupportedUnderside,
 } from "../walls/slabs.ts";
-import { type Plane, highestAt, planeHeight } from "../walls/roofs.ts";
-import { type Lod, outlinePoints } from "./facet.ts";
+import type { ArcadeStanding } from "../walls/types.ts";
 import {
-  pointBeside,
+  type RegionSample,
+  type Ring,
+  SNAP,
   adjacentStation,
   boundaryStations,
   inRing,
-  type Ring,
-  type RegionSample,
+  pointBeside,
   ringArea,
-  SNAP,
 } from "./arrangement.ts";
-import { clipCover, facetPlane, roofPointToPlot } from "./roof-geometry.ts";
+import { type Lod, outlinePoints } from "./facet.ts";
+import { leastGap, type Openness, opennessOf } from "./openness.ts";
+import {
+  clipCover,
+  curvedFacets,
+  facetPlane,
+  roofPointToPlot,
+} from "./roof-geometry.ts";
 
 /** Something the file uses that this layout does not build yet. */
 export interface Unbuilt {
@@ -82,7 +94,8 @@ export interface Context {
   /** A representative slab underside for each building space, used to bound shell cuts. */
   undersides: Map<Id, number>;
   slabRoofs: Map<PlanSpace, { ring: Ring; plane: Plane }[]>;
-  /** The spaces that are enclosed: roofed, with no chain of joined spaces to the open air. */
+  openness: Openness;
+  /** The spaces that are enclosed: roofed, and not open to the outdoors. */
   enclosed: Set<Id>;
   /** Notes something the file uses that is not built, once for each feature and description. */
   unbuilt(feature: Id, what: string): void;
@@ -126,6 +139,7 @@ export function contextOf(model: BuildingModel, lod: Lod): Context {
     bottom: 0,
     undersides: undersidesOf(bodies),
     slabRoofs: new Map(),
+    openness: { rooms: new Set(), lofts: new Set(), at: () => false },
     enclosed: new Set(),
     unbuilt(feature, what) {
       const key = `${feature}\u0000${what}`;
@@ -144,7 +158,9 @@ export function contextOf(model: BuildingModel, lod: Lod): Context {
   }
   context.bottom = earthBottom(context);
   context.openSpans = openSpansOf(context);
-  context.enclosed = enclosedSpaces(context);
+  context.openness = opennessOf(context);
+  for (const { id, roofed } of context.bodies.plan.spaces)
+    if (roofed && !context.openness.rooms.has(id)) context.enclosed.add(id);
   return context;
 }
 
@@ -456,82 +472,48 @@ export function buildingFor(context: Context, feature: Id): Id {
   return holder.sort === "wing" ? (holder as Wing).building : holder.id;
 }
 
+/**
+ * The surfaces of roofs, with each curved one resolved to the planes of its mesh. `closed` covers
+ * an oculus as well.
+ */
+export function facetedRoofs(
+  context: Context,
+  roofs: readonly RoofSurface[],
+  closed = false,
+): RoofSurface[] {
+  return roofs.flatMap((surface): RoofSurface[] => {
+    if (surface.planes !== undefined) return [surface];
+    const holder = holderFor(context, surface.id);
+    const roof = holder.roofs.get(surface.id);
+    if (roof === undefined) return [surface];
+    return curvedFacets(
+      closed ? { ...roof, oculus: undefined } : roof,
+      holder,
+      surface,
+      outlinePoints(surface.outline, context.lod),
+      context.lod,
+    ).flatMap(({ points }) => {
+      const ring = points.map(([x, y]): Point => [x, y]);
+      const plane = facetPlane(points);
+      // A facet over an edge that the apex stands on is upright.
+      if (plane === undefined || ringArea(ring) <= 1e-9) return [];
+      const outline = pathEdges(ring, true);
+      return [
+        {
+          id: surface.id,
+          outline,
+          box: boxOf(outline),
+          planes: [plane],
+          heightAt: (p: Point) => planeHeight(plane, p),
+        },
+      ];
+    });
+  });
+}
+
 /** The mark of a space: `inside` where it is enclosed. */
 export function markOf(context: Context, space: Id): Side {
   return context.enclosed.has(space) ? "inside" : "outside";
-}
-
-/**
- * The enclosed spaces. Spaces are joined across the bays of arcades, and across open edges with no
- * masonry against them; a space open to the sky is the open air, as is the far side of an arcade or
- * an open edge where no space lies.
- */
-function enclosedSpaces(context: Context): Set<Id> {
-  const { plan, walls } = context.bodies;
-  const parent = new Map<string, string>();
-  const find = (x: string): string => {
-    let root = x;
-    while (parent.has(root) && parent.get(root) !== root) {
-      root = parent.get(root) as string;
-    }
-    parent.set(x, root);
-    return root;
-  };
-  const join = (a: string, b: string) => {
-    const ra = find(a);
-    const rb = find(b);
-    if (ra !== rb) parent.set(ra, rb);
-  };
-  const air = "\u0000air";
-  for (const space of plan.spaces) {
-    if (!space.roofed) join(space.id, air);
-  }
-  for (const stretch of walls.stretches) {
-    for (const band of stretch.bands) {
-      const { stands } = band;
-      if (stands.is === "wall") continue;
-      const base = lowest(band.base);
-      // An arcade joins its sides only up to the crowns of its bays; above them it is a wall.
-      if (stands.is === "arcade") {
-        const bays = context.bodies.arcades.find(
-          (a) =>
-            a.space === stands.source.space && a.edge === stands.source.edge,
-        );
-        const crown = Math.max(...(bays?.bays.map((b) => b.crown) ?? []));
-        if (!(base < crown - 1e-6)) continue;
-      }
-      const { left: l, right: r } = band;
-      if (l !== undefined && r !== undefined) {
-        join(l, r);
-        continue;
-      }
-      const one = l ?? r;
-      if (one === undefined) continue;
-      const { point, tangent } = stationAt(
-        stretch.edge,
-        stretch.edge.length / 2,
-      );
-      const away = scale(left(tangent), l === undefined ? 1 : -1);
-      // Probe beyond the outer face and above the sill. At the centreline
-      // the uncut arcade is masonry, and below the floor it can meet earth.
-      const face = add(point, scale(away, thicknessOf(band) / 2));
-      const foot =
-        stands.is === "arcade"
-          ? stands.sill
-          : (plan.spaceById.get(one)?.floor ?? base);
-      const z = heightBeside(context, face, Math.max(base, foot), 1);
-      // A sample set back from the eaves can lie under a sloping roof
-      // even though the open band starts above the roof at the boundary.
-      const found = beyondBoundary(context, face, away, z, point, z, [], face);
-      if (found.is === "hidden") continue;
-      join(one, found.is === "space" ? found.space.id : air);
-    }
-  }
-  const enclosed = new Set<Id>();
-  for (const space of plan.spaces) {
-    if (space.roofed && find(space.id) !== find(air)) enclosed.add(space.id);
-  }
-  return enclosed;
 }
 
 /**
@@ -549,6 +531,41 @@ export function ceilingSlice(
       ? heightOut(holder.frame, ceiling.springing) + 1e-4
       : (ceilingTop ?? Infinity) - 1e-4;
   return sliceAt(context.bodies.interiors.get(id), z);
+}
+
+/** The height of the highest crown among the bays of an arcade. */
+export function crownOf(context: Context, { source }: ArcadeStanding): number {
+  const bays = context.bodies.arcades.find(
+    (a) => a.space === source.space && a.edge === source.edge,
+  );
+  return Math.max(...(bays?.bays.map((b) => b.crown) ?? []));
+}
+
+/**
+ * The middle of each part of a line from `a` to `b` that the rings divide it into, where they meet
+ * a face at an offset from the line. Different things can stand against each part.
+ */
+export function partsAlong(
+  a: Point,
+  b: Point,
+  offset: Point,
+  rings: Ring[],
+): Point[] {
+  const length = distance(a, b);
+  const along = scale(sub(b, a), 1 / length);
+  const stations = [
+    0,
+    length,
+    ...boundaryStations(add(a, offset), along, rings),
+  ]
+    .filter((at) => at >= 0 && at <= length)
+    .sort((x, y) => x - y);
+  return stations.flatMap((from, i) => {
+    const to = stations[i + 1];
+    if (to === undefined || to - from < Math.min(leastGap, length / 2))
+      return [];
+    return [add(a, scale(along, (from + to) / 2))];
+  });
 }
 
 /**
@@ -882,10 +899,6 @@ function onRing(ring: Ring, p: Point): boolean {
  * The heights through which masonry stands at a point, as the shell facets it: the bodies of walls
  * and masses, without the fills of junctions.
  */
-export function masonryAt(context: Context, p: Point): [number, number][] {
-  return masonryAtPoint(context, p);
-}
-
 function masonryAtPoint(
   context: Context,
   p: Point,
@@ -940,6 +953,77 @@ function solidAtPoint(context: Context, p: Point): [number, number][] {
     }
   }
   return ranges;
+}
+
+/** The heights at which spaces keep clear of a mass that gives way to them. */
+export function cutsAt(
+  context: Context,
+  mass: PlanMass,
+  p: Point,
+): [number, number][] {
+  const { plan, interiors } = context.bodies;
+  return plan.spaces
+    .filter((space) => cutsMass(space, mass))
+    .flatMap((space) =>
+      (interiors.get(space.id)?.slices ?? [])
+        .filter(({ outline }) => inRing(p, outlinePoints(outline, context.lod)))
+        .map(({ base, top = Infinity }): [number, number] => [
+          base,
+          Math.min(top, topAt(plan, space, p)),
+        ]),
+    );
+}
+
+/** The heights through which masonry stands at a point, without the rooms cut from the masses. */
+export function clearedSolidAt(context: Context, p: Point): [number, number][] {
+  const { bodies } = context;
+  const { plan } = bodies;
+  const walls = {
+    ...context,
+    bodies: { ...bodies, plan: { ...plan, masses: [] } },
+  };
+  const parts = solidAtPoint(walls, p);
+  for (const mass of plan.masses) {
+    if (!holdsAt(context, mass.outline, p)) continue;
+    let from = mass.bottom;
+    for (const [low, high] of cutsAt(context, mass, p).sort(
+      (a, b) => a[0] - b[0],
+    )) {
+      const to = Math.min(low, mass.top);
+      if (to > from) parts.push([from, to]);
+      from = Math.max(from, high);
+    }
+    if (mass.top > from) parts.push([from, mass.top]);
+  }
+  return parts;
+}
+
+/**
+ * The side of the underside of a slab or a mass over a wall beside a vault. A vault stops at the
+ * face of a wall that ends below its top, so what lies above closes the space over that wall.
+ * Undefined where the vault covers the point or masonry stands right beneath it.
+ */
+export function besideVault(
+  context: Context,
+  p: RegionSample,
+  underside: number,
+): Side | undefined {
+  const below = roomBeneath(context, p, underside);
+  if (below === undefined) return;
+  const covered = ceilingSlice(context, below.space);
+  if (covered && !holdsAt(context, covered.outline, p)) return below.side;
+}
+
+/** The room right beneath an underside. Undefined where masonry or the open air is there. */
+export function roomBeneath(
+  context: Context,
+  p: RegionSample,
+  underside: number,
+) {
+  const z = heightBeside(context, p, underside, -1);
+  if (clearedSolidAt(context, p).some(([a, b]) => a <= z && z <= b)) return;
+  const below = beyondVertical(context, p, underside, -1);
+  return below.is === "space" ? below : undefined;
 }
 
 /** Whether a space has a floor of its own, rather than the plot's floor running on under it. */

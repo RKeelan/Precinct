@@ -1,17 +1,18 @@
 /**
  * The horizontal parts of the shell: floors with their areas and risers, flat ceilings, the cuts
  * a shaft makes through floor slabs and the ground, the undersides and edges of slabs that overhang,
- * and the ground.
+ * and the ground. The undersides of masses that stand through a roof are here too, though they slope.
  */
 
 import type { ShellPart, Side, Vec3 } from "../look.ts";
-import { sliceAt } from "../bodies/layout.ts";
+import { topAt } from "../bodies/interiors.ts";
+import { sliceAt, topOf } from "../bodies/layout.ts";
 import { across } from "../bodies/spots.ts";
 import { type Edge, stationAt } from "../model/edges.ts";
 import { lowest } from "../walls/profiles.ts";
 import { edgeToPlot, heightOut } from "../model/frames.ts";
 import { distanceAlong, distanceTo, overlap } from "../model/region.ts";
-import type { Area, Shaft } from "../model/types.ts";
+import type { Area, Id, Shaft } from "../model/types.ts";
 import { allHolders } from "../model/queries.ts";
 import {
   cross,
@@ -25,9 +26,10 @@ import {
   scale,
   sub,
 } from "../model/vector.ts";
-import type { PlanSpace } from "../walls/plan.ts";
+import { boxesMeet } from "../walls/box.ts";
+import { cutsMass, type PlanSpace } from "../walls/plan.ts";
 import { unsupportedUnderside } from "../walls/slabs.ts";
-import { type Plane, planeHeight } from "../walls/roofs.ts";
+import { covers, type Plane, planeHeight } from "../walls/roofs.ts";
 import {
   pointBeside,
   adjoiningCells,
@@ -41,9 +43,12 @@ import {
   ringSegments,
 } from "./arrangement.ts";
 import {
+  besideVault,
+  ceilingSlice,
   beyondVertical,
   type Context,
   hasFloor,
+  roomBeneath,
   holdsAt,
   markOf,
   massAt,
@@ -57,6 +62,7 @@ import {
   heightBeside,
 } from "./context.ts";
 import { outlinePoints } from "./facet.ts";
+import { bends } from "./openness.ts";
 import { byPlan, type Owner, type Shell } from "./shell.ts";
 import { mappingFor } from "./walls.ts";
 
@@ -349,6 +355,7 @@ export function makeFloors(
   shell: Shell,
   shafts: PlanShaft[],
   visit?: VisitFloor,
+  openLofts: ReadonlySet<Id> = new Set(),
 ): void {
   const { plan } = context.bodies;
   for (const space of plan.spaces) {
@@ -370,13 +377,12 @@ export function makeFloors(
       makeSunkSides(context, shell, space, ring);
     }
     const { ceiling } = space.space;
-    if (
-      typeof ceiling === "object" &&
-      !ceiling.vault &&
-      space.ceilingTop !== undefined
-    ) {
+    const flat = typeof ceiling === "object" && !ceiling.vault;
+    // An open loft shows the upper side of the ceiling or vault, even over an enclosed room.
+    const capped = openLofts.has(space.id);
+    if ((flat || capped) && space.ceilingTop !== undefined) {
       const top = space.ceilingTop;
-      const slice = sliceAt(interior, top - 1e-4);
+      const slice = ceilingSlice(context, space);
       if (slice !== undefined) {
         const ring = outlinePoints(slice.outline, context.lod);
         const through = shafts.filter(
@@ -404,13 +410,23 @@ export function makeFloors(
             )
           )
             continue;
-          writeFlat(
-            shell,
-            { buffer: "ceiling", feature: space.id, part: "ceiling", side },
-            face.triangles,
-            top,
-            false,
-          );
+          const owner = { buffer: "ceiling", feature: space.id, side };
+          if (flat)
+            writeFlat(
+              shell,
+              { ...owner, part: "ceiling" },
+              face.triangles,
+              top,
+              false,
+            );
+          if (capped)
+            writeFlat(
+              shell,
+              { ...owner, part: "cap", side: "outside" },
+              face.triangles,
+              top,
+              true,
+            );
         }
       }
     }
@@ -611,7 +627,12 @@ function makeUnderside(
   for (const other of plan.spaces) {
     if (other === space) continue;
     const r = outlinePoints(other.outline, lod);
-    if (meets(r)) rings.push(r);
+    if (!meets(r)) continue;
+    rings.push(r);
+    if (typeof other.space.ceiling !== "object" || !other.space.ceiling.vault)
+      continue;
+    const vault = ceilingSlice(context, other);
+    if (vault !== undefined) rings.push(outlinePoints(vault.outline, lod));
   }
   const spans = (base: number, top: number) =>
     base < space.floor - 1e-6 && top > lowest - 0.02;
@@ -649,6 +670,13 @@ function makeUnderside(
       below.space.ceilingTop >= underside - 1e-6;
     return closes ? undefined : below.side;
   };
+  const overWall = (p: RegionSample, underside: number) => {
+    // A wall or a mass that stands on the underside, or through it, has a foot of its own.
+    const z = heightBeside(context, p, underside, 1);
+    return solidAt(context, p).some(([a, b]) => a <= z && z <= b)
+      ? undefined
+      : besideVault(context, p, underside);
+  };
   const cells = arrange(ringSegments(rings));
   const adjoining = adjoiningCells(cells);
   for (const face of cells) {
@@ -662,10 +690,11 @@ function makeUnderside(
       typeof bearing === "number" ? bearing : planeHeight(bearing, face.sample);
     if (space.floor - underside <= 1e-6) continue;
     const side = openBelow(face.sample, underside);
-    if (side !== undefined)
+    const seen = side ?? overWall(face.sample, underside);
+    if (seen !== undefined)
       writeFlat(
         shell,
-        { buffer: "ceiling", feature: space.id, part: "slab", side },
+        { buffer: "ceiling", feature: space.id, part: "slab", side: seen },
         face.triangles,
         bearing,
         false,
@@ -710,13 +739,71 @@ function makeUnderside(
   }
 }
 
-function boxOfRing(ring: Ring): [number, number, number, number] {
+/**
+ * The undersides of masses over rooms open to the roof. A roof is cut away where a mass stands
+ * through it, so the mass closes the room there, along the roof's surface.
+ */
+export function makeMassUndersides(context: Context, shell: Shell): void {
+  const { bodies, cavityPlan: plan, lod } = context;
+  const level = (outline: readonly Edge[], top: number) => {
+    const ring = outlinePoints(outline, lod);
+    return { ring, box: boxOfRing(ring), top };
+  };
+  for (const space of plan.spaces) {
+    if (space.space.ceiling !== "roof") continue;
+    const masses = plan.masses.filter(
+      (mass) => cutsMass(space, mass) && boxesMeet(mass.box, space.box),
+    );
+    if (masses.length === 0) continue;
+    const roofs = plan.roofs.filter((roof) => boxesMeet(roof.box, space.box));
+    const levels = [
+      ...masses.flatMap(({ outline, bottom, top }) =>
+        [bottom, top].map((z) => level(outline, z)),
+      ),
+      ...(bodies.interiors.get(space.id)?.slices ?? []).flatMap((slice) =>
+        [slice.base, topOf(slice)].map((z) => level(slice.outline, z)),
+      ),
+    ];
+    const cells = arrange([
+      ...ringSegments([
+        ...levels.map(({ ring }) => ring),
+        ...roofs.map(({ outline }) => outlinePoints(outline, lod)),
+      ]),
+      ...bends(context, roofs, levels),
+    ]);
+    for (const { sample: p, triangles } of cells) {
+      const z = topAt(plan, space, p);
+      const plane = roofs
+        .filter((roof) => covers(roof, p))
+        .flatMap(({ planes = [] }) => planes)
+        .find((of) => Math.abs(planeHeight(of, p) - z) <= 1e-6);
+      if (plane === undefined) continue;
+      const mass = massAt(context, p, heightBeside(context, p, z, 1));
+      const below = mass && roomBeneath(context, p, z);
+      if (below?.space.id !== space.id) continue;
+      writeFlat(
+        shell,
+        {
+          buffer: `construction:${mass?.construction}`,
+          feature: mass?.id as Id,
+          part: "mass",
+          side: below.side,
+        },
+        triangles,
+        plane,
+        false,
+      );
+    }
+  }
+}
+
+export function boxOfRing(ring: Ring): [number, number, number, number] {
   const xs = ring.map((p) => p[0]);
   const ys = ring.map((p) => p[1]);
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
 
-function boxesOverlap(
+export function boxesOverlap(
   a: [number, number, number, number],
   b: [number, number, number, number],
 ): boolean {

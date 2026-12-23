@@ -893,9 +893,23 @@ A look does not say which feature a face belongs to. Every face appended during 
 
 Every face is marked `inside` or `outside`.
 
-The open air is everywhere outside every roofed space, with every space whose ceiling is `"none"`. Two spaces are joined where the building format says an edge joins them: across the bay of an arcade, and across an open edge with no masonry against it. Nothing else joins them: not a hole in a wall, with or without a filling, nor a shaft, an oculus or a stair.
+The open air is everywhere outside every roofed space, with every space whose ceiling is `"none"`. The loft over a space's ceiling, up to the roof, is a place of its own.
 
-A space is enclosed when it is roofed and no chain of joined spaces leads from it to the open air. A porch with an open front and a cloister walk are therefore not enclosed, and a nave reached only through its doors is.
+Two places are joined, and a place is joined to the open air, wherever a gap lies between them:
+
+- Across the bay of an arcade, from its sill to the crown of its widest opening.
+- Across any part of an open edge with no masonry against it. The gap above a low wall, up to the roof, is such a part.
+- Between a space and its own loft, over a wall that ends below the `top` of the space's vault. The vault stops at the face of the wall.
+
+A ceiling, a vault, a roof, a floor or a mass between two places closes the gap for its own height. A mass that stands in the bays of an arcade does not. A vault counts as level at its `top`, so a gap beside a dome, or beside a barrel vault along the wall, counts even where the vault comes down over it.
+
+A gap counts only where it is at least 5 mm high and wide. A smaller one can come from the rounding of the file's own numbers. Corners are given to the millimetre, so where two steep roofs are meant to meet, each can lie about 0.7 mm off the line in plan, and their surfaces can miss each other by about 4 mm in height. A strip of the plan narrower than 5 mm, however long it is, never lets the open air down into a room. The open air only goes straight across it, at the heights where it is open on both sides. In an exterior drawing, the inside of a room behind a smaller gap is left out, and the gap shows as a hairline.
+
+The heights are those of the walls and roofs as the level of detail draws them, with each curve as straight segments and flat facets. The chord of a curved wall then meets the edge of the cone or dome over it.
+
+Nothing else joins two places: not a hole in a wall, with or without a filling, nor a shaft, an oculus or a stair.
+
+A space is enclosed when it is roofed and no chain of joined places leads from it to the open air. A porch with an open front and a cloister walk are therefore not enclosed, and a nave reached only through its doors is.
 
 A face is `inside` when it faces the clear interior of an enclosed space, and `outside` otherwise.
 
@@ -945,9 +959,15 @@ At `reduced`, the builder caps every hole, shaft and oculus that has no filling 
 
 In the middle-distance model, a filling between the outside and an enclosed space has `hole.surface` set to `true`. Its wall is continuous. The frame origin sits 35 mm in front of that wall and the filling sits at zero inset. A pointed head has a single chord on each side. A look can draw a painted window and surround here. Every middle-distance material must be opaque.
 
-The exterior builder supports enclosed rooms, open-air terraces and outdoor rooms with flat ceilings. In the [podium temple](../../examples/podium-temple.building.json), the outdoor stair passes through an altar terrace to a colonnaded porch. In the [priory](../../examples/priory.building.json), the gate passage and the four cloister walks retain their paving, ceilings and walls at both distances. The shell cuts each arcade bay through the wall and lines the opening. The look supplies its supports and can add mouldings. At middle distance the shell uses two chords for an arched head.
+The exterior builder supports enclosed rooms, open-air terraces and outdoor rooms. A room is an outdoor room where any part of an open edge or an arcade bay leads outdoors, such as the space above a low wall or beside a mass. A wall or a mass that rises to the ceiling along the whole edge closes the room, though the loft above can still be open. A room is also an outdoor room where it opens into such a loft over a wall. It can be a porch, a gate passage or a cloister walk, and can have a flat ceiling, a vault or a ceiling of `"roof"`. Both drawings keep everything in it that can be seen from outdoors: the floor, the walls up to the ceiling, vault or roof, and the underside of whichever covers it. The middle-distance model leaves out walls and roof undersides that only an enclosed room or a closed loft can see.
 
-Openings into enclosed rooms must be straight, filled and outward-facing. Shafts must be internal and filled. Roofs must have no overhangs, dormers, walkable surfaces or oculi. The two drawings include the above-ground plot surfaces. They omit the block of earth below the plot. Their wall subdivisions can differ because adjacent coplanar faces can share a single panel.
+A look makes these undersides at both levels. In an exterior drawing, a roof facet has `below` set to `outside` when any part of its underside can be seen from outdoors, even if the rest of the facet covers an enclosed room or a loft. A vault's `open` also includes each edge where an arcade bay or an unfilled opening between two outdoor places rises above the springing. Where a loft can be seen over a lower ceiling or vault, from a room with a higher ceiling or none, the builder adds a `cap` that faces up at the `top` of that ceiling. A vault and its cap stop at the face of a wall that ends below the vault's `top`, so the space over that wall is open to the loft.
+
+Where a roof, a floor or a cap lies on the face of a wall or a mass, and faces the same way, both drawings leave out that part of the wall or mass. The two would flicker if both were drawn.
+
+In the [podium temple](../../examples/podium-temple.building.json), the outdoor stair passes through an altar terrace to a colonnaded porch. In the [priory](../../examples/priory.building.json), the gate passage and the four cloister walks retain their paving, ceilings and walls at both distances. The shell cuts each arcade bay through the wall and lines the opening. The look supplies its supports and can add mouldings. At middle distance the shell uses two chords for an arched head.
+
+Openings into enclosed rooms must be straight, filled and outward-facing. The same rule applies to an opening into a closed loft, which gets the same backing at full detail and the same continuous wall at middle distance. An opening between two outdoor places can be unfilled, or have a filling that is opaque at middle distance, but not glass. Shafts must be internal and filled. Roofs must have no overhangs, dormers, walkable surfaces or oculi. The two drawings include the above-ground plot surfaces. They omit the block of earth below the plot. Their wall subdivisions can differ because adjacent coplanar faces can share a single panel.
 
 The [landmark export](landmark.md#exterior-drawings) also requires backing at full detail and checks the same exterior features at both levels. Its requirements for lamps, finials and other visible fittings apply even when a general reduced look may omit them.
 
@@ -1077,7 +1097,7 @@ The shell's parts belong to these features:
 - `ceiling`: the space whose flat ceiling it is.
 - `slab`: the space whose floor the slab carries, for the slab's edge and for its underside over the open air.
 - `cut`: the shaft, or the space or roof whose oculus it is.
-- `cap`: the opening or shaft it closes, or the space or roof whose oculus it closes.
+- `cap`: the opening or shaft it closes, the space or roof whose oculus it closes, or the space whose ceiling it covers in an exterior drawing.
 - `mass`: the mass, or for a podium the space that stands on it.
 - `ground`: the file.
 - `earth`: the file, for the earth's sides and bottom and the faces of the earth across open edges.

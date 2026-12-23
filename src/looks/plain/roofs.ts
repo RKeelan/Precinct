@@ -9,6 +9,7 @@ import type {
   MeshBuffers,
   ParapetPlacement,
   RoofPlacement,
+  Side,
   Vec2,
   Vec3,
 } from "../../look.ts";
@@ -134,8 +135,16 @@ function cover(
   const outside = clipped(into(material(context.outside, name)));
   const soffit = clipped(into(material(context.outside, "timber")));
   const lead = clipped(into(material(context.outside, "lead")));
+  const underside = (side: Side) =>
+    plane(
+      clipped(into(material(context[side], "timber"))),
+      inPlan,
+      lift(0),
+      down,
+    );
   if (context.exterior && context.lod === "reduced" && !overhang) {
     plane(outside, inPlan, lift(0), up);
+    if (facet.below !== null) underside(facet.below);
     return;
   }
   const edgeFace: EdgeFace = (a, b, [fx, fy]) =>
@@ -172,14 +181,7 @@ function cover(
       lift(0),
       up,
     );
-  if (facet.below !== null) {
-    plane(
-      clipped(into(material(context[facet.below], "timber"))),
-      inPlan,
-      lift(0),
-      down,
-    );
-  }
+  if (facet.below !== null) underside(facet.below);
 }
 
 function flashFacet(

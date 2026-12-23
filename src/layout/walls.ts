@@ -58,6 +58,7 @@ import {
 } from "./wall-faces.ts";
 import { sourceBoundary, triangleSeams } from "./wall-perimeter.ts";
 import {
+  besideVault,
   ceilingSlice,
   areasIn,
   buildingFor,
@@ -386,6 +387,8 @@ function onPlane(plane: Plane, u: number): Point {
 interface LevelFace {
   ring: Ring;
   maker: Maker;
+  /** Whether it is the underside of a mass over a vaulted room, seen only beside the vault. */
+  overVault?: true;
 }
 
 interface Level {
@@ -1034,6 +1037,20 @@ export function makeWalls(
         );
       }
     }
+    // A vault leaves the space over a low wall beside it open up to the mass.
+    const top = space.ceilingTop;
+    if (typeof ceiling !== "object" || !ceiling.vault || top === undefined)
+      continue;
+    const over = sliceAt(bodies.interiors.get(space.id), top - 1e-4);
+    if (over === undefined) continue;
+    const ring = outlinePoints(over.outline, context.lod);
+    for (const mass of masses)
+      if (mass.bottom < top - 1e-6 && top < mass.top - 1e-6)
+        gathered.level(top).down.push({
+          ring,
+          maker: massMaker(mass),
+          overVault: true,
+        });
   }
   // The sides of the earth stand on the plot's outline, from the earth's bottom to the ground, and
   // are divided with the walls' faces that lie in the same planes.
@@ -1818,7 +1835,9 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
           holdsAt(context, vaultOutline(context, s), p),
       );
       if (resting) continue;
-      const mark = markBeyondVertical(context, p, z, -1);
+      const mark = down?.overVault
+        ? besideVault(context, p, z)
+        : markBeyondVertical(context, p, z, -1);
       if (mark === undefined) continue;
       side = mark;
     }

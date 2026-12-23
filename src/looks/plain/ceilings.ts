@@ -330,11 +330,13 @@ function vault(
 ): void {
   const sink = into(material(buffers, "plaster"));
   const count = context.lod === "full" ? 8 : 4;
+  // The shell cuts an arch as two chords in a middle-distance exterior. Match it.
+  const quarter = context.lod === "reduced" && context.exterior ? 1 : count / 2;
   const underside =
     p.kind === "barrel"
       ? barrel(p, sink, count)
       : p.kind === "groin" || p.kind === "rib"
-        ? arched(p, sink, count / 2)
+        ? arched(p, sink, quarter)
         : domed(p, sink, count);
   for (const { edge, side } of p.open) {
     const a = at(p.outline, edge);

@@ -32,6 +32,7 @@ import {
 import { outlinePoints, type Lod } from "./facet.ts";
 import {
   makeFloors,
+  makeMassUndersides,
   makeGround,
   planShafts,
   type VisitFloor,
@@ -48,6 +49,12 @@ import { makeWalls } from "./walls.ts";
 import { reserveWallFaces } from "./wall-faces.ts";
 import { regionRings } from "./context.ts";
 import { boundaryStations } from "./arrangement.ts";
+import {
+  encloseLofts,
+  type OpenAir,
+  openAirOf,
+  showFromOutdoors,
+} from "./open-air.ts";
 import { wallFaceRecord } from "./wall-perimeter.ts";
 
 /** Thrown where a file uses something the layout does not build yet. */
@@ -89,11 +96,18 @@ export function layOutAsFarAsBuilt(
   return makeLayout(building, lod, false, visitFloor);
 }
 
-/** An exterior can keep the wall intact behind surface representations of enclosed openings. */
-export function exteriorLayout(building: BuildingModel, lod: Lod): Layout {
-  const { layout, unbuilt } = makeLayout(building, lod, true);
+/**
+ * The layout of an exterior drawing, with the open air beneath its roofs and ceilings. An exterior
+ * can keep the wall intact behind surface representations of enclosed openings.
+ */
+export function exteriorLayout(
+  building: BuildingModel,
+  lod: Lod,
+): { layout: Layout; openAir: OpenAir } {
+  const { layout, unbuilt, openAir } = makeLayout(building, lod, true);
   if (unbuilt.length) throw new UnbuiltError(unbuilt);
-  return { ...layout, exterior: true };
+  if (openAir === undefined) throw new Error("The exterior has no open air");
+  return { layout: { ...layout, exterior: true }, openAir };
 }
 
 function makeLayout(
@@ -119,20 +133,6 @@ function makeLayout(
       );
       return false;
     });
-  const cuts = cutFrames(context, frames).filter((f) => {
-    if (!exterior || f.frontMark === f.backMark || !f.through) return true;
-    if (
-      f.frontMark !== "outside" ||
-      !onStraight(f.placed) ||
-      !f.placed.opening.kind
-    ) {
-      context.unbuilt(
-        f.placed.opening.id,
-        "an exterior opening without a straight, outward-facing filling",
-      );
-    }
-    return lod === "full";
-  });
   const shafts = planShafts(context);
   const placements = makePlacements(context, frames, shafts);
   if (exterior) {
@@ -150,16 +150,6 @@ function makeLayout(
           s.ceiling.oculus
         )
           context.unbuilt(s.id, "an exterior oculus");
-        if (
-          h.sort !== "plot" &&
-          !context.enclosed.has(s.id) &&
-          s.ceiling !== "none" &&
-          (typeof s.ceiling !== "object" || s.ceiling.vault)
-        )
-          context.unbuilt(
-            s.id,
-            "an outdoor room with a vault or open roof timbers",
-          );
       }
     }
     for (const { shaft } of shafts) {
@@ -182,6 +172,23 @@ function makeLayout(
       }
     }
   }
+  const openAir = exterior ? openAirOf(context, placements) : undefined;
+  if (openAir) encloseLofts(frames, placements, openAir);
+  const cuts = cutFrames(context, frames).filter((f) => {
+    if (!exterior || f.frontMark === f.backMark || !f.through) return true;
+    if (
+      f.frontMark !== "outside" ||
+      !onStraight(f.placed) ||
+      !f.placed.opening.kind
+    ) {
+      context.unbuilt(
+        f.placed.opening.id,
+        "an exterior opening without a straight, outward-facing filling",
+      );
+    }
+    return lod === "full";
+  });
+  if (openAir) showFromOutdoors(placements, cuts, openAir);
   setSlabRoofs(context, placements);
   const faces = makeWalls(
     context,
@@ -189,7 +196,8 @@ function makeLayout(
     cuts,
     placements.filter((p) => p.group === "arcade"),
   );
-  makeFloors(context, shell, shafts, visitFloor);
+  makeFloors(context, shell, shafts, visitFloor, openAir?.lofts);
+  makeMassUndersides(context, shell);
   makeGround(context, shell, shafts, visitFloor);
   const finished = shell.finish();
   reserveWallFaces(context, faces, placements, finished);
@@ -203,6 +211,7 @@ function makeLayout(
   return {
     layout: { lod, buffers, pieces, placements, wallFaces },
     unbuilt: context.unbuilts,
+    openAir,
   };
 }
 

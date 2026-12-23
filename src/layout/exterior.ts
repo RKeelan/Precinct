@@ -19,15 +19,18 @@ import {
   checkMesh,
   checkPieces,
   freezeMesh,
+  type GrowableMesh,
   turn,
 } from "../mesh/data.ts";
 import { createMeshBuffer } from "../mesh/buffer.ts";
-import { dot } from "../mesh/vec3.ts";
+import { cross, dot, sub } from "../mesh/vec3.ts";
 import { planarIndices, vertex } from "../mesh/planar.ts";
-import { arrange, inRing, ringSegments } from "./arrangement.ts";
+import { arrange, inRing, ringArea, ringSegments } from "./arrangement.ts";
 import { facetPlane, roofPointToPlot } from "./roof-geometry.ts";
 import { buildLayout, slice, formatMissingKind } from "./build.ts";
-import { exteriorLayout } from "./index.ts";
+import { exteriorLayout, UnbuiltError } from "./index.ts";
+import type { OpenAir } from "./open-air.ts";
+import { boxesOverlap, boxOfRing } from "./floors.ts";
 import { simplifiedArch } from "./holes.ts";
 
 // Keep the shape of the head but replace each curved side of an arch by one chord.
@@ -52,23 +55,8 @@ function flatten(p: OpeningPlacement): OpeningPlacement {
   };
 }
 
-/** The closed roof volumes bound the hidden lofts above the ceilings. */
-function roofVolumes(layout: Layout) {
-  const ceilings = layout.pieces.flatMap((p) => {
-    if (p.part !== "ceiling" || p.side !== "outside") return [];
-    const data = layout.buffers[p.material] as MeshData;
-    const triangles = [];
-    for (let i = p.start; i < p.start + p.count; i += 3) {
-      const points = [0, 1, 2].map((k) =>
-        vertex(data.positions, data.indices[i + k] as number),
-      );
-      triangles.push({
-        z: (points[0] as Vec3)[2],
-        ring: points.map(([u, v]): Vec2 => [u, v]),
-      });
-    }
-    return triangles;
-  });
+/** The roofs bound the enclosed rooms, the lofts and the outdoor rooms beneath them. */
+function roofVolumes(layout: Layout, openAir: OpenAir) {
   const plates = layout.placements.flatMap((p) => {
     if (p.group !== "roof" || !("facets" in p)) return [];
     const plot = roofPointToPlot(p);
@@ -101,39 +89,51 @@ function roofVolumes(layout: Layout) {
     // coincident with the roof is covered by the roof itself.
     const u = x + (n[2] === 0 ? n[0] * 0.001 : 0),
       v = y + (n[2] === 0 ? n[1] * 0.001 : 0);
-    // The walls beneath an outdoor ceiling line an open passage.
-    if (ceilings.some((c) => z <= c.z && inRing([u, v], c.ring))) return false;
     return covers.some(
       ({ gradient: g, constant, outline }) =>
         inRing([u, v], outline) &&
         g[0] * u + g[1] * v + constant > z + (n[2] === 0 ? 0.0001 : -0.00001),
     );
   }
-  return { plates, belowRoof };
+  // A face that is wholly below the roofs is hidden unless some part of it lines
+  // an outdoor room or an open loft. Check it just beyond the masonry. Contract the
+  // corners towards the centre so a shared eaves line is tested from the interior
+  // of the triangle.
+  function hidden(points: Vec3[], n: Vec3) {
+    const centre = [0, 1, 2].map((i) =>
+      points.reduce((sum, p) => sum + (p[i] as number) / 3, 0),
+    ) as Vec3;
+    if (!belowRoof(centre, n)) return false;
+    return (
+      points.every((p) =>
+        belowRoof(
+          p.map((v, j) => v * 0.995 + (centre[j] as number) * 0.005) as Vec3,
+          n,
+        ),
+      ) && !openAir.faces(points, n)
+    );
+  }
+  return {
+    // A lid at the eaves can span a hidden loft but would cut an outdoor room in two.
+    plates: plates.filter(
+      ({ z, outline }) =>
+        !openAir.faces(
+          outline.map(([x, y]): Vec3 => [x, y, z]),
+          [0, 0, 1],
+        ),
+    ),
+    hidden,
+  };
 }
 
 type RoofVolumes = ReturnType<typeof roofVolumes>;
-
-// Check the face just beyond the masonry. Contract the corners towards the centre
-// so a shared eaves line is tested from the interior of the triangle.
-function hidden(points: Vec3[], n: Vec3, belowRoof: RoofVolumes["belowRoof"]) {
-  const centre = [0, 1, 2].map((i) =>
-    points.reduce((sum, p) => sum + (p[i] as number) / 3, 0),
-  ) as Vec3;
-  if (!belowRoof(centre, n)) return false;
-  return points.every((p) =>
-    belowRoof(
-      p.map((v, j) => v * 0.995 + (centre[j] as number) * 0.005) as Vec3,
-      n,
-    ),
-  );
-}
+type ExteriorLayout = ReturnType<typeof exteriorLayout>;
 
 function enclosedOpening(p: Placement): p is OpeningPlacement {
   return p.group === "opening" && p.side === "outside" && p.back === "inside";
 }
 
-function panels(source: Model, backs: Set<string>, { belowRoof }: RoofVolumes) {
+function panels(source: Model, backs: Set<string>, { hidden }: RoofVolumes) {
   const reduced = source.lod === "reduced";
   const groups = new Map<
     string,
@@ -166,16 +166,14 @@ function panels(source: Model, backs: Set<string>, { belowRoof }: RoofVolumes) {
         continue;
       if (
         reduced &&
-        (piece.part === "wall" || piece.part === "mass") &&
-        n[2] < 0.999
+        (((piece.part === "wall" || piece.part === "mass") && n[2] < 0.999) ||
+          (piece.part === "roof" && n[2] < 0))
       ) {
         const points = [0, 1, 2].map((k) =>
           vertex(data.positions, data.indices[i + k] as number),
         );
-        if (hidden(points, n, belowRoof)) continue;
+        if (hidden(points, n)) continue;
       }
-      // Outdoor rooms have separate ceilings. The roof underside is hidden.
-      if (reduced && piece.part === "roof" && n[2] < 0) continue;
       // The thresholds of adjacent bays form a continuous sill. Keep the
       // arch and jambs separate so each bay still has its own lining.
       const panel =
@@ -210,6 +208,28 @@ function panels(source: Model, backs: Set<string>, { belowRoof }: RoofVolumes) {
   return groups.values();
 }
 
+/** The least area, in square metres, of a triangle that has a normal. */
+const leastArea = 1e-7;
+
+/** Leaves out the triangles so thin that nobody can see them and that rounding can turn over. */
+function withoutSlivers(mesh: MeshData, indices: number[]): number[] {
+  const kept: number[] = [];
+  for (let i = 0; i < indices.length; i += 3) {
+    const ids = indices.slice(i, i + 3);
+    const [a, b, c] = ids.map((id) => vertex(mesh.positions, id)) as [
+      Vec3,
+      Vec3,
+      Vec3,
+    ];
+    const longest = Math.max(
+      ...[sub(b, a), sub(c, b), sub(a, c)].map((v) => Math.hypot(...v)),
+    );
+    if (Math.hypot(...cross(sub(b, a), sub(c, a))) > 1e-4 * longest)
+      kept.push(...ids);
+  }
+  return kept;
+}
+
 // A horizontal wall top can span the hidden loft. Use the union only if
 // doing so saves triangles and keep the original top around open courts.
 function wallTop(
@@ -234,22 +254,142 @@ function wallTop(
     const lid = createMeshBuffer();
     for (const face of arrange(ringSegments(rings))) {
       if (rings.some((r) => inRing(face.sample, r)))
-        for (const tri of face.triangles) {
-          lid.poly(
-            tri.map(([x, y]): Vec3 => [x, y, z]),
-            ([x, y]) => [x / metres, y / metres],
-            [1, 1, 1],
-          );
+        // The slivers stay until the lid is simplified, which needs triangles that meet edge to
+        // edge. Some have no area, so `poly` cannot take them.
+        for (const [x, y] of face.triangles.flat()) {
+          lid.indices.push(lid.positions.length / 3);
+          lid.positions.push(x, y, z);
+          lid.normals.push(0, 0, 1);
+          lid.uvs.push(x / metres, y / metres);
+          lid.colours.push(1, 1, 1);
         }
     }
-    const reduced = planarIndices(freezeMesh(lid), lid.indices);
+    const flat = freezeMesh(lid);
+    const reduced = withoutSlivers(flat, planarIndices(flat, lid.indices));
     if (reduced.length && reduced.length < ids.length)
       return slice({ ...lid, indices: reduced }, 0, reduced.length);
   }
   return undefined;
 }
 
-function compact(source: Model, layout: Layout): Model {
+/** A triangle of a part that finishes a surface, with its unit normal. */
+interface Covering {
+  corners: Vec3[];
+  normal: Vec3;
+}
+
+function coveringsOf(
+  data: Record<"positions" | "normals", ArrayLike<number>>,
+  indices: ArrayLike<number>,
+): Covering[] {
+  return Array.from({ length: indices.length / 3 }, (_, i) => ({
+    corners: [0, 1, 2].map((k) =>
+      vertex(data.positions, indices[3 * i + k] as number),
+    ),
+    normal: vertex(data.normals, indices[3 * i] as number),
+  }));
+}
+
+/** Two faces nearer than this, in metres, flicker where they overlap. */
+const coplanar = 0.001;
+
+/** The parts that finish a wall or a mass wherever they lie on its faces. */
+const coverings = new Set(["roof", "floor", "cap"]);
+
+/**
+ * Leaves out what a covering hides of a wall or a mass. The head of a gable wall lies in the plane
+ * of its roof, a low wall can end level with a floor, and the edge of a roof can be flush with the
+ * wall beneath it. Both faces point the same way, so a renderer would show a mixture of the two. The
+ * result is the part of the panel that is bare.
+ */
+function barePart(part: GrowableMesh, covering: readonly Covering[]) {
+  const origin = vertex(part.positions, 0);
+  const normal = vertex(part.normals, 0);
+  // Work in the two directions that the panel faces least.
+  const sizes = normal.map(Math.abs);
+  const w = sizes.indexOf(Math.max(...sizes));
+  const [u, v] = [(w + 1) % 3, (w + 2) % 3];
+  const toPlane = (p: Vec3): Vec2 => [p[u] as number, p[v] as number];
+  const fromPlane = ([x, y]: Vec2): Vec3 => {
+    const p: Vec3 = [0, 0, 0];
+    p[u] = x;
+    p[v] = y;
+    p[w] =
+      (origin[w] as number) -
+      ((normal[u] as number) * (x - (origin[u] as number)) +
+        (normal[v] as number) * (y - (origin[v] as number))) /
+        (normal[w] as number);
+    return p;
+  };
+  const offset = (p: Vec3) =>
+    dot(normal, p.map((v, i) => v - (origin[i] as number)) as Vec3);
+  const triangles: { ids: number[]; ring: Vec2[] }[] = [];
+  for (let i = 0; i < part.indices.length; i += 3) {
+    const ids = part.indices.slice(i, i + 3);
+    const ring = ids.map((id) => toPlane(vertex(part.positions, id)));
+    triangles.push({ ids, ring });
+  }
+  const box = boxOfRing(triangles.flatMap(({ ring }) => ring));
+  const covers = covering.flatMap((face) => {
+    const ring = face.corners.map(toPlane);
+    return dot(normal, face.normal) > 0.99999 &&
+      boxesOverlap(boxOfRing(ring), box) &&
+      face.corners.every((p) => Math.abs(offset(p)) < coplanar)
+      ? [ring]
+      : [];
+  });
+  if (covers.length === 0) return part;
+  const rest = createMeshBuffer();
+  let covered = false;
+  const faces = arrange(
+    ringSegments([...triangles.map(({ ring }) => ring), ...covers]),
+  );
+  for (const { sample, triangles: pieces } of faces) {
+    const from = triangles.find(({ ring }) => inRing(sample, ring));
+    if (from === undefined) continue;
+    if (covers.some((ring) => inRing(sample, ring))) {
+      covered = true;
+      continue;
+    }
+    const [a, b, c] = from.ring as [Vec2, Vec2, Vec2];
+    const twice = ringArea([a, b, c]);
+    const texture = from.ids.map((id) => [
+      part.uvs[2 * id] as number,
+      part.uvs[2 * id + 1] as number,
+    ]);
+    const colour = vertex(part.colours, from.ids[0] as number);
+    for (const tri of pieces) {
+      if (Math.abs(ringArea(tri)) < leastArea) continue;
+      rest.poly(
+        tri.map(fromPlane),
+        (corner) => {
+          const p = toPlane(corner);
+          const weights = [
+            ringArea([p, b, c]) / twice,
+            ringArea([a, p, c]) / twice,
+            ringArea([a, b, p]) / twice,
+          ];
+          return [0, 1].map((i) =>
+            weights.reduce(
+              (sum, w, k) => sum + w * (texture[k]?.[i] as number),
+              0,
+            ),
+          ) as Vec2;
+        },
+        colour,
+        normal,
+      );
+    }
+  }
+  if (!covered) return part;
+  if (rest.indices.length === 0) return undefined;
+  const flat = freezeMesh(rest);
+  const indices = withoutSlivers(flat, planarIndices(flat, rest.indices));
+  if (indices.length === 0) return undefined;
+  return slice({ ...rest, indices }, 0, indices.length);
+}
+
+function compact(source: Model, layout: Layout, openAir: OpenAir): Model {
   const buffers = new Map<string, MeshBuffer>();
   function buffer(name: string) {
     let b = buffers.get(name);
@@ -260,12 +400,18 @@ function compact(source: Model, layout: Layout): Model {
     return b;
   }
   const pieces: Piece[] = [];
-  const volumes = roofVolumes(layout);
+  const volumes = roofVolumes(layout, openAir);
   const openings = layout.placements.filter(enclosedOpening);
   const backs = new Set(
     openings.filter((p) => p.kind !== "door").map((p) => p.feature),
   );
-  for (const { piece, indices, planar } of panels(source, backs, volumes)) {
+  const groups = [...panels(source, backs, volumes)];
+  const covering = groups.flatMap(({ piece, indices }) =>
+    coverings.has(piece.part)
+      ? coveringsOf(source.buffers[piece.material] as MeshData, indices)
+      : [],
+  );
+  for (const { piece, indices, planar } of groups) {
     const data = source.buffers[piece.material] as MeshData;
     const ids = planar ? planarIndices(data, indices) : indices;
     // Aliases of the same material object share a draw call.
@@ -296,16 +442,23 @@ function compact(source: Model, layout: Layout): Model {
       for (let i = 0; i < part.indices.length; i += 3) {
         const tri = Array.from(part.indices.slice(i, i + 3));
         if (
-          !hidden(
+          !volumes.hidden(
             tri.map((id) => vertex(part.positions, id)),
             [0, 0, 1],
-            volumes.belowRoof,
           )
         )
           kept.push(...tri);
       }
       if (!kept.length) continue;
       part = slice({ ...part, indices: kept }, 0, kept.length);
+    }
+    if (piece.part === "mass" || piece.part === "wall") {
+      const bare = barePart(part, covering);
+      if (bare === undefined) continue;
+      part = bare;
+      // Wall tops of different materials can each be given the lid of the same loft.
+      if (layout.lod === "reduced" && part.normals[2] === 1)
+        covering.push(...coveringsOf(part, part.indices));
     }
     const span = appendMesh(buffer(material), part);
     pieces.push({ ...piece, material, side: "outside", ...span });
@@ -350,7 +503,7 @@ function compact(source: Model, layout: Layout): Model {
   };
 }
 
-function drawing(layout: Layout, look: Look) {
+function drawing({ layout, openAir }: ExteriorLayout, look: Look) {
   if (layout.lod === "reduced") {
     layout.placements = layout.placements.map((p) =>
       enclosedOpening(p) ? flatten(p) : p,
@@ -359,7 +512,7 @@ function drawing(layout: Layout, look: Look) {
   const model = buildLayout(layout, look);
   if (model.missing.length)
     throw new RangeError(model.missing.map(formatMissingKind).join("\n"));
-  const exterior = compact(model, layout);
+  const exterior = compact(model, layout, openAir);
   const problems = [
     ...checkPieces(exterior),
     ...Object.values(exterior.buffers).flatMap(checkMesh),
@@ -379,14 +532,32 @@ function checkFeatures(layout: Layout, model: Model, level: string) {
     if (!visible.has(`${part}/${p.feature}`))
       throw new RangeError(`Missing ${level} exterior ${p.group} ${p.feature}`);
   }
-  if (level === "mid")
-    for (const [name, material] of Object.entries(model.materials)) {
-      if (
-        (material.opacity ?? 1) < 1 ||
-        (material.alpha ?? "opaque") !== "opaque"
-      )
-        throw new RangeError(`Non-opaque mid exterior material ${name}`);
-    }
+  if (level !== "mid") return;
+  const clear = Object.keys(model.materials).filter((name) => {
+    const { opacity, alpha } = model.materials[name] as Material;
+    return (opacity ?? 1) < 1 || (alpha ?? "opaque") !== "opaque";
+  });
+  // A filling with an enclosed space behind it is drawn on an unbroken wall. One between two
+  // outdoor places is not, so a look can glaze it as it does at full detail.
+  const between = layout.placements.filter(
+    (p) =>
+      p.group === "opening" &&
+      p.side === "outside" &&
+      p.back === "outside" &&
+      model.pieces.some(
+        ({ feature, material }) =>
+          feature === p.feature && clear.includes(material),
+      ),
+  );
+  if (between.length)
+    throw new UnbuiltError(
+      between.map(({ feature }) => ({
+        feature,
+        what: "an exterior opening between two outdoor places with a filling that is not opaque",
+      })),
+    );
+  if (clear.length)
+    throw new RangeError(`Non-opaque mid exterior material ${clear[0]}`);
 }
 
 /** Two exterior models of the same building and grounds. */
@@ -397,7 +568,7 @@ export function buildExteriors(
   const full = exteriorLayout(building, "full");
   const near = drawing(full, look);
   const mid = drawing(exteriorLayout(building, "reduced"), look);
-  checkFeatures(full, near, "near");
-  checkFeatures(full, mid, "mid");
+  checkFeatures(full.layout, near, "near");
+  checkFeatures(full.layout, mid, "mid");
   return { near, mid };
 }
