@@ -14,11 +14,12 @@ A building file is JSON. It passes through these stages:
 
 A scene file is a second input, which the builder and the export do not use. It places figures and saved cameras in a building and may set the time of day, for the viewer and the stills command to draw.
 
-Six commands run the pipeline:
+Seven commands run the pipeline:
 
 - `precinct validate` reports a file's findings.
 - `precinct build` writes the exported model.
 - `precinct plan` writes a plan of each level.
+- `precinct daylight` reports the daylight in each room.
 - `precinct serve` serves the viewer.
 - `precinct render` writes a scene's stills.
 - `precinct bake` bakes a building's light.

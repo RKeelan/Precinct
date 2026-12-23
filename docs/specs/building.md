@@ -1170,3 +1170,19 @@ Roofs, shafts, masses and stairs:
 A warning is a finding that does not stop the file being built. Each of the following is a warning:
 
 - A newel whose treads are less than 0.145 m deep at their centre line, the circle midway between its centre and its rim, taking as few steps to each rise as keep each step within 0.22 m. These are the least going and the most rise BS 5395-2 allows for a small private spiral stair. Making the stair wider, or giving it more turn between its exits, deepens its treads.
+
+## Daylight
+
+`precinct daylight` reports the daylight that reaches each room: each space of a building with any ceiling but `"none"`. It is a guide to the layout and not a simulation of light. A room without daylight is not an error, since a strongroom or a cellar may have none.
+
+A room has daylight of its own where one of these opens on the open air:
+
+- an opening with no filling, or filled by a `window`, `louvre`, `grille`, `gate`, `loop` or `portcullis`. Shutters count as open. A door counts as shut;
+- an open edge or an arcade;
+- a dormer in the roof the room is open to, or an oculus.
+
+The open air is anywhere above the ground, or above the floor of a space of the plot, that is outside every room and is not under a roof above a ceiling. Rooms joined by an open edge or an arcade share their daylight. A room with none of its own borrows it through an opening from a room that has it, and no further. Light through stairwells and other shafts between storeys is not counted.
+
+An opening is blocked, and lets no light through, where something stands within 0.75 m of either face over more than half of it: a wall, a mass, the ground, a support or a fixture. A fixture blocks light with the whole of its bounds, except a `barrier`, which blocks none.
+
+The distance given for a room is the greatest in plan from any point of its floor to the nearest place where daylight enters the room or one joined to it. It does not count borrowed daylight.
