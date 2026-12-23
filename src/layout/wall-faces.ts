@@ -107,6 +107,8 @@ export interface PlaneHole {
   kind?: string;
   head: WallHole["head"];
   wall: Stretch | string;
+  /** Whether it is a bay of an arcade. */
+  bay?: true;
   /** Notes a part of the wall's face that the hole takes away. */
   take: (triangles: readonly [Point, Point, Point][]) => void;
 }

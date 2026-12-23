@@ -10,6 +10,7 @@ import type { BodyPiece } from "../bodies/outlines.ts";
 import type { Point } from "../model/vector.ts";
 import type { PlanMass } from "../walls/plan.ts";
 import { triangulate } from "./arrangement.ts";
+import { givesWay } from "./bays.ts";
 import { clearedSolidAt, type Context, holdsAt } from "./context.ts";
 import { trianglesOf } from "./test-closure.ts";
 
@@ -246,13 +247,23 @@ export function floodOf(
       pieces: bodies.pieces.map((list) => list.filter((p) => !isArcade(p))),
     },
   });
-  const [everything, walls] = [without(bodies.plan.masses), without([])];
-  // The shell draws no face of a mass that stands in the bays of an arcade.
+  const { masses } = bodies.plan;
+  const everything = without(masses);
+  // A room cut from a mass takes the bays of its arcades with it.
+  const beside = arcades.map(({ body, outline }) => {
+    const stands =
+      bodies.walls.stretches[body.stretch]?.bands[body.band]?.stands;
+    const standing = masses.filter(
+      (mass) =>
+        stands?.is !== "arcade" ||
+        !givesWay(bodies.plan, bodies.walls, stands, mass),
+    );
+    return { outline, solids: without(standing) };
+  });
   const solid = (p: Point) =>
     clearedSolidAt(
-      arcades.some(({ outline }) => holdsAt(context, outline, p))
-        ? walls
-        : everything,
+      beside.find(({ outline }) => holdsAt(context, outline, p))?.solids ??
+        everything,
       p,
     );
   for (let word = row - 1; word < words; word += row)

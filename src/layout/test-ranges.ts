@@ -73,9 +73,10 @@ export function range(change: Record<string, unknown> = {}, more: object = {}) {
 
 /**
  * A range of rooms in a row or a grid under one roof, with random ceilings, edges and storeys, or a
- * building that is round. `inside` gives a rectangle within each room.
+ * building that is round. `inside` gives a rectangle within each room. With `inBays`, a mass can
+ * stand against an arcade, where it takes up part of the bays.
  */
-export function randomRange(seed: number) {
+export function randomRange(seed: number, { inBays = false } = {}) {
   const random = randomOf(seed * 7919 + 13);
   for (let i = 0; i < 5; i++) random();
   // Every tenth seed builds something round, and another two in ten have narrow gaps over walls.
@@ -195,9 +196,8 @@ export function randomRange(seed: number) {
   for (const [i, x] of across.slice(0, -1).entries())
     for (const front of [true, false]) {
       if (random() > 0.35) continue;
-      // The shell leaves a face out where a mass stands in the bays of an arcade.
       const row = level[i]?.[front ? 0 : rows] as { arcade?: unknown } | null;
-      if (row?.arcade) continue;
+      if (row?.arcade && !inBays) continue;
       const width = (across[i + 1] as number) - x;
       const whole = random() < 0.3;
       const long = whole ? width : 0.6 + 0.9 * random();

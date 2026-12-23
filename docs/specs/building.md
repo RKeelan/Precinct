@@ -727,6 +727,8 @@ A space that overlaps a subtractive mass is cut out of it, with its floor, its c
 
 A mass may overlap the body of a wall. The two are joined as one solid, and no face is made where one lies within the other. An opening in the wall there is cut on through the mass, square to the edge, to where the masonry ends, as [on an open edge](#spaces-within-walls). The distance between the two faces it reaches is the wall's thickness at the opening. The builder requires one parallel masonry face at each end of the cut across the width and height of the opening.
 
+A mass can stand in the bays of an arcade, where its faces show in the openings. A subtractive mass gives way instead to the bays on the edges of a space cut from it.
+
 Where a mass rises through a roof, the roof covering stops at the mass's faces and flashes the joint. The upstand ends at or below the top of the masonry.
 
 A level with `"solid": true` is a podium. Under every space that belongs to the level, the builder makes a subtractive mass from the level's `from`, or from the ground without it, up to the space's floor. The mass's outline is the space's, grown by half the thickness of whatever stands on each edge. A space on a lower level that lies inside the podium is cut from it.

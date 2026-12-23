@@ -901,7 +901,7 @@ Two places are joined, and a place is joined to the open air, wherever a gap lie
 - Across any part of an open edge with no masonry against it. The gap above a low wall, up to the roof, is such a part.
 - Between a space and its own loft, over a wall that ends below the `top` of the space's vault. The vault stops at the face of the wall.
 
-A ceiling, a vault, a roof, a floor or a mass between two places closes the gap for its own height. A mass that stands in the bays of an arcade does not. A vault counts as level at its `top`, so a gap beside a dome, or beside a barrel vault along the wall, counts even where the vault comes down over it.
+A ceiling, a vault, a roof, a floor or a mass between two places closes the gap for its own height. A mass that gives way to the bays of an arcade does not close them. A vault counts as level at its `top`, so a gap beside a dome, or beside a barrel vault along the wall, counts even where the vault comes down over it.
 
 A gap counts only where it is at least 5 mm high and wide. A smaller one can come from the rounding of the file's own numbers. Corners are given to the millimetre, so where two steep roofs are meant to meet, each can lie about 0.7 mm off the line in plan, and their surfaces can miss each other by about 4 mm in height. A strip of the plan narrower than 5 mm, however long it is, never lets the open air down into a room. The open air only goes straight across it, at the heights where it is open on both sides. In an exterior drawing, the inside of a room behind a smaller gap is left out, and the gap shows as a hairline.
 
