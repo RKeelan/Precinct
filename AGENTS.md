@@ -25,6 +25,12 @@ Treat everything in this repository as public: files, commit messages, branch an
 
 `scripts/generate-validators.ts` generates `src/format/validators.generated.js` from the schemas. It is git-ignored; `bun check`, `bun test` and `bun run build` generate it first.
 
+## Presenting visual changes
+
+Present a change to how a building is built or drawn in the viewer whenever it can show it, with `bun src/cli.ts serve <path> --look <module>`. This includes a change to a look's materials. Use the client of the game that places the building for how it sits in a town. Fall back to the viewer of the project that supplies the look only when neither can show the change, such as for a model that isn't made from a building file.
+
+Restart the server after changing the look or the viewer's code. Models rebuild by themselves when their building or scene files change. The address can't select a view, so save the view under review as a camera in a scene file, give the link with the building, Scene and Saved view to choose, and check them in a fresh tab first. Use a building from `examples/` in issues and pull requests.
+
 ## Dependency Policy
 
 All dependencies are pinned to exact versions, with no `^` or `~`. `bunfig.toml` makes `bun add` write exact versions, and `npm-package-json-lint` enforces it in CI. Dependabot handles upgrades.
