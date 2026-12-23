@@ -5,7 +5,8 @@ import { readGlb } from "../gltf/read.ts";
 import { writeGltf } from "../gltf/write.ts";
 import { build } from "../layout/build.ts";
 import { buildExteriors } from "../layout/exterior.ts";
-import { overlaps } from "../layout/test-outdoor.ts";
+import { contextOf } from "../layout/context.ts";
+import { holesFromAbove, overlaps } from "../layout/test-outdoor.ts";
 import { range } from "../layout/test-ranges.ts";
 import {
   describeProblems,
@@ -151,20 +152,26 @@ describe("the exterior drawings of", () => {
     (_, { file, request = floors, heights }) => {
       expect(checkBuilding(JSON.stringify(file))).toEqual([]);
       const [model, pair] = drawn(file);
-      expect(pair.near.materials.water).toEqual(water);
-      expect(pair.mid.materials.water).toMatchObject({
+      expect(pair.near.materials.water).toMatchObject({
         opacity: 1,
         alpha: "opaque",
         roughness: water.roughness,
       });
-      pair.mid.materials.water?.colour.forEach((c, i) => {
+      pair.near.materials.water?.colour.forEach((c, i) => {
         expect(c).toBeCloseTo(overEarth[i] as number, 6);
       });
+      expect(pair.mid.materials.water).toEqual(
+        pair.near.materials.water as Material,
+      );
       for (const drawing of [pair.near, pair.mid])
         expect(
           describeProblems(sightlineProblems(model, drawing, { rays: 30 })),
         ).toEqual([]);
       expect(overlaps(pair)).toEqual([[], []]);
+      // The receiver leaves out its own ground here, so a hole would show what lies under the town.
+      const { plot } = contextOf(model, "full");
+      for (const drawing of [pair.near, pair.mid])
+        expect(holesFromAbove(drawing, plot)).toEqual([]);
 
       const { near, mid } = landmarkReport(model, pair, "standard");
       expect(near.materials).toBeLessThanOrEqual(near.limits.materials);
@@ -183,15 +190,17 @@ describe("the exterior drawings of", () => {
 });
 
 test("makes the riser beside raised water opaque too", () => {
-  const { mid } = buildExteriors(modelOf(withTerrace), plain);
-  const parts = mid.pieces.filter((p) => p.material === "water");
-  expect(new Set(parts.map((p) => p.part))).toEqual(
-    new Set(["floor", "riser"]),
-  );
-  expect(mid.materials.water).toMatchObject({ opacity: 1, alpha: "opaque" });
+  const { near, mid } = buildExteriors(modelOf(withTerrace), plain);
+  for (const { pieces, materials } of [near, mid]) {
+    const parts = pieces.filter((p) => p.material === "water");
+    expect(new Set(parts.map((p) => p.part))).toEqual(
+      new Set(["floor", "riser"]),
+    );
+    expect(materials.water).toMatchObject({ opacity: 1, alpha: "opaque" });
+  }
 });
 
-describe("surfaces at middle distance", () => {
+describe("surfaces in exterior drawings", () => {
   const model = modelOf(pond);
   const withWater = (change: Partial<Material>, more?: object): Look => ({
     ...plain,
@@ -207,8 +216,31 @@ describe("surfaces at middle distance", () => {
     readGlb(await writeGltf(drawing, {})).materials.find(
       ({ name }) => name === "water",
     )?.values;
-  const midWater = (look: Look) =>
-    buildExteriors(model, look).mid.materials.water;
+  /** The water of both drawings, which is the same. */
+  const drawnWater = (look: Look) => {
+    const { near, mid } = buildExteriors(model, look);
+    expect(near.materials.water).toEqual(mid.materials.water as Material);
+    return near.materials.water;
+  };
+
+  test("leave a window transparent up close", () => {
+    const glazed = structuredClone(pond);
+    Object.assign(glazed.buildings?.range?.openings ?? {}, {
+      light: {
+        on: "hall",
+        edge: 1,
+        at: 3,
+        sill: 1,
+        width: 1,
+        height: 1.2,
+        kind: "window",
+      },
+    });
+    expect(checkBuilding(JSON.stringify(glazed))).toEqual([]);
+    const { near, mid } = buildExteriors(modelOf(glazed), plain);
+    expect(near.materials.glass).toBe(plain.materials.glass as Material);
+    expect(mid.materials.glass).toBeUndefined();
+  });
 
   test("leave the look and its ordinary build as they are", () => {
     const look = structuredClone(plain.materials);
@@ -218,13 +250,13 @@ describe("surfaces at middle distance", () => {
   });
 
   test("can blend by an explicit mode, if they have no texture", () => {
-    expect(midWater(withWater({ alpha: "blend" }))).toEqual(
-      midWater(plain) as Material,
+    expect(drawnWater(withWater({ alpha: "blend" }))).toEqual(
+      drawnWater(plain) as Material,
     );
   });
 
   test("can blend a material that is solid, which keeps its own colour", () => {
-    expect(midWater(withWater({ alpha: "blend", opacity: 1 }))).toEqual({
+    expect(drawnWater(withWater({ alpha: "blend", opacity: 1 }))).toEqual({
       ...water,
       opacity: 1,
       alpha: "opaque",
@@ -241,14 +273,12 @@ describe("surfaces at middle distance", () => {
     });
   });
 
-  test("glow as brightly as their light shows through at full detail", () => {
+  test("glow as brightly as they do when they are blended", () => {
     const look = withWater({ opacity: 0.5, emissive });
-    const { near, mid } = buildExteriors(model, look);
-    expect(near.materials.water?.emissive?.strength).toBe(4);
-    expect(mid.materials.water?.emissive).toEqual({ ...emissive, strength: 2 });
+    expect(drawnWater(look)?.emissive).toEqual({ ...emissive, strength: 2 });
     expect(look.materials.water?.emissive).toEqual({ ...emissive });
     const dim = withWater({ opacity: 0.5, emissive: { colour: [1, 0, 0] } });
-    expect(midWater(dim)?.emissive?.strength).toBe(0.5);
+    expect(drawnWater(dim)?.emissive?.strength).toBe(0.5);
   });
 
   test("keep their own colour where they or the earth have a texture", () => {
@@ -256,7 +286,7 @@ describe("surfaces at middle distance", () => {
       withWater({ texture }),
       withWater({}, { earth: { ...earth, texture } }),
     ])
-      expect(midWater(look)).toMatchObject({
+      expect(drawnWater(look)).toMatchObject({
         colour: water.colour,
         opacity: 1,
         alpha: "opaque",
@@ -269,8 +299,8 @@ describe("surfaces at middle distance", () => {
       { alpha: "mask", texture },
       { alpha: "mask" },
     ] as const)
-      expect(() => midWater(withWater(change))).toThrow(
-        "Non-opaque mid exterior material water in floor yard",
+      expect(() => drawnWater(withWater(change))).toThrow(
+        "Non-opaque near exterior material water in floor yard",
       );
   });
 
@@ -295,8 +325,37 @@ describe("surfaces at middle distance", () => {
         },
       },
     };
-    expect(() => midWater(look)).toThrow(
-      /^Non-opaque mid exterior material water in opening door$/,
+    expect(() => drawnWater(look)).toThrow(
+      /^Non-opaque near exterior material water in opening door$/,
+    );
+  });
+
+  test("can be opaque beside a kind that is not, which is refused at middle distance", () => {
+    const door = plain.kinds.opening?.door as Kind<OpeningPlacement>;
+    const glazed = (set: MeshBuffers) =>
+      ({ ...set, door: set.glass }) as MeshBuffers;
+    const look: Look = {
+      ...plain,
+      kinds: {
+        ...plain.kinds,
+        opening: {
+          ...plain.kinds.opening,
+          door: {
+            make: (p, context, buffers) => {
+              if (context.lod === "full") return door.make(p, context, buffers);
+              const { inside, outside, ...rest } = context;
+              return door.make(
+                p,
+                { ...rest, inside: glazed(inside), outside: glazed(outside) },
+                glazed(buffers),
+              );
+            },
+          },
+        },
+      },
+    };
+    expect(() => drawnWater(look)).toThrow(
+      /^Non-opaque mid exterior material glass in opening door$/,
     );
   });
 
@@ -305,8 +364,8 @@ describe("surfaces at middle distance", () => {
       ...plain,
       constructions: { ...plain.constructions, masonry: "water" },
     };
-    expect(() => midWater(look)).toThrow(
-      /^Non-opaque mid exterior material water in wall \S+$/,
+    expect(() => drawnWater(look)).toThrow(
+      /^Non-opaque near exterior material water in (wall|reveal) \S+$/,
     );
   });
 });
