@@ -28,7 +28,7 @@ The `example-looks` environment supplies the look modules. Its two secrets, `EXA
 - `bun run lint` and `bun run lint:pkg`—lint
 - `bun fmt`—format; `bun fmt --check` checks without writing
 - `bun check`—type check
-- `bun test`—run the tests, failing below 75% coverage
+- `bun test`—run the tests, failing below 75% coverage; `bun test --parallel=4` runs four test files at a time, which is much faster
 - `bun run build`—build the package into `dist/`
 - `bun src/cli.ts validate <file>`—check a building file, a scene file or a landmark export request, and print what is wrong with it.
 - `bun src/cli.ts build <file> --out <folder> [--look <module>]`—write a building as a binary glTF model.

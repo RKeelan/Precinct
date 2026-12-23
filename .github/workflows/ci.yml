@@ -21,4 +21,4 @@ jobs:
       - run: bun run lint:pkg
       - run: bun fmt --check
       - run: bun check
-      - run: bun test
+      - run: bun test --parallel

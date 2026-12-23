@@ -165,29 +165,47 @@ function stripPieces(
   return pieces;
 }
 
-/** Where a piece covers the ray from `node` along `u`, and the edge through which it leaves. */
+/** An edge of a piece, as the line through it: its inward normal, and how far within it the point lies. */
+interface Side {
+  edge: number;
+  inward: Point;
+  within: number;
+}
+
+/** A piece with its sides as the point sees them, worked out once for all the rays from the point. */
+interface Seen {
+  piece: Piece;
+  sides: Side[];
+}
+
+function seenFrom(node: Point, piece: Piece): Seen {
+  const { points } = piece;
+  const sides: Side[] = [];
+  for (const [edge, a] of points.entries()) {
+    const ab = sub(points[(edge + 1) % points.length] as Point, a);
+    const length = Math.hypot(ab[0], ab[1]);
+    if (length < 1e-12) continue;
+    const inward: Point = [-ab[1] / length, ab[0] / length];
+    sides.push({ edge, inward, within: dot(inward, sub(node, a)) });
+  }
+  return { piece, sides };
+}
+
+/** Where a piece covers the ray from the point along `u`, and the edge through which it leaves. */
 function cover(
-  p: Piece,
-  node: Point,
+  sides: Side[],
   u: Point,
 ): { lo: number; hi: number; edge: number } | undefined {
   let lo = 0;
   let hi = Number.POSITIVE_INFINITY;
   let edge = -1;
-  const n = p.points.length;
-  for (let e = 0; e < n; e++) {
-    const a = p.points[e] as Point;
-    const ab = sub(p.points[(e + 1) % n] as Point, a);
-    const length = Math.hypot(ab[0], ab[1]);
-    if (length < 1e-12) continue;
-    const inward: Point = [-ab[1] / length, ab[0] / length];
+  for (const { edge: e, inward, within } of sides) {
     const s = dot(inward, u);
-    const r = dot(inward, sub(node, a));
     if (Math.abs(s) < 1e-12) {
-      if (r < -EPSILON) return undefined;
+      if (within < -EPSILON) return undefined;
       continue;
     }
-    const t = -r / s;
+    const t = -within / s;
     if (s > 0) lo = Math.max(lo, t);
     else if (t < hi) {
       hi = t;
@@ -200,15 +218,15 @@ function cover(
 
 /** The piece and edge at the outer end of what the pieces cover along a ray from the point. */
 function outermost(
-  pieces: Piece[],
-  node: Point,
+  pieces: Seen[],
   angle: number,
 ): { piece: Piece; edge: number } | undefined {
   const u = ray(angle);
-  const spans = pieces.flatMap((p) => {
-    const c = cover(p, node, u);
-    return c === undefined ? [] : [{ ...c, piece: p }];
-  });
+  const spans: { lo: number; hi: number; edge: number; piece: Piece }[] = [];
+  for (const { piece, sides } of pieces) {
+    const c = cover(sides, u);
+    if (c !== undefined) spans.push({ ...c, piece });
+  }
   let reach = 0;
   let best: { piece: Piece; edge: number } | undefined;
   let grew = true;
@@ -282,7 +300,7 @@ interface Run {
 
 /** The outer edge of what the pieces cover between two angles, anticlockwise. */
 function runs(
-  pieces: Piece[],
+  pieces: Seen[],
   node: Point,
   events: number[],
   from: number,
@@ -298,7 +316,7 @@ function runs(
   for (let k = 1; k < cuts.length; k++) {
     const a = from + (cuts[k - 1] as number);
     const b = from + (cuts[k] as number);
-    const best = outermost(pieces, node, (a + b) / 2);
+    const best = outermost(pieces, (a + b) / 2);
     if (best === undefined) {
       result.push({ start: node, end: node });
       continue;
@@ -378,6 +396,7 @@ export function sectorEnds(faces: EndFaces[], joins: Join[]): EndCut[] {
     );
   }
   const events = eventAngles(pieces, node);
+  const seen = pieces.map((p) => seenFrom(node, p));
   const direction = (f: EndFaces) => Math.atan2(f.tangent[1], f.tangent[0]);
   const boundsOf = (dividers: (Point | undefined)[]) =>
     faces.map((f, k) => {
@@ -417,7 +436,7 @@ export function sectorEnds(faces: EndFaces[], joins: Join[]): EndCut[] {
     crossed: b.crossed || (dividers[k] !== meets[k] && b.width < EPSILON),
   }));
   const outlines = bounds.map((b) =>
-    b.crossed ? [] : runs(pieces, node, events, b.from, b.width),
+    b.crossed ? [] : runs(seen, node, events, b.from, b.width),
   );
   return faces.map((f, k) => {
     const list = outlines[k] as Run[];

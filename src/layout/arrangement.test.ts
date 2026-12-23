@@ -138,6 +138,14 @@ describe("arrange", () => {
       }
     }
   });
+  test("ends however far from the origin the segments lie", () => {
+    for (const far of [1e6, 1e12, -1e12]) {
+      const [face, ...others] = arrange(ringSegments([square(far, far, 8)]));
+      expect(others).toEqual([]);
+      expect(face?.area).toBeGreaterThan(0);
+    }
+  });
+
   test("divides overlapping squares into the faces they bound", () => {
     const faces = arrange(ringSegments([square(0, 0, 2), square(1, 1, 2)]));
     expect(faces).toHaveLength(3);
