@@ -164,11 +164,11 @@ test.each([
 );
 
 const views = [
-  "whole",
-  "parallel",
+  "free",
+  "saved-whole",
   "floor-plan",
   "three-quarters",
-  "free",
+  "saved-free",
 ] as const;
 type OrbitView = (typeof views)[number];
 
@@ -186,11 +186,11 @@ function pitchOf(aim: Vector3) {
 }
 
 test.each([
-  ["whole", -90, 0],
-  ["parallel", -90, 0],
+  ["free", -90, 90],
+  ["saved-whole", -90, 0],
   ["three-quarters", -90, 0],
   ["floor-plan", -90, -90],
-  ["free", -90, 90],
+  ["saved-free", -90, 90],
 ] as const)("large drags respect the pitch range in %s", (view, min, max) => {
   const { orbit, frame, canvas, document } = framedOrbit();
   frame(view);
@@ -214,7 +214,7 @@ test.each([
   }
 });
 
-test.each(["whole", "parallel", "three-quarters", "floor-plan"] as const)(
+test.each(["saved-whole", "three-quarters", "floor-plan"] as const)(
   "%s clamps a saved pitch and keeps the clamped setting on return",
   (view) => {
     const { orbit, frame, box } = framedOrbit();
@@ -233,14 +233,14 @@ test.each(["whole", "parallel", "three-quarters", "floor-plan"] as const)(
         expect(pitch).toBeGreaterThan(-90);
         expect(pitch).toBeLessThan(0);
       }
-      frame("free");
+      frame("saved-free");
       frame(view);
       expect(setting(orbit, view).aim.distanceTo(aim)).toBeCloseTo(0, 8);
     }
   },
 );
 
-test.each(["parallel", "three-quarters"] as const)(
+test.each(["saved-whole", "three-quarters"] as const)(
   "%s clamps a remembered upward pitch",
   (view) => {
     const { orbit, frame, canvas, document } = framedOrbit();
@@ -252,7 +252,7 @@ test.each(["parallel", "three-quarters"] as const)(
     pointer(document, "pointerup", 450, 150, 0);
     expect(pitchOf(direction(orbit.parallel))).toBeGreaterThan(0);
 
-    frame("free");
+    frame("saved-free");
     frame(view);
     const pitch = pitchOf(direction(orbit.parallel));
     expect(pitch).toBeLessThan(0);
@@ -271,7 +271,7 @@ test.each(views)("gestures in %s change only that view", (view) => {
     expect(moved.aim.distanceTo(initial.aim)).toBeGreaterThan(0.1);
 
   const fitted = framedOrbit();
-  fitted.frame("free");
+  fitted.frame("saved-free");
   for (const other of views) {
     if (other === view) continue;
     frame(other);
@@ -302,7 +302,7 @@ test.each(views)("gestures in %s change only that view", (view) => {
 
 test("switching parallel views ends the previous view's drag", () => {
   const { orbit, frame, canvas, document } = framedOrbit();
-  frame("parallel");
+  frame("saved-whole");
   pointer(canvas, "pointerdown", 450, 300, 0);
   frame("three-quarters");
   const aim = direction(orbit.parallel);
@@ -325,7 +325,7 @@ test("taking up a saved camera and resetting use the chosen frame", () => {
   );
   expect(orbit.parallel.zoom).toBe(1);
 
-  frame("whole");
+  frame("free");
   frame("three-quarters", box(25), 90);
   expect(direction(orbit.parallel).distanceTo(sightOf(10, -65, 0))).toBeCloseTo(
     0,
@@ -361,11 +361,11 @@ test("resetting the floor plan keeps a previously adjusted three-quarters view",
 
 test("a saved free camera keeps its position, target and field of view", () => {
   const { orbit, frame, box, move } = framedOrbit();
-  frame("parallel");
+  frame("saved-whole");
   move();
-  const whole = setting(orbit, "parallel");
-  frame("free", box(25), 90, {
-    choice: { view: "free", subject: null, level: null, cut: null },
+  const whole = setting(orbit, "saved-whole");
+  frame("saved-free", box(25), 90, {
+    choice: { view: "saved-free", subject: null, level: null, cut: null },
     free: { position: [2, 4, 9], target: [1, 3, 0], fov: 60 },
   });
   expect(
@@ -375,10 +375,10 @@ test("a saved free camera keeps its position, target and field of view", () => {
   expect(orbit.perspective.fov).toBe(60);
   const aim = direction(orbit.perspective);
   const distance = orbit.perspectiveControls.getDistance();
-  frame("parallel");
+  frame("saved-whole");
   expect(direction(orbit.parallel).distanceTo(whole.aim)).toBeCloseTo(0, 9);
   expect(orbit.parallel.zoom).toBe(whole.scale);
-  frame("free", box(50), 90);
+  frame("saved-free", box(50), 90);
   expect(direction(orbit.perspective).distanceTo(aim)).toBeCloseTo(0, 9);
   expect(orbit.perspectiveControls.getDistance()).toBeCloseTo(
     (2 * distance * Math.tan(Math.PI / 6)) / Math.tan((25 * Math.PI) / 180),
@@ -386,18 +386,18 @@ test("a saved free camera keeps its position, target and field of view", () => {
   );
 });
 
-test("a drag in a saved free view does not carry over to Whole", () => {
+test("a drag in a saved free view does not carry over to Free", () => {
   const { orbit, frame, canvas, document } = framedOrbit();
-  frame("free");
+  frame("saved-free");
   pointer(canvas, "pointerdown", 450, 300, 0);
-  frame("whole");
+  frame("free");
   const aim = direction(orbit.perspective);
   pointer(document, "pointermove", 510, 265, 0);
   pointer(document, "pointerup", 510, 265, 0);
   expect(direction(orbit.perspective).distanceTo(aim)).toBeCloseTo(0, 9);
 });
 
-describe("Whole's near plane", () => {
+describe("Free's near plane", () => {
   const depths = (camera: PerspectiveCamera, points: readonly Vector3[]) => {
     const sight = direction(camera);
     return points.map((p) => p.clone().sub(camera.position).dot(sight));
@@ -413,10 +413,10 @@ describe("Whole's near plane", () => {
   ] as const)("lies in front of a fitted %s", (_, x, y, z) => {
     const corners = boundsOf([new Vector3(), new Vector3(x, z, -y)], 0) ?? [];
     for (const facing of [0, 45, 200]) {
-      for (const pitch of [-90, -30, -1]) {
+      for (const pitch of [-90, -30, -1, 30, 90]) {
         const { orbit, frame } = framedOrbit();
-        frame("whole", corners, 0, {
-          choice: { view: "whole", subject: null, level: null, cut: null },
+        frame("free", corners, 0, {
+          choice: { view: "free", subject: null, level: null, cut: null },
           aim: { facing, pitch },
         });
         const { near } = orbit.perspective;
@@ -431,7 +431,7 @@ describe("Whole's near plane", () => {
   test("moves as the view zooms and turns", () => {
     const { orbit, frame, box, move, canvas } = framedOrbit();
     const corners = box(60, 20);
-    frame("whole", corners);
+    frame("free", corners);
     const fitted = orbit.perspective.near;
     expect(fitted).toBeGreaterThan(1);
     const zoom = (deltaY: number) =>
@@ -470,23 +470,23 @@ describe("Whole's near plane", () => {
   test("allows for everything drawn, not only the subject's bounds", () => {
     const { orbit, box } = framedOrbit();
     const corners = box(10);
-    orbit.enable("whole");
-    orbit.frame("whole", corners, 0, 1.5, corners);
+    orbit.enable("free");
+    orbit.frame("free", corners, 0, 1.5, corners);
     const { position } = orbit.perspective;
     const close = position
       .clone()
       .addScaledVector(direction(orbit.perspective), 2);
     expect(orbit.perspective.near).toBeGreaterThan(0.2);
-    orbit.frame("whole", corners, 0, 1.5, [...corners, close]);
-    expect(orbit.perspective.near).toBeLessThanOrEqual(0.2);
+    orbit.frame("free", corners, 0, 1.5, [...corners, close]);
+    expect(orbit.perspective.near).toBeCloseTo(0.2, 9);
   });
 
   test("leaves a saved free camera's where it was", () => {
     const { orbit, frame, box, move } = framedOrbit();
-    frame("whole", box(60));
+    frame("free", box(60));
     expect(orbit.perspective.near).toBeGreaterThan(0.05);
-    frame("free", box(60), 0, {
-      choice: { view: "free", subject: null, level: null, cut: null },
+    frame("saved-free", box(60), 0, {
+      choice: { view: "saved-free", subject: null, level: null, cut: null },
       free: { position: [-90, -90, 60], target: [30, -30, 0], fov: 50 },
     });
     expect(orbit.perspective.near).toBe(0.05);
@@ -497,10 +497,10 @@ describe("Whole's near plane", () => {
   test("follows a view that is restored", () => {
     const { orbit, frame, box } = framedOrbit();
     const corners = box(60);
-    frame("whole", corners);
-    const pose = orbit.pose("whole");
+    frame("free", corners);
+    const pose = orbit.pose("free");
     pose.position.sub(pose.target).multiplyScalar(2).add(pose.target);
-    orbit.restore("whole", pose);
+    orbit.restore("free", pose);
     expect(orbit.perspective.near).toBeCloseTo(
       expected(orbit.perspective, corners),
       9,
@@ -508,73 +508,29 @@ describe("Whole's near plane", () => {
   });
 });
 
-describe("Whole's camera and the ground", () => {
-  // A subject on the plot's zero, one with a cellar and one that stands above the plot.
-  test.each([
-    [0, 20, 0],
-    [-3, 20, 0],
-    [5, 25, 5],
-  ])(
-    "stays above it, without a jump, for a subject from %d to %d",
-    (foot, top, ground) => {
-      const { orbit, frame, canvas, document } = framedOrbit();
-      const { position } = orbit.perspective;
-      const target = orbit.perspectiveControls.target;
-      const corners =
-        boundsOf([new Vector3(0, foot, 0), new Vector3(60, top, 45)], 0) ?? [];
-      frame("whole", corners);
-      const drag = (button: number, dx: number, dy: number) => {
-        pointer(canvas, "pointerdown", 450, 300, button);
-        for (let i = 1; i <= 50; i++) {
-          const aim = direction(orbit.perspective);
-          const before = position.clone();
-          const x = 450 + (dx * i) / 50;
-          pointer(document, "pointermove", x, 300 + (dy * i) / 50, button);
-          expect(position.y).toBeGreaterThan(ground);
-          expect(position.distanceTo(before)).toBeLessThan(6);
-          expect(direction(orbit.perspective).angleTo(aim)).toBeLessThan(0.1);
-        }
-        pointer(document, "pointerup", 450 + dx, 300 + dy, button);
-      };
-      drag(2, 0, -300);
-      drag(0, 40, -400);
-      expect(position.y).toBeCloseTo(ground + 0.1, 6);
-      // It slides along the ground, and still turns to a level view.
-      drag(2, 120, -200);
-      expect(pitchOf(direction(orbit.perspective))).toBeCloseTo(0, 1);
-      for (let i = 0; i < 40; i++) {
-        canvas.dispatchEvent(
-          Object.assign(new Event("wheel"), {
-            deltaY: i < 20 ? -200 : 200,
-            deltaMode: 0,
-          }),
-        );
-        expect(position.y).toBeGreaterThan(ground);
-      }
-      expect(target.y).toBeLessThanOrEqual(position.y);
-
-      // A view restored from under the ground, or framed at a level pitch, is raised too.
-      const pose = orbit.pose("whole");
-      pose.position.y -= 30;
-      pose.target.y -= 30;
-      orbit.restore("whole", pose);
-      expect(position.y).toBeGreaterThan(ground);
-      frame("whole", corners);
-      expect(position.y).toBeGreaterThan(ground);
-    },
-  );
-
-  test("does not hold a saved free camera", () => {
-    const { orbit, frame, box } = framedOrbit();
-    frame("free", box(20), 0, {
-      choice: { view: "free", subject: null, level: null, cut: null },
-      free: { position: [-5, -5, -8], target: [10, 10, 5], fov: 50 },
-    });
-    expect(orbit.perspective.position.y).toBeCloseTo(-8);
-  });
+test("Free turns about the middle of its subject, from above it to below", () => {
+  const { orbit, frame, box, canvas, document } = framedOrbit();
+  const corners = box(60, 20);
+  frame("free", corners);
+  const middle = new Vector3(30, 10, 30);
+  const { position } = orbit.perspective;
+  const { target } = orbit.perspectiveControls;
+  const distance = position.distanceTo(middle);
+  expect(target.distanceTo(middle)).toBeCloseTo(0, 9);
+  expect(position.y).toBeGreaterThan(20);
+  pointer(canvas, "pointerdown", 450, 300, 0);
+  pointer(document, "pointermove", 450, 50, 0);
+  pointer(document, "pointerup", 450, 50, 0);
+  expect(position.y).toBeLessThan(0);
+  expect(pitchOf(direction(orbit.perspective))).toBeGreaterThan(20);
+  expect(target.distanceTo(middle)).toBeCloseTo(0, 9);
+  expect(position.distanceTo(middle)).toBeCloseTo(distance, 9);
+  // The view stays below for another building.
+  frame("free", box(30));
+  expect(position.y).toBeLessThan(0);
 });
 
-test.each(["whole", "free"] as const)(
+test.each(["free", "saved-free"] as const)(
   "the far plane stays beyond the subject as %s zooms out",
   (view) => {
     const { orbit, frame, box, canvas } = framedOrbit();

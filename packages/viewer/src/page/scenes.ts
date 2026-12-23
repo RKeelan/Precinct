@@ -63,13 +63,13 @@ export function takeUp(camera: scene.Camera): TakenUp {
     case "free": {
       const { position, target, fov } = camera;
       return {
-        choice: { view: "free", subject: null, ...none },
+        choice: { view: "saved-free", subject: null, ...none },
         free: { position, target, fov },
       };
     }
     case "whole":
       return {
-        choice: { view: "parallel", subject: camera.of, ...none },
+        choice: { view: "saved-whole", subject: camera.of, ...none },
         aim: { facing: camera.facing, pitch: camera.pitch },
       };
     case "floor-plan":

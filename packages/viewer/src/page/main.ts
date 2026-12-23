@@ -1,5 +1,5 @@
 /**
- * The page: draws the model the server holds in one of four views (the whole subject from outside, a
+ * The page: draws the model the server holds in one of four views (the subject from any side, a
  * three-quarters view with its nearest walls hidden, a floor plan from above, or a walk at eye
  * height) with a scene's figures, takes up a scene's saved cameras, and lists the findings. Each
  * view works with a mouse and keyboard or by touch. It follows the server's reports and loads each
@@ -175,7 +175,7 @@ let failedModel: string | null = null;
 /** Whether the user has moved the camera; until then, the view is framed again on each resize. */
 let moved = false;
 const defaultChoice: Choice = {
-  view: "whole",
+  view: "free",
   subject: null,
   level: null,
   cut: null,
@@ -431,8 +431,15 @@ function frame() {
   const at = shown;
   const corners = boundsOf(ownPoints(at), at.subject.rotation, boundsTop(at));
   if (corners === undefined) {
-    if (choice.view === "free" && saved?.free !== undefined) {
-      orbitView.frame("free", [], at.subject.rotation, aspect(), [], saved);
+    if (choice.view === "saved-free" && saved?.free !== undefined) {
+      orbitView.frame(
+        "saved-free",
+        [],
+        at.subject.rotation,
+        aspect(),
+        [],
+        saved,
+      );
       return;
     }
     if (renderToken !== null) throw new Error("The subject has no bounds");
@@ -903,7 +910,7 @@ function leaveCamera() {
 
 /**
  * Leaves the saved camera taken up and its name in the menu, and any view yet to be restored, as
- * the user sets up a view. A view from outside goes back from the camera's projection to Whole's
+ * the user sets up a view. A view from outside goes back from the camera's projection to Free's
  * own.
  */
 function dropCamera() {
@@ -949,7 +956,7 @@ function takeUpCamera(camera: scenes.Camera) {
 viewSelect.addEventListener("change", (event) => {
   if (event.target instanceof HTMLInputElement) chooseView(event.target);
 });
-// Whole's button is already checked while a saved camera looks from outside, so it does not change.
+// Free's button is already checked while a saved camera looks from outside, so it does not change.
 // Browsers differ on whether Space then clicks it.
 viewSelect.addEventListener("click", chooseAgain);
 viewSelect.addEventListener("keyup", (event) => {

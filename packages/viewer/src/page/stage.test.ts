@@ -230,8 +230,12 @@ describe("framePerspective", () => {
             const sight = sightOf(facing, pitch, 0);
             const target = framePerspective(camera, corners, sight, aspect);
             expect(camera.aspect).toBe(aspect);
-            // The camera keeps its direction, and turns about a point ahead of it.
+            // The camera looks at the centre, which it turns about.
             near(camera.getWorldDirection(new Vector3()), sight);
+            const centre = corners
+              .reduce((sum, corner) => sum.add(corner), new Vector3())
+              .divideScalar(corners.length);
+            near(target, centre);
             near(target.clone().sub(camera.position).normalize(), sight);
 
             const image = corners.map((corner) => {
@@ -242,10 +246,8 @@ describe("framePerspective", () => {
             });
             const margin = 0.05 * Math.min(aspect, 1);
             const gaps = ([aspect, 1] as const).map((length, axis) => {
-              const along = image.map((p) => p[axis] as number);
-              const [low, high] = [Math.min(...along), Math.max(...along)];
-              expect(low + high, state).toBeCloseTo(0, 6);
-              return length / 2 - high - margin;
+              const along = image.map((p) => Math.abs(p[axis] as number));
+              return length / 2 - Math.max(...along) - margin;
             });
             expect(Math.min(...gaps), state).toBeCloseTo(0, 6);
           }
@@ -253,33 +255,6 @@ describe("framePerspective", () => {
       },
     );
   }
-
-  test("turns about the upright line through the subject's centre", () => {
-    const corners = boxOfSize([20, 20, 30]);
-    for (const pitch of [-60, -30, -5]) {
-      const camera = new PerspectiveCamera(50, 1);
-      const sight = sightOf(45, pitch, 0);
-      const target = framePerspective(camera, corners, sight, 1.7);
-      expect(target.x).toBeCloseTo(13);
-      expect(target.z).toBeCloseTo(-3);
-    }
-  });
-
-  test("turns about a point no lower than the ground", () => {
-    const camera = new PerspectiveCamera(50, 1);
-    const sight = sightOf(45, -30, 0);
-    const heightFor = (z0: number, z1: number) =>
-      framePerspective(
-        camera,
-        boundsOf([toWorld(0, 0, z0), toWorld(60, 60, z1)], 0) as Vector3[],
-        sight,
-        1.7,
-      ).y;
-    // The ground is the plot's zero over a cellar, and a raised subject's own foot.
-    expect(heightFor(0, 10)).toBeCloseTo(0);
-    expect(heightFor(-3, 10)).toBeCloseTo(0);
-    expect(heightFor(5, 15)).toBeCloseTo(5);
-  });
 
   test("stands clear of a subject without extent, or without bounds", () => {
     const camera = new PerspectiveCamera(50, 1);

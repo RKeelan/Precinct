@@ -107,8 +107,8 @@ describe("defaultCut", () => {
     ).toBe(FLOOR_PLAN_CUT);
   });
 
-  test("is none in the whole view", () => {
-    expect(defaultCut("whole", house, levelOf("ground"))).toBeUndefined();
+  test("is none in Free", () => {
+    expect(defaultCut("free", house, levelOf("ground"))).toBeUndefined();
   });
 });
 
@@ -131,19 +131,19 @@ describe("planeOf", () => {
     expect(planeOf({ ...choice, cut: 0.5 }, house)).toBeCloseTo(3.5);
   });
 
-  test("is undefined in a free view, which is not cut", () => {
+  test("is undefined for a saved free camera, which is not cut", () => {
     const free = {
-      view: "free" as const,
+      view: "saved-free" as const,
       subject: "house",
       level: "house/ground",
       cut: 1,
     };
     expect(planeOf(free, house)).toBeUndefined();
-    expect(defaultCut("free", house, levelOf("ground"))).toBeUndefined();
+    expect(defaultCut("saved-free", house, levelOf("ground"))).toBeUndefined();
   });
 
   test("is undefined where the view is not cut", () => {
-    expect(planeOf({ ...choice, view: "whole" }, house)).toBeUndefined();
+    expect(planeOf({ ...choice, view: "free" }, house)).toBeUndefined();
     expect(planeOf({ ...choice, level: null }, house)).toBeUndefined();
     expect(planeOf({ ...choice, level: "house/attic" }, house)).toBeUndefined();
     expect(
@@ -207,7 +207,7 @@ describe("settle", () => {
   };
   const subjects = [precinct, house];
   const start = {
-    view: "whole" as const,
+    view: "free" as const,
     subject: null,
     level: null,
     cut: null,
@@ -450,18 +450,18 @@ describe("hiddenBy", () => {
   });
 });
 
-test("Whole's button stands for both kinds of saved camera that look from outside", () => {
+test("Free's button stands for both kinds of saved camera that look from outside", () => {
   const views = [
-    "whole",
-    "parallel",
     "free",
+    "saved-whole",
+    "saved-free",
     "three-quarters",
     "walk",
   ] as const;
   expect(views.map(buttonOf)).toEqual([
-    "whole",
-    "whole",
-    "whole",
+    "free",
+    "free",
+    "free",
     "three-quarters",
     "walk",
   ]);

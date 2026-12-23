@@ -12,7 +12,6 @@ import {
   boundsOf,
   frameBounds,
   framePerspective,
-  groundOf,
   NEAR,
   placeLooking,
   sightOf,
@@ -38,7 +37,7 @@ type OrbitSetting = { facing: number; pitch: number; zoom: number };
 
 /** Whether a view from above or outside is drawn in perspective rather than parallel projection. */
 export const isPerspective = (view: View) =>
-  view === "whole" || view === "free";
+  view === "free" || view === "saved-free";
 
 export interface OrbitPose {
   position: Vector3;
@@ -50,15 +49,12 @@ export interface OrbitPose {
 // See docs/specs/scene.md. Keep a small margin at open endpoints and at the
 // floor plan's lower pole, where a slight tilt preserves the camera's facing.
 const PITCH_LIMITS: Record<OrbitView, readonly [number, number]> = {
-  whole: [-89.999, -0.001],
-  parallel: [-89.999, -0.001],
+  free: [-Infinity, Infinity],
+  "saved-free": [-Infinity, Infinity],
+  "saved-whole": [-89.999, -0.001],
   "floor-plan": [-89.999, -89.999],
   "three-quarters": [-89.999, -0.001],
-  free: [-Infinity, Infinity],
 };
-
-/** How far above the ground Whole keeps its camera, in metres. */
-const CLEARANCE = 0.1;
 
 const PERSPECTIVE_FOV = 50;
 const fieldScale = (fov: number) =>
@@ -75,15 +71,13 @@ export class OrbitViewCamera {
   #fittedDistance = 1;
   /** The corners of a box that holds everything a view in perspective draws. */
   #drawn: readonly Vector3[] = [];
-  /** The least height of Whole's camera. */
-  #lowest = 0;
-  #selectedView: View = "whole";
+  #selectedView: View = "free";
   #framedView: OrbitView | undefined;
 
   constructor(canvas: HTMLElement) {
     this.controls = directOrbit(this.parallel, canvas);
     this.perspectiveControls = directOrbit(this.perspective, canvas);
-    this.enable("whole");
+    this.enable("free");
     this.controls.addEventListener("change", () =>
       this.#controlsChanged(this.controls),
     );
@@ -156,19 +150,12 @@ export class OrbitViewCamera {
 
   /** Brings what depends on where a view's camera stands up to date, once it has moved. */
   #settle(view: OrbitView) {
-    if (view === "whole") {
-      // Raising the camera with its target keeps its direction, so a drag slides along the ground.
-      const controls = this.perspectiveControls;
-      const rise = Math.max(0, this.#lowest - this.perspective.position.y);
-      this.perspective.position.y += rise;
-      controls.target.y += rise;
-    }
     this.#remember(view);
     if (isPerspective(view)) this.#fitDepth(view);
   }
 
   /**
-   * Keeps everything a perspective view draws between its near and far planes. Whole's near plane
+   * Keeps everything a perspective view draws between its near and far planes. Free's near plane
    * is a tenth of the way to the nearest thing drawn, which leaves room for a figure that stands
    * out of the box. The depth buffer then tells apart faces that lie close together on a distant
    * subject.
@@ -181,7 +168,7 @@ export class OrbitViewCamera {
       corner.clone().sub(camera.position).dot(sight),
     );
     camera.near =
-      view === "whole" ? Math.max(NEAR, Math.min(...depths) / 10) : NEAR;
+      view === "free" ? Math.max(NEAR, Math.min(...depths) / 10) : NEAR;
     camera.far = Math.max(2000, Math.max(...depths) * 1.1);
     camera.updateProjectionMatrix();
   }
@@ -268,7 +255,6 @@ export class OrbitViewCamera {
     controls.update();
     if (isPerspective(view)) {
       this.#drawn = boundsOf(drawn, rotation) ?? corners;
-      this.#lowest = groundOf(corners) + CLEARANCE;
     }
     this.#settle(view);
     this.#framedView = view;

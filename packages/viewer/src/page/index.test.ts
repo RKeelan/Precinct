@@ -31,14 +31,14 @@ test("the controls run from the most general to the least", () => {
   ]);
 });
 
-test("the views run from Whole, the default, to Walk", () => {
+test("the views run from Free, the default, to Walk", () => {
   expect(attributes("#view-select input", "value")).toEqual([
-    "whole",
+    "free",
     "three-quarters",
     "floor-plan",
     "walk",
   ]);
-  expect(attributes("#view-select input[checked]", "value")).toEqual(["whole"]);
+  expect(attributes("#view-select input[checked]", "value")).toEqual(["free"]);
   expect(
     attributes('#view-select input[value="three-quarters"]', "aria-label"),
   ).toEqual(["3/4, three-quarters"]);

@@ -88,12 +88,12 @@ async function exercisePage() {
     );
     choose(scene, "None");
     check(camera.parentElement?.hidden === true, "None should hide Saved view");
-    const whole = document.querySelector<HTMLInputElement>(
-      '#view-select input[value="whole"]',
+    const free = document.querySelector<HTMLInputElement>(
+      '#view-select input[value="free"]',
     );
-    if (whole === null) throw new Error("Missing Whole view");
-    whole.click();
-    check(whole.checked, "Whole view should be selected");
+    if (free === null) throw new Error("Missing Free view");
+    free.click();
+    check(free.checked, "Free view should be selected");
     await frames();
     const empty = image();
     choose(scene, "Arrival");
@@ -643,7 +643,7 @@ describe.skipIf(!browser)("the bar", () => {
       await page.run(choose, "#subject-select", LONG);
       for (const touch of [false, true]) {
         await (touch ? page.tap(1, 1) : page.click(1, 1));
-        for (const view of ["whole", "three-quarters", "floor-plan", "walk"]) {
+        for (const view of ["free", "three-quarters", "floor-plan", "walk"]) {
           await page.run(chooseView, view);
           await page.run(settled);
           const bar = await page.run(controls);
@@ -658,7 +658,7 @@ describe.skipIf(!browser)("the bar", () => {
           expect(bar.names, state).toEqual([
             "file-select",
             "subject-select",
-            "whole",
+            "free",
             "three-quarters",
             "floor-plan",
             "walk",
@@ -708,7 +708,7 @@ describe.skipIf(!browser)("the bar", () => {
 
   test("takes as few rows as fit, with More always beside the menus", async () => {
     await page.run(choose, "#subject-select", LONG);
-    for (const view of ["three-quarters", "whole"]) {
+    for (const view of ["three-quarters", "free"]) {
       await page.run(chooseView, view);
       await page.run(settled);
       for (const files of ["several", "one"]) {
@@ -730,7 +730,7 @@ describe.skipIf(!browser)("the bar", () => {
               Math.round((top + bottom) / 2),
             );
             const rows = width > 736 ? 1 : width > THREE_ROWS + 16 ? 2 : 3;
-            const expected = Math.min(rows, view === "whole" ? 2 : 3);
+            const expected = Math.min(rows, view === "free" ? 2 : 3);
             expect(new Set(middles).size, state).toBe(expected);
             expect(height, state).toBeLessThanOrEqual(
               expected * (touch ? 44 : 34) + (expected - 1) * 6 + 13,
@@ -766,7 +766,7 @@ describe.skipIf(!browser)("the bar", () => {
     }
   }, 120_000);
 
-  test("starts at the whole precinct in Whole, and offers only what the scene has", async () => {
+  test("starts at the whole precinct in Free, and offers only what the scene has", async () => {
     // The controls offered, those under More included.
     const offered = async () => {
       await page.run(() => {
@@ -777,7 +777,7 @@ describe.skipIf(!browser)("the bar", () => {
       return (await page.run(controls)).names;
     };
     const start = await page.run(controls);
-    expect(start.view).toBe("whole");
+    expect(start.view).toBe("free");
     expect(start.building).toBe("Whole precinct");
     const names = await offered();
     expect(names).toContain("scene-select");
@@ -794,7 +794,7 @@ describe.skipIf(!browser)("the bar", () => {
     expect(plain).toContain("reset-view");
   }, 60_000);
 
-  test("a saved camera from outside selects Whole until reset or another view", async () => {
+  test("a saved camera from outside selects Free until reset or another view", async () => {
     const start = await page.run(settled);
     const reset = () =>
       page.run(() =>
@@ -806,19 +806,19 @@ describe.skipIf(!browser)("the bar", () => {
       await page.run(choose, "#camera-select", camera);
       images.add(await page.run(settled));
       const taken = await page.run(controls);
-      expect([taken.view, taken.saved]).toEqual(["whole", camera]);
+      expect([taken.view, taken.saved]).toEqual(["free", camera]);
 
       await reset();
       expect(await page.run(settled)).toBe(start);
       const after = await page.run(controls);
-      expect([after.view, after.saved]).toEqual(["whole", ""]);
+      expect([after.view, after.saved]).toEqual(["free", ""]);
 
       await page.run(choose, "#camera-select", camera);
       await page.run(chooseView, "floor-plan");
-      await page.run(chooseView, "whole");
+      await page.run(chooseView, "free");
       expect(await page.run(settled)).toBe(start);
     }
-    // The saved Whole camera looks from the default direction, so only its projection differs.
+    // The saved `whole` camera looks from the default direction, so only its projection differs.
     expect(images.size).toBe(3);
   }, 60_000);
 
@@ -831,7 +831,7 @@ describe.skipIf(!browser)("the bar", () => {
     const expectOwn = async (image: string) => {
       expect(await page.run(settled)).toBe(image);
       const { view, saved } = await page.run(controls);
-      expect([view, saved]).toEqual(["whole", ""]);
+      expect([view, saved]).toEqual(["free", ""]);
     };
     for (const camera of ["parallel", "free"]) {
       const takeUp = async () => {
@@ -840,12 +840,12 @@ describe.skipIf(!browser)("the bar", () => {
       };
       await takeUp();
       const { boxes } = await page.run(controls);
-      const whole = boxes.find(({ name }) => name === "whole");
-      await page.click((whole?.left ?? 0) + 9, (whole?.top ?? 0) + 9);
+      const free = boxes.find(({ name }) => name === "free");
+      await page.click((free?.left ?? 0) + 9, (free?.top ?? 0) + 9);
       await expectOwn(start);
       await takeUp();
       await page.run(() =>
-        document.querySelector<HTMLElement>("[value=whole]")?.focus(),
+        document.querySelector<HTMLElement>("[value=free]")?.focus(),
       );
       await page.key("rawKeyDown", "Space", 32);
       await page.key("keyUp", "Space", 32);
@@ -899,30 +899,30 @@ describe.skipIf(!browser)("the bar", () => {
     await page.run(choose, "#file-select", "Field");
     await page.run(choose, "#subject-select", LONG);
     await page.run(settled);
-    const { x, bottom } = await page.run(() => {
-      const { left, width, bottom } = (
+    const { x, bottom, height } = await page.run(() => {
+      const { left, width, bottom, height } = (
         document.querySelector("canvas") as HTMLCanvasElement
       ).getBoundingClientRect();
-      return { x: left + width / 2, bottom };
+      return { x: left + width / 2, bottom, height };
     });
-    const dragUp = async (button: "left" | "right", buttons: number) => {
+    const dragUp = async (button: "left" | "right", by: number) => {
       const mouse = (type: string, y: number) =>
         page.send("Input.dispatchMouseEvent", {
           type,
           x,
           y,
           button,
-          buttons,
+          buttons: button === "left" ? 1 : 2,
           clickCount: 1,
         });
       await mouse("mousePressed", bottom - 20);
       for (let i = 1; i <= 5; i++)
-        await mouse("mouseMoved", bottom - 20 - 80 * i);
-      await mouse("mouseReleased", bottom - 420);
+        await mouse("mouseMoved", bottom - 20 - (by * i) / 5);
+      await mouse("mouseReleased", bottom - 20 - by);
     };
-    // Pan down and turn until the view is level, just above the ground.
-    await dragUp("right", 2);
-    await dragUp("left", 1);
+    // Turn until the view is level, then pan down to just above the ground.
+    await dragUp("left", height / 12);
+    await dragUp("right", 85);
     await page.run(settled);
     const [sky, ground] = await page.run(() => {
       const canvas = document.querySelector("canvas") as HTMLCanvasElement;
