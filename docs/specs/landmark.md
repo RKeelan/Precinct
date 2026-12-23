@@ -53,6 +53,7 @@ This is the request for the [parish church](../../examples/parish-church.landmar
 {
   "version": 1,
   "building": "parish-church.building.json",
+  "class": "standard",
   "members": {
     "church": { "floors": ["nave", "choir", "north-aisle", "south-aisle", "sacristy"] }
   },
@@ -66,6 +67,7 @@ The request for the [priory](../../examples/priory.landmark.json) divides the ra
 
 - `version` (required): the format version, `1`.
 - `building` (required): the path of the building file, relative to the folder that holds the request, as in a [scene](scene.md#the-building).
+- `class`: which [limits](#limits) the drawings are held to, `standard` or `compound`. The default is `standard`. The placement record does not hold it.
 - `members`: the members that need an assignment, by key. See [Members](#members).
 - `thresholds`: the members each public entrance serves, by key. See [Thresholds](#thresholds).
 - `crossing`: the deck of a bridge. See [Crossings](#crossings).
@@ -137,19 +139,81 @@ The building that carries the deck is the bridge: it is not a member, its entran
 
 The reduced drawing divides the model's own curves more coarsely, so its ground can differ from the coverage beside a curved wall by the depth of a chord. It does not differ along the plot's outline: a plot whose drawn ground reaches a curved part of its outline has no placement record.
 
+## Limits
+
+The limits are for a whole plot, summed over all its members and its grounds, and counted after culling and closure. They depend on the landmark's class:
+
+- A `standard` landmark has at most 6,000 triangles and 12 materials near, and 400 and 8 at middle distance. Its two compressed files take at most 128 kB to download and 0.90 MB in memory together.
+- A `compound` landmark has at most 13,000 triangles and 16 materials near, and 800 and 10 at middle distance. Its two compressed files take at most 256 kB to download and 1.80 MB in memory together.
+
+A kilobyte is 1,000 bytes and a megabyte 1,000,000. A drawing exactly at a limit is within it.
+
+- Materials are counted by name, textured or not, if any triangle is drawn in them. Two names count as two even if their values are equal, because a receiver binds each name separately. In a look, two names for the same material object are drawn as one material, so they count once.
+- The download is the length of the two files, less any textures embedded in them.
+- The memory is an estimate: 48 bytes for each vertex the two files store, plus their indices at 1, 2 or 4 bytes each, as stored. Data that several primitives share counts once. Textures are left out.
+
+The class is what the author states. It is not worked out from the building, so a drawing that is over the limits of a standard landmark needs a request that states `compound`.
+
+### Export report
+
+`<name>.report.json` says what the two drawings use before compression. Its members are `class`, and `near` and `mid`, which each have:
+
+- `triangles` and `materials`: the counts.
+- `limits`: the most `triangles` and `materials` for the class.
+- `byMaterial`: the triangles in each material, the most first.
+- `byFeature`: the triangles of each feature of the building file, the most first. A feature's walls, bays and supports count towards it, and copies count towards the feature they are copies of.
+
+## Packed drawings
+
+A packager compresses each drawing into one binary glTF file. It can merge and divide meshes, rename and move nodes, weld and reorder vertices, and quantize attributes. It keeps every triangle and every named material. With gltfpack, `-cc -km` does so. `-km` matters because gltfpack otherwise merges materials whose values are equal, and one of the names is lost.
+
+The check compares the packed pair with the export it was made from. It reads the files' JSON, and values that are stored without compression, but decodes no compressed data. It applies the transforms of the scene's nodes, and turns an integer marked `normalized` into a fraction as glTF defines it. The following are faults:
+
+- File: a file that is not glTF 2.0 in binary form, is truncated, has a value of the wrong type, refers to data it does not have, states no `scene`, or keeps geometry in another file. A fallback buffer for `EXT_meshopt_compression` or `KHR_meshopt_compression` may be in another file. Buffer views cannot overlap, and an image cannot share its view with geometry. An index that is stored without compression must be of a vertex that exists.
+- Features: anything that can change what is drawn and that the check does not follow. This covers skins, morph targets, animations, instanced meshes, sparse accessors, primitives other than lists of triangles, textures other than the base colour's, the use of a second set of texture coordinates, and every extension other than the two for compression, `KHR_mesh_quantization`, `KHR_texture_transform`, `KHR_materials_emissive_strength` and the texture formats `KHR_texture_basisu`, `EXT_texture_webp` and `EXT_texture_avif`. An extension that is used but not declared is a fault too.
+- Export: exported drawings that are compressed, an export report whose counts are not those of the exported drawings, or a placement record whose bounds are more than 1 mm from theirs.
+- Pair: near and mid the wrong way round.
+- Materials: a name that is missing, or that is not in the export, or triangles with no material. A material can be divided into several of the same name and values, which count as one.
+- Triangles: a different number of triangles in any material. Only what the scene draws counts, and a mesh drawn by two nodes counts twice.
+- Bounds: a side of the box round the triangles of any material that has moved by more than 1 cm. Positions of 14 bits, gltfpack's default, are close enough for a plot up to 300 m long. A node can be turned by quarter turns only, since the box is not known exactly at other angles.
+- Values: for each material, a colour, opacity, metalness, roughness or alpha cutoff that differs by more than 0.0001, a different alpha mode or `doubleSided`, or a texture that the export does not have. A property that is left out has glTF's default. Emission is the emissive factor times the emissive strength, and it can differ by 0.0001 of itself where it is over 1.
+- Texture coordinates: for a material with a texture in the export, coordinates that are lost, and different wrap modes or filters. Integers need a `KHR_texture_transform`, since their scale is lost without one. A transform cannot rotate. The range that the coordinates state, or else the range that their integers can stand for, must be that of the export, to within 0.1% of its length, or 0.001 if that is more. The range that integers can stand for may also contain it. Steps between integers are at most twice that.
+- Vertex colours: colours that are lost, or that are not all from 0 to 1. Store them as normalized unsigned integers, or as floating-point numbers with `min` and `max`. The export's colours have a scale of one, so a packager does not divide them by a scale of its own.
+- Normals: normals that are lost, or that are integers not marked `normalized`.
+- Level of detail: if a scene keeps the `extras.lod` that the export has, it must be `full` near and `reduced` at middle distance.
+- Limits: a packed pair that is over any of the [limits](#limits).
+
+The check warns, without failing, of what is left to the receiver. Each warning lists the materials of one drawing that it is about:
+
+- A material that has a texture in the export and none in the packed file. The receiver supplies the texture by the material's name. Keep the coordinates, as floating-point numbers, since there is no texture to carry a transform. With gltfpack, `-kv -vtf` does so. gltfpack also makes a material without a texture opaque, so the packager has to restore the alpha mode, and the alpha cutoff if there is one, of a material that is blended or masked in the export. An alpha mode that is not restored is a fault.
+- Texture coordinates that are compressed floating-point numbers without `min` and `max`, as `-vtf` writes them. Their range is unknown, so nothing shows whether they are right. If some of a material's coordinates can be read, those are still checked.
+- Compressed vertex colours in a material that has none in the export. They must all be white.
+
+### What the check cannot show
+
+- Whether the compressed data can be decoded, and whether compressed indices are all of vertices that exist. Decode a packed file with the receiver's own decoder before release.
+- The shape inside the box of each material: vertices that have moved, triangles that no longer have an area, normals, and the direction that faces turn.
+- Whether the `min` and `max` that the file states for compressed data are right. The bounds of each material rest on them.
+- The vertex colours and texture coordinates themselves, rather than the range they can have. Where they are compressed integers without `min` and `max`, that is only the range that the integers can stand for, so a texture transform with too large a scale can pass, and texture coordinates that are compressed floating-point numbers without them are not checked at all. An alpha channel that a packer adds to the vertex colours must be 1 throughout.
+- Which feature each triangle belongs to. The check ignores `extras.pieces`, and a receiver should not rely on it in a packed file, since a packer reorders triangles.
+- The contents of the textures, whether each material has the right one, and whether a texture in another file exists.
+- A scale for the vertex colours that a packager keeps outside the glTF file.
+
 ## Commands
 
-`precinct build <file> --exteriors --out <folder> --landmark <request>` writes `<name>.near.glb`, `<name>.mid.glb` and `<name>.placement.json`, the placement record. If the request is wrong or leaves something open, it prints the findings, writes nothing and exits with 1.
+`precinct build <file> --exteriors --out <folder> --landmark <request>` writes `<name>.near.glb`, `<name>.mid.glb`, `<name>.report.json`, the [export report](#export-report), and `<name>.placement.json`, the placement record. It prints the triangles and materials of each drawing against the limits. If the request is wrong or leaves something open, or a drawing is over its limits, it prints the findings, writes nothing and exits with 1. The files of an earlier build stay in the folder, and the command says so. For a drawing over its limits it lists the features and materials with the most triangles.
 
-Without `--landmark`, the command writes the record if the building leaves nothing open. Otherwise it writes the two drawings, prints why there is no record, removes a placement record left in the folder by an earlier build, and exits with 0. The report says whether a request can settle the matter, and whether the paths in it point into the request or the record. If a file cannot be written, the command removes what it can of the earlier build, says why and exits with 2, so the folder does not hold files of two builds.
+Without `--landmark`, the drawings are held to the limits of a standard landmark, and the command writes them even if they are over. It writes the record if the building leaves nothing open. Otherwise it writes the two drawings and the report, prints why there is no record, removes a placement record left in the folder by an earlier build, and exits with 0. It prints whether a request can settle the matter, and whether the paths in the findings point into the request or the record. If a file cannot be written, the command removes what it can of the earlier build, says why and exits with 2, so the folder does not hold files of two builds.
+
+`precinct check-packed <folder> --near <file> --mid <file>` checks a [packed pair](#packed-drawings) against the export in the folder, which needs all four files. If the folder has several exports, `--name <name>` chooses one. The command prints what the pair uses of its limits, then what is wrong with it. It exits with 0 if nothing is, though it may print warnings, with 1 if there is a fault, and with 2 if a file cannot be read.
 
 `precinct validate <request>` checks a request against the building file it names, without drawing it. A record is also checked against its drawings and the rules above as it is made, so a request that passes can still be refused by `precinct build`.
 
-In the library, `placementRecord` makes a record from a building model, its exterior pair and a request, `checkAssignments` checks a request against a building model, and `checkPlacement` checks a finished record. A record alone doesn't show everything, so `checkPlacement` is loose in three places: a threshold at no member is taken for a plot gate, and must be on the plot and within 1.5 m of the height of the plot's ground or of something covered; a floor area may include up to three floors below the ground; and the bounds may reach 10 m past the rest of the record in plan and 50 m in height.
+In the library, `landmarkReport` makes an export report from a building model, its exterior pair and a class, `checkLimits` compares one with the limits, which are in `landmarkLimits`, and `checkPacked` checks a packed pair from the files' contents. `placementRecord` makes a record from a building model, its exterior pair and a request, `checkAssignments` checks a request against a building model, and `checkPlacement` checks a finished record. A record alone doesn't show everything, so `checkPlacement` is loose in three places: a threshold at no member is taken for a plot gate, and must be on the plot and within 1.5 m of the height of the plot's ground or of something covered; a floor area may include up to three floors below the ground; and the bounds may reach 10 m past the rest of the record in plan and 50 m in height.
 
 ## Exterior drawings
 
-Build `full` and `reduced` from one resolved source and look. For each give the glTF asset, triangle count, distinct material count and named material bindings. Retain the look's linear vertex RGB in [0, 1], with scale one, and the effective material values including opacity, masks, emission, texture coordinates and sampling. Report counts after culling and closure. The packager verifies them again after compression.
+Build `full` and `reduced` from one resolved source and look. For each give the glTF asset, triangle count, distinct material count and named material bindings. Retain the look's linear vertex RGB in [0, 1], with scale one, and the effective material values including opacity, masks, emission, texture coordinates and sampling. Report counts after culling and closure, against the [limits](#limits). The packager verifies them again after [compression](#packed-drawings).
 
 Derive a common list of visible features before reduction. Key each by source identifier, role and instance within the source. Include ranges, roof breaks, openings and fillings, structural bays, attached galleries, visible framing patterns, steps, fixtures, lamps and finials. Check both drawings against the list for presence, placement, outline, attachment and colour. Fewer facets, flat representations and painted relief are allowed. A lamp or finial that a general [reduced look](look.md#levels-of-detail) can omit needs a representation here. Report a missing feature by key and level. Reject a pair that loses one.
 

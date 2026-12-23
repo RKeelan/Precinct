@@ -25,10 +25,25 @@ import type {
   PlacementRecord,
 } from "./types.ts";
 
+export {
+  checkLimits,
+  type DrawingLimits,
+  type DrawingReport,
+  type LandmarkLimits,
+  type LandmarkReport,
+  landmarkLimits,
+  landmarkReport,
+} from "./budget.ts";
 export { checkPlacement } from "./check.ts";
+export {
+  checkPacked,
+  type ExportedLandmark,
+  type PackedCheck,
+  type PackedReport,
+} from "./packed.ts";
 export type * from "./types.ts";
 
-/** The assignments of a request, without the building it names. */
+/** The assignments of a request that its placement record is made from. */
 export type LandmarkAssignments = Pick<
   LandmarkFile,
   "members" | "thresholds" | "crossing"

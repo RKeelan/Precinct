@@ -143,7 +143,7 @@ The builder works at full detail or at a reduced level of detail. The reduced mo
 
 Precinct writes glTF itself, from the mesh buffers and the look's materials. Its writer is what keeps the export free of Three.js. A reduced exterior can discard inside faces once enclosed openings are sealed and outdoor passages retain their lining.
 
-The [landmark export](specs/landmark.md) pairs two exterior drawings with shared placement data, including occupied rings, heights, public thresholds, coverage and crossing anchors. It reports triangle and material counts for each drawing. An export request, a file beside the building file, states what the geometry leaves open, such as how the ranges round a court divide.
+The [landmark export](specs/landmark.md) pairs two exterior drawings with shared placement data, including occupied rings, heights, public thresholds, coverage and crossing anchors. It reports triangle and material counts for each drawing against the limits of the landmark's class, and can check the pair again once a packager has compressed it, from the glTF files' JSON alone. An export request, a file beside the building file, states what the geometry leaves open, such as how the ranges round a court divide.
 
 ## Scenes
 

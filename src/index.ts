@@ -3,6 +3,7 @@ export { checkBuilding } from "./check.ts";
 export type * from "./format/building.ts";
 export type {
   CrossingRequest,
+  LandmarkClass,
   LandmarkFile,
   MemberRequest,
   ThresholdRequest,

@@ -15,6 +15,8 @@ declare module "gltf-validator" {
       numHints: number;
       messages: Message[];
     };
+    /** What the file draws. It is absent if the file cannot be read. */
+    info: { totalTriangleCount: number; materialCount: number };
   }
 
   export function validateBytes(

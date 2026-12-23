@@ -2,6 +2,7 @@
   "$schema": "../schema/landmark-v1.json",
   "version": 1,
   "building": "priory.building.json",
+  "class": "compound",
   "members": {
     "monastery": {
       "region": [

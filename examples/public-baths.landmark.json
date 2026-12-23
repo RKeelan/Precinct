@@ -2,6 +2,7 @@
   "$schema": "../schema/landmark-v1.json",
   "version": 1,
   "building": "public-baths.building.json",
+  "class": "compound",
   "members": {
     "shops": {
       "region": [

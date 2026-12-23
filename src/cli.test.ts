@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import {
   copyFileSync,
   existsSync,
@@ -14,6 +14,7 @@ import { inflateSync } from "node:zlib";
 import { addressesOf, checkerFor, main } from "./cli.ts";
 import { formatFinding } from "./findings.ts";
 import { checkPlacement } from "./landmark/index.ts";
+import { pack } from "./landmark/test-packed.ts";
 import church from "../examples/parish-church.building.json";
 import testLook from "./test-fixtures/look.ts";
 
@@ -519,6 +520,10 @@ describe("precinct validate", () => {
     [["build", "a.building.json", "--out"]],
     [["build", "a.building.json", "--to", "out"]],
     [["plan", "a.building.json"]],
+    [["check-packed", "folder"]],
+    [["check-packed", "folder", "--near", "a.glb"]],
+    [["check-packed", "folder", "--near", "a.glb", "--mid"]],
+    [["check-packed", "folder", "--near", "a.glb", "--near", "b.glb"]],
     [["validate"]],
     [["validate", "a", "b"]],
     [["serve"]],
@@ -528,6 +533,7 @@ describe("precinct validate", () => {
     expect(stderr.trim().split("\n")).toEqual([
       "Usage: precinct validate <file>",
       "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>] [--exteriors [--landmark <request>]]",
+      "       precinct check-packed <folder> --near <file> --mid <file> [--name <name>]",
       "       precinct plan <file> --out <folder>",
       "       precinct serve <path>... [--host <address>] [--port <n>] [--look <module>] [--texture-size <pixels>]",
       "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>] [--texture-size <pixels>]",
@@ -573,7 +579,13 @@ describe("precinct build", () => {
       expect(stdout).toContain(path);
       expect(await Bun.file(path).slice(0, 4).text()).toBe("glTF");
     }
-    expect(stdout.match(/triangles, \d+ materials/g)).toHaveLength(2);
+    // The mid drawing is held to the smaller limits.
+    expect(stdout).toMatch(
+      /^near drawing: \d+ of 6000 triangles, \d+ of 12 materials$/m,
+    );
+    expect(stdout).toMatch(
+      /^mid drawing: \d+ of 400 triangles, \d+ of 8 materials$/m,
+    );
     expect(stdout).toContain("No placement record");
     expect(stdout).toContain('state "storeys"');
     expect(stdout).toContain('state "serves"');
@@ -808,13 +820,14 @@ describe("precinct build --landmark", () => {
 
   const drawings = [`${name}.mid.glb`, `${name}.near.glb`];
   const placement = `${name}.placement.json`;
+  const report = `${name}.report.json`;
 
   test("writes the placement record beside the drawings", async () => {
     const { code, errors, lines, out, files } = await exportTank({
       members: { castellum: { storeys: 1 } },
     });
     expect({ code, errors }).toEqual({ code: 0, errors: [] });
-    expect(files()).toEqual([...drawings, placement]);
+    expect(files()).toEqual([...drawings, placement, report]);
     expect(lines).toContain(`Wrote ${join(out, placement)}`);
     const record = await Bun.file(join(out, placement)).json();
     expect(checkPlacement(record)).toEqual([]);
@@ -824,7 +837,7 @@ describe("precinct build --landmark", () => {
   test("writes the record without a request where nothing is open", async () => {
     const { code, files } = await exportTank();
     expect(code).toBe(0);
-    expect(files()).toEqual([...drawings, placement]);
+    expect(files()).toEqual([...drawings, placement, report]);
   });
 
   test("removes a record that no longer belongs to the drawings", async () => {
@@ -837,7 +850,7 @@ describe("precinct build --landmark", () => {
     };
     writeFileSync(building, JSON.stringify(file));
     expect(await again()).toBe(0);
-    expect(files()).toEqual(drawings);
+    expect(files()).toEqual([...drawings, report]);
     expect(lines).toContain(`Removed ${join(out, placement)}`);
     expect(lines.join("\n")).toContain("the member stands in 2 separate parts");
     expect(lines.join("\n")).toContain("Paths are in the request.");
@@ -858,7 +871,7 @@ describe("precinct build --landmark", () => {
     writeFileSync(building, JSON.stringify(file));
     lines.length = 0;
     expect(await again()).toBe(0);
-    expect(files()).toEqual(drawings);
+    expect(files()).toEqual([...drawings, report]);
     expect(lines[0]).toBe(
       "No placement record: the building breaks the following rules, whatever the request. Paths are in the record.",
     );
@@ -902,6 +915,21 @@ describe("precinct build --landmark", () => {
     expect(errors.join()).toContain(message);
   });
 
+  test("states the class in the report and not in the placement record", async () => {
+    const plain = await exportTank();
+    const { code, lines, out } = await exportTank({ class: "compound" });
+    expect(code).toBe(0);
+    expect(lines[0]).toMatch(/ of 13000 triangles, \d+ of 16 materials$/);
+    expect(lines[1]).toMatch(/ of 800 triangles, \d+ of 10 materials$/);
+    expect((await Bun.file(join(out, report)).json()).class).toBe("compound");
+    expect((await Bun.file(join(plain.out, report)).json()).class).toBe(
+      "standard",
+    );
+    expect(await Bun.file(join(out, placement)).text()).toBe(
+      await Bun.file(join(plain.out, placement)).text(),
+    );
+  });
+
   test("needs --exteriors", async () => {
     const errors: string[] = [];
     const code = await main(
@@ -911,6 +939,223 @@ describe("precinct build --landmark", () => {
     );
     expect(code).toBe(2);
     expect(errors[0]).toStartWith("Usage: ");
+  });
+});
+
+describe("a landmark over its limits", () => {
+  const building = join(root, "examples", "priory.building.json");
+
+  async function buildPriory(out: string, change?: object) {
+    const args = ["build", building, "--exteriors", "--out", out];
+    if (change !== undefined) {
+      const request = await Bun.file(
+        join(root, "examples", "priory.landmark.json"),
+      ).json();
+      // The request names its building relative to its own folder.
+      const folder = mkdtempSync(join(scratch, "priory-"));
+      copyFileSync(building, join(folder, "priory.building.json"));
+      args[1] = join(folder, "priory.building.json");
+      const path = join(folder, "priory.landmark.json");
+      writeFileSync(path, JSON.stringify({ ...request, ...change }));
+      args.push("--landmark", path);
+    }
+    const lines: string[] = [];
+    const code = await main(
+      args,
+      (line) => lines.push(line),
+      () => {},
+    );
+    return {
+      code,
+      lines,
+      files: existsSync(out) ? readdirSync(out).sort() : [],
+    };
+  }
+
+  test.each([
+    ["states no class", undefined],
+    ["states too small a class", "standard"],
+  ])("is refused if its request %s", async (_, name) => {
+    const { code, lines, files } = await buildPriory(
+      join(scratch, `priory-${name}`),
+      { class: name },
+    );
+    expect(code).toBe(1);
+    expect(files).toEqual([]);
+    const text = lines.join("\n");
+    expect(text).toMatch(
+      /^near drawing: \d+ triangles, over the standard limit of 6000$/m,
+    );
+    expect(text).toMatch(
+      /^mid drawing: \d+ triangles, over the standard limit of 400$/m,
+    );
+    expect(text).toMatch(
+      /^mid drawing: 9 materials, over the standard limit of 8$/m,
+    );
+    expect(text).toMatch(
+      /^Triangles in the near drawing by feature: nave-lancet \d+, .+ and \d+ more$/m,
+    );
+    expect(text).toMatch(
+      /^Triangles in the mid drawing by material: masonry \d+, /m,
+    );
+    expect(text.includes('"class": "compound"')).toBe(name === undefined);
+    expect(lines.at(-1)).toBe(
+      "Nothing was written. Use --exteriors without --landmark to write the drawings.",
+    );
+  });
+
+  test("says that the files of an earlier build are unchanged if it is refused", async () => {
+    const folder = join(scratch, "priory-earlier");
+    mkdirSync(folder);
+    writeFileSync(join(folder, "priory.placement.json"), "earlier");
+    const { code, lines, files } = await buildPriory(folder, {
+      class: "standard",
+    });
+    expect(code).toBe(1);
+    expect(files).toEqual(["priory.placement.json"]);
+    expect(lines.at(-1)).toBe(
+      `Nothing was written. The files of an earlier build in ${folder} are unchanged. Use --exteriors without --landmark to write the drawings.`,
+    );
+  });
+
+  test("is written without a request, with its report", async () => {
+    const { code, lines, files } = await buildPriory(
+      join(scratch, "priory-look"),
+    );
+    expect(code).toBe(0);
+    expect(files).toEqual([
+      "priory.mid.glb",
+      "priory.near.glb",
+      "priory.report.json",
+    ]);
+    expect(lines.join("\n")).toContain("over the standard limit of 6000");
+  });
+});
+
+describe("precinct check-packed", () => {
+  const folder = join(scratch, "check-packed");
+  const near = join(folder, "packed", "near.glb");
+  const mid = join(folder, "packed", "mid.glb");
+
+  beforeAll(async () => {
+    const example = join(root, "examples", "distribution-tank.building.json");
+    const code = await main(
+      ["build", example, "--exteriors", "--out", folder],
+      () => {},
+    );
+    expect(code).toBe(0);
+    mkdirSync(join(folder, "packed"));
+    for (const [level, path] of [
+      ["near", near],
+      ["mid", mid],
+    ] as const) {
+      const file = Bun.file(join(folder, `distribution-tank.${level}.glb`));
+      writeFileSync(path, pack(await file.bytes()));
+    }
+  });
+
+  async function check(from: string, ...args: string[]) {
+    const lines: string[] = [];
+    const errors: string[] = [];
+    const code = await main(
+      ["check-packed", from, ...args],
+      (line) => lines.push(line),
+      (line) => errors.push(line),
+    );
+    return { code, lines, errors };
+  }
+
+  test("passes a sound pair and reports what it uses", async () => {
+    const sound = await check(folder, "--near", near, "--mid", mid);
+    expect(sound).toEqual({
+      code: 0,
+      errors: [],
+      lines: [
+        expect.stringMatching(
+          /^near drawing: \d+ of 6000 triangles, \d+ of 12 materials$/,
+        ),
+        expect.stringMatching(
+          /^mid drawing: \d+ of 400 triangles, \d+ of 8 materials$/,
+        ),
+        expect.stringMatching(
+          /^packed pair: \d+ of 128000 bytes to download, \d+ of 900000 bytes in memory$/,
+        ),
+      ],
+    });
+  });
+
+  test("exits 0 for a pair with warnings only", async () => {
+    const warned = join(folder, "packed", "warned.glb");
+    const file = Bun.file(join(folder, "distribution-tank.near.glb"));
+    writeFileSync(
+      warned,
+      pack(await file.bytes(), (json) => {
+        const [{ attributes }] = json.meshes[0].primitives;
+        attributes.COLOR_0 = json.accessors.length;
+        const normals = json.accessors[attributes.NORMAL];
+        json.accessors.push({ ...normals, componentType: 5121 });
+      }),
+    );
+    const { code, lines } = await check(folder, "--near", warned, "--mid", mid);
+    expect(code).toBe(0);
+    expect(lines.slice(3)).toEqual([
+      expect.stringMatching(
+        /^warning: near drawing: vertex colours that .+: \S+$/,
+      ),
+    ]);
+  });
+
+  test("exits 1 for a pair that does not match", async () => {
+    expect(await check(folder, "--near", mid, "--mid", near)).toEqual({
+      code: 1,
+      errors: [],
+      lines: ["the packed near and mid drawings are the wrong way round"],
+    });
+  });
+
+  test("exits 2 for a file it cannot read", async () => {
+    const missing = join(folder, "missing.glb");
+    const { code, errors } = await check(
+      folder,
+      "--near",
+      missing,
+      "--mid",
+      mid,
+    );
+    expect(code).toBe(2);
+    expect(errors).toEqual([
+      expect.stringContaining(`Cannot read ${missing}: `),
+    ]);
+  });
+
+  test("needs a complete export", async () => {
+    const partial = mkdtempSync(join(scratch, "partial-"));
+    const pair = ["--near", near, "--mid", mid];
+    expect((await check(partial, ...pair)).errors).toEqual([
+      expect.stringContaining("has no export report"),
+    ]);
+    const report = "distribution-tank.report.json";
+    copyFileSync(join(folder, report), join(partial, report));
+    const { code, errors } = await check(partial, ...pair);
+    expect(code).toBe(2);
+    expect(errors[0]).toContain("distribution-tank.placement.json");
+  });
+
+  test("asks which export to use where there are several", async () => {
+    const several = mkdtempSync(join(scratch, "several-"));
+    for (const file of readdirSync(folder)) {
+      if (!file.startsWith("distribution-tank")) continue;
+      for (const name of ["a", "b"])
+        copyFileSync(
+          join(folder, file),
+          join(several, file.replace("distribution-tank", name)),
+        );
+    }
+    const pair = ["--near", near, "--mid", mid];
+    const { code, errors } = await check(several, ...pair);
+    expect(code).toBe(2);
+    expect(errors[0]).toContain("more than one export: a, b.");
+    expect((await check(several, ...pair, "--name", "b")).code).toBe(0);
   });
 });
 
@@ -1086,6 +1331,7 @@ describe("main", () => {
     expect(err).toEqual([
       "Usage: precinct validate <file>",
       "       precinct build <file> --out <folder> [--look <module>] [--texture-size <pixels>] [--exteriors [--landmark <request>]]",
+      "       precinct check-packed <folder> --near <file> --mid <file> [--name <name>]",
       "       precinct plan <file> --out <folder>",
       "       precinct serve <path>... [--host <address>] [--port <n>] [--look <module>] [--texture-size <pixels>]",
       "       precinct render <scene> --out <folder> [--browser <path>] [--browser-arg <arg>]... [--width <pixels>] [--height <pixels>] [--look <module>] [--texture-size <pixels>]",

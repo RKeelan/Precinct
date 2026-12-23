@@ -2,6 +2,7 @@
   "$schema": "../schema/landmark-v1.json",
   "version": 1,
   "building": "parish-church.building.json",
+  "class": "standard",
   "members": {
     "church": {
       "floors": ["nave", "choir", "north-aisle", "south-aisle", "sacristy"]
