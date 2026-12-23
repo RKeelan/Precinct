@@ -1,4 +1,5 @@
 /** Describes the visible wall surfaces independently of a look. */
+import { arcadeName } from "../bodies/arcades.ts";
 import type { Body } from "../bodies/types.ts";
 import { bodyHeightsAt } from "../bodies/junctions.ts";
 import { topAt } from "../bodies/interiors.ts";
@@ -325,7 +326,8 @@ function describe(
           walls.stretches[s] === h.wall ||
           (typeof h.wall === "string" &&
             walls.stretches[s]?.bands.some(
-              (b) => b.stands.is === "arcade" && b.stands.name === h.wall,
+              (b) =>
+                b.stands.is === "arcade" && arcadeName(b.stands) === h.wall,
             )),
       ) &&
       ringSegments([h.ring]).some(([a, b]) =>

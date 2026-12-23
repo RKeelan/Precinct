@@ -172,9 +172,9 @@ function fans(polygons: Vec2[][]): Fan[] {
   });
 }
 
-/** A rib vault rises from each corner to the boss and to the middle of
- * each side. This leaves the arch over a neighbouring arcade clear. */
-function ribbed(p: VaultPlacement, sink: Sink, count: number): Underside {
+/** A groin or rib vault rises from each corner to the boss and to the middle
+ * of each side. This leaves the arch over a neighbouring arcade clear. */
+function arched(p: VaultPlacement, sink: Sink, count: number): Underside {
   const rim: Vec3[] = [];
   for (const { polygon, centre } of fans(p.compartments ?? [p.outline])) {
     const length = polygon.map(([x, y], i) => {
@@ -240,9 +240,9 @@ function ribbed(p: VaultPlacement, sink: Sink, count: number): Underside {
 }
 
 /**
- * A groin, half-dome or dome vault, as rings round a centre: over each compartment, or over
- * the whole space. A half-dome rises to the middle of its open side where that point sees the
- * whole of every other edge, and a dome stops short of its oculus.
+ * A half-dome or dome vault, as rings round a centre over the whole space. A half-dome rises to
+ * the middle of its open side where that point sees the whole of every other edge, and a dome
+ * stops short of its oculus.
  */
 function domed(p: VaultPlacement, sink: Sink, count: number): Underside {
   const { outline, springing, top } = p;
@@ -266,7 +266,7 @@ function domed(p: VaultPlacement, sink: Sink, count: number): Underside {
   const chord = ends && sees(ends) ? ends : undefined;
   const parts: Fan[] = chord
     ? [{ polygon: outline, centre: middle(chord), skip }]
-    : fans(p.compartments && p.kind === "groin" ? p.compartments : [outline]);
+    : fans([outline]);
   let reach = 1;
   const only = parts.length === 1 ? parts[0] : undefined;
   if (p.oculus && p.kind === "dome" && only) {
@@ -333,8 +333,8 @@ function vault(
   const underside =
     p.kind === "barrel"
       ? barrel(p, sink, count)
-      : p.kind === "rib"
-        ? ribbed(p, sink, count / 2)
+      : p.kind === "groin" || p.kind === "rib"
+        ? arched(p, sink, count / 2)
         : domed(p, sink, count);
   for (const { edge, side } of p.open) {
     const a = at(p.outline, edge);

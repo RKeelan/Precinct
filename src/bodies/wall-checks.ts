@@ -1,7 +1,7 @@
 /**
  * The consistency checks of the walls' bodies: two walls whose bodies overlap other than at a
  * junction, a fill that overlaps the body of another wall or another junction's fill, and an
- * arcade one of whose openings has no span.
+ * arcade one of whose openings has no span or a head taller than the arcade.
  *
  * Bodies are compared as their outlines are, through each range of heights in which their ends
  * are the same, with the ends the junction rule gives them there. The rule shares the ground round
@@ -13,7 +13,8 @@
 
 import { overlap } from "../model/region.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
-import type { Spanless } from "./arcades.ts";
+import { round } from "../model/divisions.ts";
+import type { Spanless, TooTall } from "./arcades.ts";
 import { boxesMeet, type Layout, shared, wallPath } from "./layout.ts";
 import type { Body } from "./types.ts";
 
@@ -119,5 +120,18 @@ export function checkSpans(layout: Layout, spanless: Spanless[]): void {
     const written = layout.plan.spaceById.get(space)?.space;
     const path = written?.entryPaths[edge] ?? written?.path ?? "";
     layout.report(bay, `${path}/arcade`, "the arcade's opening has no span");
+  }
+}
+
+/** Reports each arcade whose head, by its span, would spring from below its sill. */
+export function checkHeads(layout: Layout, tooTall: TooTall[]): void {
+  for (const { space, edge, rise, height } of tooTall) {
+    const written = layout.plan.spaceById.get(space)?.space;
+    const path = written?.entryPaths[edge] ?? written?.path ?? "";
+    layout.report(
+      space,
+      `${path}/arcade`,
+      `the head's rise of ${round(rise)} is greater than the arcade's height of ${height}`,
+    );
   }
 }

@@ -535,13 +535,13 @@ An arcade or colonnade is an edge on which a row of supports carries arches or a
 - `kind` (required): `arcade`, for arches, or `colonnade`, for a beam.
 - `division` or `pattern` (required): where the supports stand. `division` names a [bay division](#bay-divisions). `pattern` is a division written in place, measured along the edge from its start to its end.
 - `support` (required): the support that stands on each division line within the edge: a `column` with `diameter`, or a `pier` with `width` and `depth`. `width` is measured along the edge and `depth` across it.
-- `respond`: a `pilaster` with `width` and `projection`, which stands against the wall at an end of the edge where a wall meets it. Without it, the end opening runs to that wall's face. At an end where no wall meets the edge, a `support` stands on the end line, as at the corner of a colonnade, and two arcades that meet there share it.
+- `respond`: a `pilaster` with `width` and `projection`, which stands against the wall at an end of the edge where a wall meets it. Without it, the end opening runs to that wall's face. It has no place at a [free end](#free-ends), where no wall as high as the openings meets the edge.
 - `sill`: the height the openings start from. The default is the floor of the space that states the arcade. A sill above the floor leaves a dwarf wall.
 - `height` (required): the height of the widest opening, from `sill` to the crown of its head.
 - `head`, `rise`: the shape of each opening's head, as for an [opening](#the-hole). The default is `round` for an arcade and `flat` for a colonnade.
 - `wall`: the type of the wall that stands on the arcade. Without it nothing stands on the arcade, which carries the roof or floor above directly.
 
-Each bay holds an opening with no filling. It spans between the faces of the two things that bound it: a support, a respond, or the face of the wall the edge ends against. Every opening has a span greater than zero.
+Each bay holds an opening with no filling. It spans between the faces of the two things that bound it: a support, a respond, or the face of a wall or another arcade at the end of the edge. Every opening has a span greater than zero.
 
 All the openings spring from one height, the springing of the widest. A narrower opening has a head of the same shape with its rise in proportion to its span, so its crown is lower. The supports and responds are kinds, which the look makes from `sill` to that springing.
 
@@ -564,6 +564,12 @@ Each end of an arcade's edge lies on a division line.
 ```
 
 Written on the nave's edge, this is the arcade between a nave and its aisle. The aisle leaves the shared edge `null`. Above the aisle's roof the same entry makes the clerestory wall, which stands on the arches and has no wall beneath it. The clerestory windows are openings on this edge.
+
+### Free ends
+
+At an end of the edge where no wall as high as the openings meets it, a `support` stands on the end line, as at the corner of a colonnade. Arcades that meet there share one support, the largest of theirs. Where piers of different sizes meet in line or at a square corner, the shared pier is as large in each direction as the larger of them.
+
+A pier's sides must not lie in the face of a wall. A pier stands alone, like those between the bays, where nothing else meets the end and at a square corner between two arcades of one space that are alike in height and in the thickness of their walls. Anywhere else, such as beside a lower wall or at a corner that is not square, a short length of the arcade's wall runs from the end line to the opening. The pier stands round it where the pier is thicker than the arcade's wall, and has neither the same thickness as another wall there nor the same height. Otherwise that length of wall takes the pier's place.
 
 ## Bay divisions
 
@@ -1144,7 +1150,7 @@ Openings and placements:
 - An entrance that is a recess, or a building's entrance whose inward side is not a space of the building or whose outward side is.
 - A lock on an opening without a filling across it, including an empty opening, a niche or a fireplace.
 - A precinct with no entrance: the plot holds none, and no entrance of a building counts as one.
-- A head whose `rise` is greater than the hole's `height`, a `segmental` head with no `rise`, or a `circle` whose `width` and `height` differ.
+- A head whose `rise` is greater than the hole's `height`, including the rise that an arcade takes from its widest opening, a `segmental` head with no `rise`, or a `circle` whose `width` and `height` differ.
 - A recess as deep as its wall or deeper, or a `front` or `back` smaller than the hole.
 - A course above the top or below the base of its wall.
 - A support or fixture whose footprint lies outside the space that contains it.

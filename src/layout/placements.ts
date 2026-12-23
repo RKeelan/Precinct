@@ -27,6 +27,7 @@ import type {
   VaultPlacement,
   DormerPlacement,
 } from "../look.ts";
+import type { EndSupport } from "../bodies/types.ts";
 import type { Layout as Bodies } from "../bodies/layout.ts";
 import { sliceAt } from "../bodies/layout.ts";
 import { type RoofCut, roofCuts } from "../bodies/roof-abutments.ts";
@@ -358,7 +359,6 @@ function openingPlacement(
 function arcadePlacements(context: Context): Placement[] {
   const { bodies } = context;
   const placements: Placement[] = [];
-  const corners = new Set<string>();
   for (const bays of bodies.arcades) {
     if (context.leftOut.has(bays.space)) {
       context.unbuilt(bays.name, "an arcade on a space within a wall");
@@ -418,62 +418,52 @@ function arcadePlacements(context: Context): Placement[] {
         thickness,
       });
     }
+    // Where an arch springs from the sill, there is nothing for it to stand on.
     const height = springing - sill;
-    const { support, respond } = arcade;
-    const free = (d: number, number: number) => {
+    const { respond } = arcade;
+    const free = (
+      d: number,
+      number: number,
+      { size, base, top }: EndSupport,
+    ) => {
       const s = at(d);
-      // The two edges that meet at a corner share one column.
-      if (
-        "diameter" in support &&
-        (d === 0 || Math.abs(d - edge.length) < 1e-6)
-      ) {
-        const key = [...s.point, sill, springing, support.diameter]
-          .map((x) => x.toFixed(6))
-          .join();
-        if (corners.has(key)) return;
-        corners.add(key);
-      }
-      const dimensions: Record<string, number> =
-        "diameter" in support
-          ? { diameter: support.diameter, height }
-          : { width: support.width, depth: support.depth, height };
-      const size =
-        "diameter" in support
-          ? centred(support.diameter, support.diameter, height)
-          : centred(support.width, support.depth, height);
+      const { kind } = arcade.support;
+      const height = top - base;
       placements.push({
         ...common(
           context,
           "support",
-          support.kind,
+          kind,
           `${bays.name}:line-${number}`,
           {
-            origin: [s.point[0], s.point[1], sill],
+            origin: [s.point[0], s.point[1], base],
             rotation: degreesOf(s.tangent),
           },
-          dimensions,
-          size,
+          { ...size, height },
+          "diameter" in size
+            ? centred(size.diameter, size.diameter, height)
+            : centred(size.width, size.depth, height),
           either,
         ),
-        kind: baseKind(support.kind) as SupportPlacement["kind"],
+        kind: baseKind(kind) as SupportPlacement["kind"],
       });
     };
+    const { kind: _, ...size } = arcade.support;
     const lines = arcade.division.lines;
     const first = bays.bays[0];
     const last = bays.bays[bays.bays.length - 1];
     lines.forEach((line, k) => {
       if (k > 0 && k < lines.length - 1) {
-        free(line.at, line.number);
+        if (height > 1e-6)
+          free(line.at, line.number, { size, base: sill, top: springing });
         return;
       }
       const atStart = k === 0;
+      const end = atStart ? bays.start : bays.end;
+      if (end.support) free(line.at, line.number, end.support);
       const bay = atStart ? first : last;
-      if (bay === undefined) return;
-      if (atStart ? bays.freeStart : bays.freeEnd) {
-        free(line.at, line.number);
-        return;
-      }
-      if (respond === undefined) return;
+      if (bay === undefined || end.is !== "wall") return;
+      if (respond === undefined || height <= 1e-6) return;
       // A respond stands against the face of the wall the edge ends at, projecting along the edge.
       const d = atStart
         ? bay.from - respond.projection

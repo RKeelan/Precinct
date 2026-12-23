@@ -7,12 +7,14 @@
 import type { ShellPart, Side, Vec3 } from "../look.ts";
 import { sliceAt } from "../bodies/layout.ts";
 import { across } from "../bodies/spots.ts";
-import { stationAt } from "../model/edges.ts";
+import { type Edge, stationAt } from "../model/edges.ts";
+import { lowest } from "../walls/profiles.ts";
 import { edgeToPlot, heightOut } from "../model/frames.ts";
 import { distanceAlong, distanceTo, overlap } from "../model/region.ts";
 import type { Area, Shaft } from "../model/types.ts";
 import { allHolders } from "../model/queries.ts";
 import {
+  cross,
   add,
   distance,
   dot,
@@ -727,6 +729,34 @@ function boxesOverlap(
 }
 
 /**
+ * The part of a side of an outline that lies along a stretch. A straight side can run on past the
+ * end of the stretch, where the rooms on its other side change.
+ */
+function alongStretch(
+  edge: Edge,
+  a: Point,
+  b: Point,
+): [Point, Point] | undefined {
+  const on = (p: Point) => distanceTo(edge, p) <= 1e-4;
+  if (on(a) && on(b)) return [a, b];
+  if (edge.shape !== "segment") return undefined;
+  const length = distance(a, b);
+  const unit = scale(sub(b, a), 1 / length);
+  const ends = [0, edge.length].map((d) => {
+    const from = sub(stationAt(edge, d).point, a);
+    return { at: dot(from, unit), off: Math.abs(cross(unit, from)) };
+  });
+  if (ends.some(({ off }) => off > 1e-4)) return undefined;
+  const [from, to] = [
+    Math.max(0, Math.min(...ends.map(({ at }) => at))),
+    Math.min(length, Math.max(...ends.map(({ at }) => at))),
+  ];
+  return to - from > 1e-4
+    ? [add(a, scale(unit, from)), add(a, scale(unit, to))]
+    : undefined;
+}
+
+/**
  * The riser on each open edge between two floors at different heights, divided where the floor
  * areas either side meet the edge, each part running between the floors beside it there.
  */
@@ -754,6 +784,17 @@ function makeRisers(context: Context, shell: Shell): void {
         continue;
       }
       const high = l.floor >= r.floor ? l : r;
+      // Where a room on the storey below is beside the edge, a riser stops at the band's foot.
+      const base = lowest(band.base);
+      const foot = stretch.bands.some(
+        (b) =>
+          lowest(b.base) < base - 1e-6 &&
+          [b.left, b.right].some(
+            (id) => id !== undefined && id !== l.id && id !== r.id,
+          ),
+      )
+        ? base
+        : -Infinity;
       const slice = sliceAt(interiors.get(high.id), high.floor + 1e-4);
       if (slice === undefined) continue;
       const ring = outlinePoints(slice.outline, context.lod);
@@ -781,13 +822,13 @@ function makeRisers(context: Context, shell: Shell): void {
         };
       };
       for (let i = 0; i < ring.length; i++) {
-        const a = ring[i] as Point;
-        const b = ring[(i + 1) % ring.length] as Point;
-        if (
-          distanceTo(stretch.edge, a) > 1e-4 ||
-          distanceTo(stretch.edge, b) > 1e-4
-        )
-          continue;
+        const shared = alongStretch(
+          stretch.edge,
+          ring[i] as Point,
+          ring[(i + 1) % ring.length] as Point,
+        );
+        if (shared === undefined) continue;
+        const [a, b] = shared;
         // Each facet of the ring along the edge faces square to itself, on the side the edge's
         // left lies at that point along it.
         const at = distanceAlong(stretch.edge, scale(add(a, b), 0.5));
@@ -835,7 +876,7 @@ function makeRisers(context: Context, shell: Shell): void {
             },
             add(a, scale(unit, t0)),
             add(a, scale(unit, t1)),
-            lower.floor,
+            Math.max(lower.floor, foot),
             upper.floor,
             toward[lowerSide],
           );

@@ -1701,6 +1701,30 @@ describe("the plain look", () => {
     }
   });
 
+  test.each(["groin", "rib"] as const)(
+    "raises a %s vault from its corners to its top at the middle of each side",
+    (kind) => {
+      for (const lod of lods) {
+        const points = faces(make(vault(kind, box6), lod)).flatMap(
+          (f) => f.corners,
+        );
+        const heights = (x: number, y: number) =>
+          points
+            .filter((q) => Math.hypot(q[0] - x, q[1] - y) < tolerance)
+            .map((q) => q[2]);
+        for (const [x, y] of box6)
+          expect(Math.min(...heights(x, y))).toBeCloseTo(3, 5);
+        for (const [x, y] of [
+          [3, 0],
+          [6, 2],
+          [3, 4],
+          [0, 2],
+        ] as const)
+          expect(Math.max(...heights(x, y))).toBeCloseTo(5, 5);
+      }
+    },
+  );
+
   test("closes the rail of a closed run, and sets no post across another", () => {
     const p = cases.find((c) => c.placement.feature === "railing-closed")
       ?.placement as RailingPlacement;
