@@ -601,6 +601,58 @@ export function between(
 }
 
 /**
+ * The parts of a piece's outline where the body stands within the piece's heights. A sloping top
+ * can fall below the piece's base part of the way along, a sloping base can rise above its top, and
+ * the body has no height where its base and top meet.
+ */
+function standing(
+  stretch: Segment,
+  ring: Ring,
+  body: { base: Profile; top: Profile },
+  piece: { base: number; top: number },
+): Ring[] {
+  const stands = (at: number) =>
+    heightAt(body.top, at) > heightAt(body.base, at) + 1e-9 &&
+    heightAt(body.top, at) > piece.base + 1e-9 &&
+    heightAt(body.base, at) < piece.top - 1e-9;
+  const cuts = new Set<number>([0, stretch.length]);
+  for (const [profile, bound] of [
+    [body.top, piece.base],
+    [body.base, piece.top],
+  ] as const) {
+    for (const [k, b] of profile.entries()) {
+      const a = profile[k - 1];
+      if (b.at > 0 && b.at < stretch.length) cuts.add(b.at);
+      if (a !== undefined && (a.z - bound) * (b.z - bound) < 0)
+        cuts.add(a.at + ((b.at - a.at) * (bound - a.z)) / (b.z - a.z));
+    }
+  }
+  const sorted = [...cuts].sort((x, y) => x - y);
+  const ranges: [number, number][] = [];
+  for (let k = 1; k < sorted.length; k++) {
+    const from = sorted[k - 1] as number;
+    const to = sorted[k] as number;
+    if (!stands((from + to) / 2)) continue;
+    const last = ranges.at(-1);
+    if (last?.[1] === from) last[1] = to;
+    else ranges.push([from, to]);
+  }
+  const axis = normalise(sub(stretch.end, stretch.start));
+  const origin = dot(stretch.start, axis);
+  return ranges.flatMap(([from, to]) => {
+    if (from === 0 && to === stretch.length) return [ring];
+    // The outline runs on past the stretch where walls meet at its ends.
+    const part = between(
+      ring,
+      axis,
+      from === 0 ? Number.NEGATIVE_INFINITY : origin + from,
+      to === stretch.length ? Number.POSITIVE_INFINITY : origin + to,
+    );
+    return part.length < 3 ? [] : [part];
+  });
+}
+
+/**
  * The top or the foot of a body's piece: flat at the piece's bound where the body's profile lies
  * beyond it, and following the profile elsewhere. A flat part is gathered at its height; a sloping
  * part is written at once.
@@ -856,28 +908,22 @@ export function makeWalls(
         );
       }
       if (stretch.edge.shape === "segment") {
-        cap(
-          context,
-          shell,
-          gathered,
-          stretch.edge,
-          ring,
-          body.top,
-          piece.top,
-          true,
-          maker,
-        );
-        cap(
-          context,
-          shell,
-          gathered,
-          stretch.edge,
-          ring,
-          body.base,
-          piece.base,
-          false,
-          maker,
-        );
+        const profiles = { base: body.base, top: body.top };
+        for (const part of standing(stretch.edge, ring, profiles, piece)) {
+          for (const up of [true, false]) {
+            cap(
+              context,
+              shell,
+              gathered,
+              stretch.edge,
+              part,
+              up ? profiles.top : profiles.base,
+              up ? piece.top : piece.base,
+              up,
+              maker,
+            );
+          }
+        }
       } else {
         const top = Math.min(piece.top, lowest(body.top));
         const base = Math.max(piece.base, highest(body.base));

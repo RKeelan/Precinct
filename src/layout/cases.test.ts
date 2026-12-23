@@ -14,6 +14,7 @@ import type {
 } from "../look.ts";
 import plain from "../looks/plain/index.ts";
 import { checkMesh, checkPieces } from "../mesh/data.ts";
+import { describeOverlaps, overlappingFaces } from "./test-overlaps.ts";
 import { resolve } from "./test-order.ts";
 import type { BuildingModel } from "../model/types.ts";
 import { deriveWalls } from "../walls/derive.ts";
@@ -31,7 +32,12 @@ const layOut = (model: BuildingModel, lod: Lod) =>
 const layOutAsFarAsBuilt = (model: BuildingModel, lod: Lod) =>
   checkedPartialLayout(model, lod, true);
 import { seedOf } from "./placements.ts";
-import { mismatchedEdges, shellGaps, trianglesOf } from "./test-closure.ts";
+import {
+  mismatchedEdges,
+  type OpenEdge,
+  shellGaps,
+  trianglesOf,
+} from "./test-closure.ts";
 import { coplanarOverlap } from "./test-intersections.ts";
 import { crossesMasonry, penetrationCells } from "./roof-geometry.ts";
 import { View } from "../plan/index.ts";
@@ -332,6 +338,94 @@ function hutAndYard(shafts: Record<string, unknown>) {
           },
         },
         shafts,
+      },
+    },
+  };
+}
+
+/**
+ * Two rooms in a row: `low` under a flat roof 4 metres up, and `high` under a pitched roof. With a
+ * `pitch`, the roof of `high` stands higher, and two more rooms adjoin: `next` beside `high`, under
+ * a lower slope of that pitch, and `far` at the foot of that slope, under a flat roof 4 metres up.
+ */
+function besideFlatRoof(
+  slopes: readonly (number | null)[],
+  side: number,
+  end: number,
+  pitch?: number,
+) {
+  const wall = (thickness: number) => ({
+    wall: { construction: "masonry", thickness },
+  });
+  return {
+    version: 1,
+    id: "gable",
+    name: "Gable",
+    title: "Gable",
+    defaults: {
+      wall: { construction: "masonry", thickness: 0.4 },
+      surface: "stone",
+    },
+    plot: { outline: { rect: [0, 0, 30, 24] }, frontage: [0] },
+    buildings: {
+      range: {
+        origin: [6, 8],
+        levels: { ground: 0 },
+        spaces: {
+          low: {
+            level: "ground",
+            outline: { rect: [0, 0, 5, 4] },
+            edges: [wall(side), wall(end), wall(side), wall(side)],
+            ceiling: "roof",
+          },
+          high: {
+            level: "ground",
+            outline: { rect: [5, 0, 4, 4] },
+            ceiling: "roof",
+          },
+          ...(pitch !== undefined && {
+            next: {
+              level: "ground",
+              outline: { rect: [5, 4, 4, 4] },
+              ceiling: "roof",
+            },
+            far: {
+              level: "ground",
+              outline: { rect: [9, 4, 3, 4] },
+              edges: [wall(side), wall(side), wall(side), wall(end)],
+              ceiling: "roof",
+            },
+          }),
+        },
+        openings: {
+          door: {
+            on: "low",
+            edge: 3,
+            at: 2,
+            width: 1,
+            height: 2,
+            kind: "door",
+            entrance: true,
+          },
+        },
+        roofs: {
+          flat: { kind: "flat", outline: { rect: [0, 0, 5, 4] }, eaves: 4 },
+          shed: {
+            kind: "pitched",
+            outline: { rect: [5, 0, 4, 4] },
+            eaves: pitch === undefined ? 3.2 : 4.5,
+            slopes,
+          },
+          ...(pitch !== undefined && {
+            other: {
+              kind: "pitched",
+              outline: { rect: [5, 4, 4, 4] },
+              eaves: 3.2,
+              slopes: [null, pitch, null, null],
+            },
+            end: { kind: "flat", outline: { rect: [9, 4, 3, 4] }, eaves: 4 },
+          }),
+        },
       },
     },
   };
@@ -1360,6 +1454,41 @@ describe("a closed shell", () => {
   test("meets every edge of a jettied storey", () => {
     expect(unclosed(modelOf(jettied))).toEqual([]);
   });
+
+  // Walls of different thicknesses meet at a flat roof's height, which divides the taller walls there.
+  const slope = [null, 45, null, null];
+  const ridge = [40, null, 40, null];
+  for (const [name, slopes, pitch] of [
+    ["under a slope", slope, undefined],
+    ["between two slopes", slope, 35],
+    ["under a ridge", ridge, undefined],
+  ] as const) {
+    test(`closes a wall ${name} beside a lower flat roof`, () => {
+      for (const [side, end] of [
+        [0.3, 0.5],
+        [0.4, 0.8],
+        [0.6, 0.6],
+      ] as const) {
+        const model = modelOf(besideFlatRoof(slopes, side, end, pitch));
+        const built = buildLayout(checkedLayout(model, "full"), bare);
+        // A sloping wall top leaves notches where it meets other walls at a corner, so between two
+        // slopes this looks only at the height that divides the walls.
+        const atTheFlatRoof = ({ a, b }: OpenEdge) =>
+          Math.abs(a[2] - 4) < 1e-4 && Math.abs(b[2] - 4) < 1e-4;
+        expect(
+          shellGaps(
+            built,
+            undefined,
+            pitch === undefined ? undefined : atTheFlatRoof,
+          ),
+        ).toEqual([]);
+        const walls = built.pieces.filter((p) => p.part !== "roof");
+        expect(
+          describeOverlaps(overlappingFaces({ ...built, pieces: walls })),
+        ).toEqual([]);
+      }
+    });
+  }
 
   test("meets every edge of a yard wall with a gate open to the sky", () => {
     expect(unclosed(modelOf(hutAndYard({})))).toEqual([]);
