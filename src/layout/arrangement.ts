@@ -9,7 +9,7 @@
  * cleanly.
  */
 
-import { add, cross, dot, type Point, scale, sub } from "../model/vector.ts";
+import { add, type Point, scale, sub } from "../model/vector.ts";
 import earcut from "earcut";
 
 /** The distance within which points are one. */
@@ -29,18 +29,30 @@ export function boundaryStations(
   rings: Ring[],
 ): number[] {
   const stations: number[] = [];
-  for (const ring of rings)
-    for (const [i, a] of ring.entries()) {
-      const b = ring[(i + 1) % ring.length] as Point;
-      const p = sub(a, origin);
-      const q = sub(b, origin);
-      const da = cross(axis, p);
-      const db = cross(axis, q);
-      if (Math.abs(da) <= SNAP) stations.push(dot(p, axis));
-      if (Math.abs(db) <= SNAP) stations.push(dot(q, axis));
-      if (da * db < 0)
-        stations.push(dot(add(p, scale(sub(q, p), da / (da - db))), axis));
+  const [u, v] = axis;
+  for (const ring of rings) {
+    if (ring.length === 0) continue;
+    // Each point from the origin, with how far it lies to the left of the line.
+    const first = ring[0] as Point;
+    let px = first[0] - origin[0];
+    let py = first[1] - origin[1];
+    let da = u * py - v * px;
+    for (let i = 1; i <= ring.length; i++) {
+      const b = ring[i % ring.length] as Point;
+      const qx = b[0] - origin[0];
+      const qy = b[1] - origin[1];
+      const db = u * qy - v * qx;
+      if (Math.abs(da) <= SNAP) stations.push(px * u + py * v);
+      if (Math.abs(db) <= SNAP) stations.push(qx * u + qy * v);
+      if (da * db < 0) {
+        const t = da / (da - db);
+        stations.push((px + (qx - px) * t) * u + (py + (qy - py) * t) * v);
+      }
+      px = qx;
+      py = qy;
+      da = db;
     }
+  }
   return stations;
 }
 
@@ -142,12 +154,14 @@ export function triangulate(outer: Point[], holes: Point[][] = []): number[] {
   // Earcut uses exact comparisons for ordering and orientation. Feed it a nanometre
   // grid so round-off in the input cannot decide between nearly coincident vertices.
   // The resulting indices still refer to the original, unrounded points.
-  const indices = earcut(points.flatMap(triangulationPoint), starts);
+  const coordinates: number[] = [];
+  for (const point of points) coordinates.push(...triangulationPoint(point));
+  const indices = earcut(coordinates, starts);
   for (let i = 0; i + 2 < indices.length; i += 3) {
-    const [a, b, c] = [0, 1, 2].map(
-      (k) => points[indices[i + k] as number] as Point,
-    );
-    if (ringArea([a as Point, b as Point, c as Point]) < 0) {
+    const a = points[indices[i] as number] as Point;
+    const b = points[indices[i + 1] as number] as Point;
+    const c = points[indices[i + 2] as number] as Point;
+    if (ringArea([a, b, c]) < 0) {
       [indices[i + 1], indices[i + 2]] = [
         indices[i + 2] as number,
         indices[i + 1] as number,
@@ -215,7 +229,11 @@ export function ringSegments(
     for (let i = 0; i < ring.length; i++) {
       const a = ring[i];
       const b = ring[(i + 1) % ring.length];
-      if (a !== undefined && b !== undefined) segments.push([[...a], [...b]]);
+      if (a !== undefined && b !== undefined)
+        segments.push([
+          [a[0], a[1]],
+          [b[0], b[1]],
+        ]);
     }
   }
   return segments;
@@ -224,11 +242,12 @@ export function ringSegments(
 /** The pool of the arrangement's points, which merges points within `SNAP`. */
 class Points {
   readonly list: Point[] = [];
-  private readonly cells = new Map<string, number[]>();
+  private readonly cells = new Map<number, number[]>();
   private static readonly CELL = 1e-4;
 
-  private key(x: number, y: number): string {
-    return `${x},${y}`;
+  /** Cells far apart can share a key, as only points within `SNAP` are taken as one. */
+  private key(x: number, y: number): number {
+    return x * 0x100000 + y;
   }
 
   /** The index of the point, or of a point already within `SNAP` of it. */
@@ -244,7 +263,9 @@ class Points {
     const [across, up] = [cell(p[0] + reach) - x, cell(p[1] + reach) - y];
     for (let dx = 0; dx <= across; dx++) {
       for (let dy = 0; dy <= up; dy++) {
-        for (const i of this.cells.get(this.key(x + dx, y + dy)) ?? []) {
+        const near = this.cells.get(this.key(x + dx, y + dy));
+        if (near === undefined) continue;
+        for (const i of near) {
           const q = this.list[i] as Point;
           if (Math.hypot(q[0] - p[0], q[1] - p[1]) <= SNAP) return i;
         }
@@ -321,65 +342,69 @@ function divide(input: [Point, Point][]): {
   // break the faces beside it.
   for (let pass = 0; pass < 32; pass++) {
     const points = pool.list;
-    const splits = edges.map(() => [] as Point[]);
+    const splits: (Point[] | undefined)[] = edges.map(() => undefined);
+    const split = (k: number, p: Point) => {
+      const held = splits[k];
+      if (held === undefined) splits[k] = [p];
+      else held.push(p);
+    };
     const spans = edges.map(([i, j]) =>
       spanOf(points[i] as Point, points[j] as Point),
     );
-    const boxes = spans.map(({ a, b }) => {
-      return [
-        Math.min(a[0], b[0]) - SNAP,
-        Math.min(a[1], b[1]) - SNAP,
-        Math.max(a[0], b[0]) + SNAP,
-        Math.max(a[1], b[1]) + SNAP,
-      ];
-    });
+    const lefts = spans.map(({ a, b }) => Math.min(a[0], b[0]) - SNAP);
     const order = edges.map((_, k) => k);
-    order.sort(
-      (x, y) =>
-        ((boxes[x] as number[])[0] as number) -
-        ((boxes[y] as number[])[0] as number),
-    );
-    let changed = false;
+    order.sort((x, y) => (lefts[x] as number) - (lefts[y] as number));
+    // The box of each edge, in that order.
+    const boxes = new Float64Array(4 * order.length);
+    order.forEach((k, n) => {
+      const { a, b } = spans[k] as Span;
+      boxes[4 * n] = lefts[k] as number;
+      boxes[4 * n + 1] = Math.min(a[1], b[1]) - SNAP;
+      boxes[4 * n + 2] = Math.max(a[0], b[0]) + SNAP;
+      boxes[4 * n + 3] = Math.max(a[1], b[1]) + SNAP;
+    });
     for (let m = 0; m < order.length; m++) {
       const e = order[m] as number;
-      const be = boxes[e] as number[];
+      const low = boxes[4 * m + 1] as number;
+      const right = boxes[4 * m + 2] as number;
+      const high = boxes[4 * m + 3] as number;
+      const [ei, ej] = edges[e] as [number, number];
       for (let n = m + 1; n < order.length; n++) {
-        const f = order[n] as number;
-        const bf = boxes[f] as number[];
-        if ((bf[0] as number) > (be[2] as number)) break;
+        if ((boxes[4 * n] as number) > right) break;
         if (
-          (bf[1] as number) > (be[3] as number) ||
-          (bf[3] as number) < (be[1] as number)
+          (boxes[4 * n + 1] as number) > high ||
+          (boxes[4 * n + 3] as number) < low
         ) {
           continue;
         }
-        const [ei, ej] = edges[e] as [number, number];
+        const f = order[n] as number;
         const [fi, fj] = edges[f] as [number, number];
         const se = spans[e] as Span;
         const sf = spans[f] as Span;
-        const onE = splits[e] as Point[];
-        const onF = splits[f] as Point[];
-        const before = onE.length + onF.length;
-        if (fi !== ei && fi !== ej && liesOn(sf.a, se)) onE.push(sf.a);
-        if (fj !== ei && fj !== ej && liesOn(sf.b, se)) onE.push(sf.b);
-        if (ei !== fi && ei !== fj && liesOn(se.a, sf)) onF.push(se.a);
-        if (ej !== fi && ej !== fj && liesOn(se.b, sf)) onF.push(se.b);
+        if (fi !== ei && fi !== ej && liesOn(sf.a, se)) split(e, sf.a);
+        if (fj !== ei && fj !== ej && liesOn(sf.b, se)) split(e, sf.b);
+        if (ei !== fi && ei !== fj && liesOn(se.a, sf)) split(f, se.a);
+        if (ej !== fi && ej !== fj && liesOn(se.b, sf)) split(f, se.b);
         const x = crossing(se, sf);
         if (x !== undefined) {
-          onE.push(x);
-          onF.push(x);
+          split(e, x);
+          split(f, x);
         }
-        if (onE.length + onF.length > before) changed = true;
       }
     }
-    if (!changed) break;
+    if (splits.every((points) => points === undefined)) break;
     const next: [number, number][] = [];
     edges.forEach(([i, j], k) => {
+      const inside = splits[k];
+      if (inside === undefined) {
+        next.push([i, j]);
+        return;
+      }
       const a = points[i] as Point;
       const b = points[j] as Point;
       const along = (p: Point) =>
         (p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1]);
-      const inner = (splits[k] as Point[])
+      const inner = inside
         .sort((p, q) => along(p) - along(q))
         .map((p) => pool.index(p));
       const chain = [i, ...inner, j];
@@ -433,16 +458,17 @@ export function arrange(segments: [Point, Point][]): Face[] {
     if (list === undefined) outgoing.set(from(h), [h]);
     else list.push(h);
   }
-  const angle = (h: number) => {
+  const angles = new Float64Array(2 * edges.length);
+  for (let h = 0; h < angles.length; h++) {
     const a = points[from(h)] as Point;
     const b = points[to(h)] as Point;
-    return Math.atan2(b[1] - a[1], b[0] - a[0]);
-  };
-  const place = new Map<number, number>();
+    angles[h] = Math.atan2(b[1] - a[1], b[0] - a[0]);
+  }
+  const place = new Int32Array(2 * edges.length);
   for (const list of outgoing.values()) {
-    list.sort((x, y) => angle(x) - angle(y));
+    list.sort((x, y) => (angles[x] as number) - (angles[y] as number));
     list.forEach((h, k) => {
-      place.set(h, k);
+      place[h] = k;
     });
   }
   // The next half-edge round the face on the left: at the end of `h`, the one just clockwise of
@@ -450,17 +476,17 @@ export function arrange(segments: [Point, Point][]): Face[] {
   const next = (h: number) => {
     const back = h ^ 1;
     const list = outgoing.get(from(back)) as number[];
-    const k = place.get(back) as number;
+    const k = place[back] as number;
     return list[(k - 1 + list.length) % list.length] as number;
   };
-  const visited = new Set<number>();
+  const visited = new Uint8Array(2 * edges.length);
   const cycles: Ring[] = [];
   for (let h = 0; h < 2 * edges.length; h++) {
-    if (visited.has(h)) continue;
+    if (visited[h]) continue;
     const ring: Ring = [];
     let e = h;
-    while (!visited.has(e)) {
-      visited.add(e);
+    while (!visited[e]) {
+      visited[e] = 1;
       ring.push(points[from(e)] as Point);
       e = next(e);
     }

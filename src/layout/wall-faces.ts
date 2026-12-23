@@ -1138,18 +1138,29 @@ export function reserveWallFaces(
     };
     if (face.projection > 0) {
       for (const { ground, points } of obstructions) {
-        let clipped = points.map(local);
-        if (
-          clipped.every(([x]) => x < -SNAP) ||
-          clipped.every(([x]) => x > width + SNAP) ||
-          clipped.every(([, y]) => y <= 2 * SNAP) ||
-          clipped.every(([, y]) => y > face.projection + SNAP) ||
-          clipped.every(([, , z]) => z < -SNAP) ||
-          clipped.every(([, , z]) => z > height + SNAP)
-        )
-          continue;
-        clipped = clipCover(
-          clipCover(clipped, 1, 0, 1),
+        // Whether every point lies beyond each side of the envelope. Few triangles come near a face.
+        let before = true;
+        let after = true;
+        let behind = true;
+        let beyond = true;
+        let under = true;
+        let over = true;
+        for (const p of points) {
+          const dx = p[0] - origin[0];
+          const dy = p[1] - origin[1];
+          const x = dx * axis[0] + dy * axis[1];
+          const y = dx * out[0] + dy * out[1];
+          const z = p[2] - origin[2];
+          before &&= x < -SNAP;
+          after &&= x > width + SNAP;
+          behind &&= y <= 2 * SNAP;
+          beyond &&= y > face.projection + SNAP;
+          under &&= z < -SNAP;
+          over &&= z > height + SNAP;
+        }
+        if (before || after || behind || beyond || under || over) continue;
+        const clipped = clipCover(
+          clipCover(points.map(local), 1, 0, 1),
           1,
           face.projection + SNAP,
           -1,

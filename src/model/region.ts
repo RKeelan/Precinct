@@ -6,7 +6,7 @@
 import { type Arc, type Edge, stationAt } from "./edges.ts";
 import { meetings } from "./shape.ts";
 import { TOLERANCE } from "./tolerance.ts";
-import { cross, distance, dot, length, type Point, sub } from "./vector.ts";
+import { cross, distance, dot, type Point, sub } from "./vector.ts";
 
 export type Placing = "inside" | "outside" | "on";
 
@@ -28,18 +28,36 @@ function angleAlong(arc: Arc, point: Point): number {
 /** The distance from a point to an edge. */
 export function distanceTo(edge: Edge, p: Point): number {
   if (edge.shape === "segment") {
-    const d = sub(edge.end, edge.start);
-    const l = length(d);
-    const t = Math.max(0, Math.min(l, dot(sub(p, edge.start), d) / l));
-    return distance(p, [
-      edge.start[0] + (d[0] * t) / l,
-      edge.start[1] + (d[1] * t) / l,
-    ]);
+    const { start, end } = edge;
+    const dx = end[0] - start[0];
+    const dy = end[1] - start[1];
+    const l = Math.hypot(dx, dy);
+    const along = ((p[0] - start[0]) * dx + (p[1] - start[1]) * dy) / l;
+    const t = Math.max(0, Math.min(l, along));
+    return Math.hypot(
+      p[0] - (start[0] + (dx * t) / l),
+      p[1] - (start[1] + (dy * t) / l),
+    );
   }
   if (angleAlong(edge, p) <= Math.abs(edge.sweep)) {
     return Math.abs(distance(p, edge.centre) - edge.radius);
   }
   return Math.min(distance(p, edge.start), distance(p, edge.end));
+}
+
+/** Whether a point is too far from an edge to be on it, told without working out the distance. */
+function apartFrom(edge: Edge, p: Point): boolean {
+  // Twice the tolerance allows for rounding.
+  const reach = 2 * TOLERANCE;
+  if (edge.shape === "arc")
+    return Math.abs(distance(p, edge.centre) - edge.radius) > reach;
+  const { start, end } = edge;
+  return (
+    (p[0] < start[0] - reach && p[0] < end[0] - reach) ||
+    (p[0] > start[0] + reach && p[0] > end[0] + reach) ||
+    (p[1] < start[1] - reach && p[1] < end[1] - reach) ||
+    (p[1] > start[1] + reach && p[1] > end[1] + reach)
+  );
 }
 
 /**
@@ -53,17 +71,43 @@ function turning(edge: Edge, p: Point): number {
   if (Math.abs(Math.abs(edge.sweep) - 2 * Math.PI) < 1e-9) {
     return withinCircle ? whole : 0;
   }
+  const seen = angleSeen(p, edge.start, edge.end);
+  if (!withinCircle) return seen;
   const chord = sub(edge.end, edge.start);
   const middle = stationAt(edge, edge.length / 2).point;
   const arcSide = cross(chord, sub(middle, edge.start));
   const pointSide = cross(chord, sub(p, edge.start));
-  const between = withinCircle && arcSide * pointSide > 0;
-  return angleSeen(p, edge.start, edge.end) + (between ? whole : 0);
+  return seen + (arcSide * pointSide > 0 ? whole : 0);
+}
+
+/**
+ * How many times a ring of straight edges turns round a point that is not on it, counted where the
+ * ring crosses the line to the point's right. Undefined if an edge does not start exactly where the
+ * last one ends.
+ */
+function turnsRound(edges: readonly Edge[], p: Point): number | undefined {
+  let turns = 0;
+  let last = edges[edges.length - 1]?.end;
+  for (const { shape, start, end } of edges) {
+    if (shape !== "segment" || start[0] !== last?.[0] || start[1] !== last[1])
+      return undefined;
+    last = end;
+    const rises = start[1] <= p[1];
+    if (rises === end[1] <= p[1]) continue;
+    const side =
+      (end[0] - start[0]) * (p[1] - start[1]) -
+      (p[0] - start[0]) * (end[1] - start[1]);
+    if (rises ? side > 0 : side < 0) turns += rises ? 1 : -1;
+  }
+  return turns;
 }
 
 /** Where a point lies relative to a closed outline. */
 export function placePoint(p: Point, edges: readonly Edge[]): Placing {
-  if (edges.some((edge) => distanceTo(edge, p) <= TOLERANCE)) return "on";
+  for (const edge of edges)
+    if (!apartFrom(edge, p) && distanceTo(edge, p) <= TOLERANCE) return "on";
+  const turns = turnsRound(edges, p);
+  if (turns !== undefined) return turns === 0 ? "outside" : "inside";
   const winding = edges.reduce((sum, edge) => sum + turning(edge, p), 0);
   return Math.abs(winding) > Math.PI ? "inside" : "outside";
 }
