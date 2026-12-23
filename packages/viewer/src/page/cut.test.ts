@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { HideableEdge, Subject } from "../report.ts";
 import {
+  buttonOf,
   FLOOR_PLAN_CUT,
   defaultCut,
   defaultLevel,
@@ -212,16 +213,14 @@ describe("settle", () => {
     cut: null,
   };
 
-  test("chooses the first building at its default level until a subject is chosen", () => {
+  test("chooses the whole precinct at its default level until a subject is chosen", () => {
     expect(settle(start, subjects, false)).toEqual({
-      ...start,
-      subject: "house",
-      level: "house/ground",
-    });
-    expect(settle(start, [precinct], false)).toEqual({
       ...start,
       level: "lot/street",
     });
+    expect(
+      settle({ ...start, subject: "house" }, subjects, false).subject,
+    ).toBeNull();
   });
 
   test("keeps a chosen subject and level, or a three-quarters view without a level", () => {
@@ -239,8 +238,8 @@ describe("settle", () => {
     const gone = { ...start, subject: "shed", level: "shed/loft", cut: 1 };
     expect(settle(gone, subjects, true)).toEqual({
       ...start,
-      subject: "house",
-      level: "house/ground",
+      subject: null,
+      level: "lot/street",
     });
     const lost = { ...start, subject: "house", level: "house/attic", cut: 1 };
     expect(settle(lost, subjects, true)).toEqual({
@@ -449,4 +448,21 @@ describe("hiddenBy", () => {
       }
     }
   });
+});
+
+test("Whole's button stands for both kinds of saved camera that look from outside", () => {
+  const views = [
+    "whole",
+    "parallel",
+    "free",
+    "three-quarters",
+    "walk",
+  ] as const;
+  expect(views.map(buttonOf)).toEqual([
+    "whole",
+    "whole",
+    "whole",
+    "three-quarters",
+    "walk",
+  ]);
 });

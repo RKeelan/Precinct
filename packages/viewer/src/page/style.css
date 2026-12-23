@@ -60,16 +60,17 @@ body {
   touch-action: none;
 }
 
+/* The layout follows the room inside the safe area, which is the container's width. */
 .bar {
+  container-type: inline-size;
   display: flex;
-  align-items: baseline;
-  gap: 0.6rem 1.6rem;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
   box-sizing: border-box;
   max-height: 50%;
   overflow: auto;
-  padding: max(0.6rem, env(safe-area-inset-top))
-    max(1.2rem, env(safe-area-inset-right)) 0.6rem
-    max(1.2rem, env(safe-area-inset-left));
+  padding: max(6px, env(safe-area-inset-top))
+    max(8px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left));
   background: var(--bar-bg);
   border-bottom: 1px solid var(--bar-rule);
 }
@@ -85,9 +86,8 @@ body {
 #controls {
   display: flex;
   flex: 1;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 0.6rem 1.4rem;
+  align-items: center;
+  gap: 6px 0.6rem;
   min-width: 0;
 }
 
@@ -96,21 +96,16 @@ body {
   display: none;
 }
 
+/* A menu takes the width its longest option needs where the row has it, and is cut short where not. */
 .field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
+  flex: 1 1 5.5rem;
   min-width: 0;
-  max-width: 100%;
-}
-
-.caption {
-  color: var(--bar-muted);
+  max-width: max-content;
 }
 
 #controls select,
-#reset-view,
-.segments span {
+#controls button,
+#view-select span {
   box-sizing: border-box;
   min-height: 2rem;
   padding: 0.3rem 0.7rem;
@@ -119,49 +114,36 @@ body {
   background: var(--control-bg);
   color: inherit;
   font: inherit;
+  white-space: nowrap;
   cursor: pointer;
 }
 
 #controls select {
-  max-width: 100%;
+  display: block;
+  width: 100%;
+  max-width: 14rem;
   padding-left: 0.6rem;
+  text-overflow: ellipsis;
 }
 
-#controls select:disabled {
-  color: var(--bar-muted);
-  cursor: default;
-}
-
-.segmented {
+#view-select {
+  display: flex;
+  flex: none;
   min-inline-size: 0;
-  max-inline-size: 100%;
   margin: 0;
   padding: 0;
   border: 0;
 }
 
-.segmented legend {
-  padding: 0 0 0.2rem;
-}
-
-.segments {
-  display: flex;
-  /* Leave room for focus rings when the segments need to scroll. */
-  margin: -4px;
-  padding: 4px;
-  overflow-x: auto;
-}
-
-.segments label {
+#view-select label {
   position: relative;
-  flex: none;
 }
 
-.segments label + label {
+#view-select label + label {
   margin-left: -1px;
 }
 
-.segments input {
+#view-select input {
   position: absolute;
   z-index: 1;
   inset: 0;
@@ -172,43 +154,50 @@ body {
   cursor: pointer;
 }
 
-.segments span {
+#view-select span {
   display: flex;
   align-items: center;
   justify-content: center;
   min-width: 2.75rem;
   border-radius: 0;
-  white-space: nowrap;
 }
 
-.segments label:first-child span {
+#view-select label:first-child span {
   border-radius: 6px 0 0 6px;
 }
 
-.segments label:last-child span {
+#view-select label:last-child span {
   border-radius: 0 6px 6px 0;
 }
 
-.segments input:checked + span {
+#view-select input:checked + span {
   position: relative;
   border-color: var(--accent);
   background: var(--accent);
   color: var(--accent-fg);
 }
 
-.segments label:focus-within {
+#view-select label:focus-within {
   z-index: 2;
 }
 
-.cut-control {
+#cut-field {
   display: flex;
+  flex: 1 1 10rem;
   align-items: center;
   gap: 0.5rem;
-  min-height: 2rem;
+  min-width: 0;
+  max-width: 15rem;
+}
+
+.caption {
+  color: var(--bar-muted);
 }
 
 #cut-range {
-  width: 8rem;
+  flex: 1;
+  width: 0;
+  min-width: 0;
   margin: 0;
   accent-color: var(--accent);
 }
@@ -216,6 +205,39 @@ body {
 #cut-value {
   min-width: 3.5em;
   font-variant-numeric: tabular-nums;
+}
+
+#more-button {
+  flex: none;
+  margin-left: auto;
+}
+
+/* The page sets --bar-height, so that the panel opens below the bar, over the drawing. */
+#more {
+  inset: calc(var(--bar-height) + 8px) max(8px, env(safe-area-inset-right)) auto
+    auto;
+  box-sizing: border-box;
+  max-width: calc(100% - 16px);
+  max-height: calc(100% - var(--bar-height) - 16px);
+  overflow: auto;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  background: var(--bar-bg);
+  color: inherit;
+}
+
+#more:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.menu {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
 }
 
 #findings {
@@ -248,8 +270,8 @@ body {
 }
 
 #controls select:focus-visible,
-#reset-view:focus-visible,
-.segments input:focus-visible + span,
+#controls button:focus-visible,
+#view-select input:focus-visible + span,
 #cut-range:focus-visible,
 #findings summary:focus-visible {
   outline: 2px solid var(--accent);
@@ -320,24 +342,83 @@ body {
   box-shadow: 0 1px 4px var(--knob-shadow);
 }
 
-@media (max-width: 640px) {
-  .bar {
-    display: grid;
+/* One row has no room to spare for the name. */
+@container (max-width: 940px) {
+  .brand {
+    display: none;
   }
+}
 
+/* Too narrow for one row: the menus and More, then the views with the level and cut beside them. */
+@container (max-width: 720px) {
   #controls {
-    column-gap: 0.75rem;
+    flex-wrap: wrap;
+    row-gap: 3px;
   }
 
-  .segments span {
-    padding-inline: 0.5rem;
+  #more-button,
+  #controls::after {
+    order: 1;
+  }
+
+  /* An empty row, which ends the first and has half the space between the two on each side. */
+  #controls::after {
+    flex: 0 0 100%;
+    content: "";
+  }
+
+  #view-select,
+  #level-field,
+  #cut-field {
+    order: 2;
+  }
+
+  #cut-field {
+    max-width: none;
+  }
+}
+
+/* Too narrow for the level and cut beside the views: they have a row of their own. */
+@container (max-width: 520px) {
+  #controls {
+    gap: 6px;
+  }
+
+  #controls::after {
+    display: none;
+  }
+
+  .field {
+    flex: 1 1 0;
+    max-width: none;
+  }
+
+  #controls .field select {
+    padding-inline: 0.35rem;
+    max-width: none;
+  }
+
+  #view-select {
+    flex: 1 0 100%;
+  }
+
+  #view-select label {
+    flex: 1 1 0;
+  }
+
+  #view-select span {
+    padding-inline: 0.25rem;
+  }
+
+  #cut-field {
+    flex: 2 1 0;
   }
 }
 
 /* While touch is in use, the controls are large enough to tap. */
 body[data-touch] #controls select,
-body[data-touch] #reset-view,
-body[data-touch] .segments span {
+body[data-touch] #controls button,
+body[data-touch] #view-select span {
   min-height: 44px;
   min-width: 44px;
 }
@@ -346,13 +427,7 @@ body[data-touch] #controls select {
   font-size: 16px;
 }
 
-body[data-touch] #cut-field {
-  flex: 1 1 10rem;
-}
-
 body[data-touch] #cut-range {
-  flex: 1;
-  min-width: 0;
   height: 44px;
 }
 

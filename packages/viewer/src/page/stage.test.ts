@@ -147,7 +147,7 @@ describe("frameBounds", () => {
     });
   }
 
-  test("stands clear of what lies within reach of the centre, in any direction", () => {
+  test("stands clear of everything drawn, in any direction", () => {
     const corners = boundsOf(
       [toWorld(0, 0, 0), toWorld(2, 2, 2)],
       0,
@@ -158,7 +158,9 @@ describe("frameBounds", () => {
     const distance = camera.position.distanceTo(near);
     expect(camera.far - distance).toBeLessThan(10);
 
-    const centre = frameBounds(camera, corners, sightOf(45, -45, 0), 1, 30);
+    const centre = frameBounds(camera, corners, sightOf(45, -45, 0), 1, [
+      near.clone().add(new Vector3(30, 0, 0)),
+    ]);
     // The scale is the bounds', but nothing within 30 of the centre is behind the camera or
     // beyond its far plane, whichever way it turns.
     expect(camera.top).toBeCloseTo(scale);
@@ -207,22 +209,84 @@ describe("boxOf and holds", () => {
 });
 
 describe("framePerspective", () => {
-  test("stands back along the sight until the bounds fit the image", () => {
+  const subjects = {
+    precinct: [60, 45, 20],
+    flat: [40, 30, 0],
+    tower: [8, 8, 40],
+    tiny: [0.5, 0.3, 0.4],
+  } as const;
+  const boxOfSize = ([x, y, z]: readonly [number, number, number]) =>
+    boundsOf([toWorld(3, -7, 0), toWorld(3 + x, y - 7, z)], 0) as Vector3[];
+
+  for (const [name, size] of Object.entries(subjects)) {
+    test.each([1280 / 755, 390 / 737, 1])(
+      `centres a ${name} subject and fills the image to the margin at an aspect of %d`,
+      (aspect) => {
+        const corners = boxOfSize(size);
+        for (const facing of [45, 90, 200]) {
+          for (const pitch of [-89.999, -60, -30, -5, 20]) {
+            const state = `facing ${facing}, pitch ${pitch}`;
+            const camera = new PerspectiveCamera(50, 1);
+            const sight = sightOf(facing, pitch, 0);
+            const target = framePerspective(camera, corners, sight, aspect);
+            expect(camera.aspect).toBe(aspect);
+            // The camera keeps its direction, and turns about a point ahead of it.
+            near(camera.getWorldDirection(new Vector3()), sight);
+            near(target.clone().sub(camera.position).normalize(), sight);
+
+            const image = corners.map((corner) => {
+              const p = corner.clone().project(camera);
+              expect(Math.abs(p.z), state).toBeLessThan(1);
+              // In shares of the image's height, from its centre.
+              return [(p.x * aspect) / 2, p.y / 2] as const;
+            });
+            const margin = 0.05 * Math.min(aspect, 1);
+            const gaps = ([aspect, 1] as const).map((length, axis) => {
+              const along = image.map((p) => p[axis] as number);
+              const [low, high] = [Math.min(...along), Math.max(...along)];
+              expect(low + high, state).toBeCloseTo(0, 6);
+              return length / 2 - high - margin;
+            });
+            expect(Math.min(...gaps), state).toBeCloseTo(0, 6);
+          }
+        }
+      },
+    );
+  }
+
+  test("turns about the upright line through the subject's centre", () => {
+    const corners = boxOfSize([20, 20, 30]);
+    for (const pitch of [-60, -30, -5]) {
+      const camera = new PerspectiveCamera(50, 1);
+      const sight = sightOf(45, pitch, 0);
+      const target = framePerspective(camera, corners, sight, 1.7);
+      expect(target.x).toBeCloseTo(13);
+      expect(target.z).toBeCloseTo(-3);
+    }
+  });
+
+  test("turns about a point no lower than the ground", () => {
     const camera = new PerspectiveCamera(50, 1);
-    const corners = boundsOf([toWorld(-1, -1, -1), toWorld(1, 1, 1)], 0) ?? [];
     const sight = sightOf(45, -30, 0);
-    const centre = framePerspective(camera, corners, sight, 0.5);
-    near(centre, new Vector3());
-    expect(camera.aspect).toBe(0.5);
-    // On a narrow image, the horizontal angle of view decides the distance.
-    const half = Math.atan(Math.tan((25 * Math.PI) / 180) * 0.5);
-    const distance = Math.sqrt(3) / Math.sin(half);
-    near(camera.position, sight.clone().multiplyScalar(-distance));
-    camera.updateMatrixWorld();
-    for (const corner of corners) {
-      const p = corner.clone().project(camera);
-      expect(Math.abs(p.x)).toBeLessThanOrEqual(1);
-      expect(Math.abs(p.y)).toBeLessThanOrEqual(1);
+    const heightFor = (z0: number, z1: number) =>
+      framePerspective(
+        camera,
+        boundsOf([toWorld(0, 0, z0), toWorld(60, 60, z1)], 0) as Vector3[],
+        sight,
+        1.7,
+      ).y;
+    // The ground is the plot's zero over a cellar, and a raised subject's own foot.
+    expect(heightFor(0, 10)).toBeCloseTo(0);
+    expect(heightFor(-3, 10)).toBeCloseTo(0);
+    expect(heightFor(5, 15)).toBeCloseTo(5);
+  });
+
+  test("stands clear of a subject without extent, or without bounds", () => {
+    const camera = new PerspectiveCamera(50, 1);
+    const sight = sightOf(45, -30, 0);
+    for (const corners of [[], [new Vector3()]]) {
+      near(framePerspective(camera, corners, sight, 1), new Vector3());
+      expect(camera.position.length()).toBeGreaterThan(camera.near);
     }
   });
 });

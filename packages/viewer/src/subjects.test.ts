@@ -66,7 +66,7 @@ const hidden = (back: readonly [number, number]) =>
 
 describe("subjectOf", () => {
   test("takes the whole precinct at its combined levels", () => {
-    expect(precinct).toMatchObject({ id: null, label: "Precinct" });
+    expect(precinct).toMatchObject({ id: null, label: "Whole precinct" });
     expect(precinct.levels.map((l) => l.name)).toEqual([
       "basement",
       "street",
@@ -418,7 +418,13 @@ for (const path of fixtures) {
           }
         }
       }
-      for (const view of ["walk", "whole", "free", "three-quarters"] as const) {
+      for (const view of [
+        "walk",
+        "whole",
+        "parallel",
+        "free",
+        "three-quarters",
+      ] as const) {
         expect(
           labelsFor(
             { view, subject: subject.id, level: null, cut: null },

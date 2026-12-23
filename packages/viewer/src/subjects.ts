@@ -33,7 +33,10 @@ export function subjectOf(
   const precinct = id === null ? m.precinctLevels(model) : undefined;
   const subject: Subject = {
     id,
-    label: building === undefined ? "Precinct" : (building.name ?? building.id),
+    label:
+      building === undefined
+        ? "Whole precinct"
+        : (building.name ?? building.id),
     rotation: building?.frame.rotation ?? 0,
     levels:
       precinct?.map(({ name, height }) => ({

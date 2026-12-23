@@ -31,13 +31,14 @@ export function litScene(): Scene {
 
 /**
  * The facing and pitch, in the subject's frame, each view other than the walk takes until a saved
- * camera or the user moves it. A free view starts as the whole view does, in perspective.
+ * camera or the user moves it. The views from outside all start the same way.
  */
 export const VIEW_CAMERAS: Record<
   Exclude<View, "walk">,
   { facing: number; pitch: number }
 > = {
   whole: { facing: 45, pitch: -30 },
+  parallel: { facing: 45, pitch: -30 },
   "floor-plan": { facing: 90, pitch: -90 },
   "three-quarters": { facing: 45, pitch: -45 },
   free: { facing: 45, pitch: -30 },
@@ -180,15 +181,15 @@ const MARGIN = 0.05;
  * Places an orthographic camera to look along `sight` through the centre of the bounds, as large
  * in scale as it can be with every corner inside the image, clear of each side by 5% of the
  * image's shorter side, and returns the centre. The camera's image has the given aspect. It
- * stands back far enough, and sees far enough, that nothing within `reach` of the centre is
- * clipped as it turns about the centre.
+ * stands back far enough, and sees far enough, that none of the points `drawn` is clipped as it
+ * turns about the centre.
  */
 export function frameBounds(
   camera: OrthographicCamera,
   corners: readonly Vector3[],
   sight: Vector3,
   aspect: number,
-  reach = 0,
+  drawn: Iterable<Vector3> = [],
 ): Vector3 {
   const centre = new Vector3();
   for (const corner of corners) centre.add(corner);
@@ -197,7 +198,11 @@ export function frameBounds(
     1,
     ...corners.map((corner) => corner.distanceTo(centre)),
   );
-  const far = Math.max(radius, reach) + 1;
+  let reach = radius;
+  for (const point of drawn) {
+    reach = Math.max(reach, point.distanceTo(centre));
+  }
+  const far = reach + 1;
   const distance = Math.max(radius * 3, far);
   camera.up.set(0, 1, 0);
   camera.position.copy(centre).addScaledVector(sight, -distance);
@@ -228,9 +233,27 @@ export function frameBounds(
 }
 
 /**
- * Places a perspective camera to look along `sight` through the centre of the bounds, far enough
- * back that the sphere about the centre that holds every corner fits its image, and returns the
- * centre.
+ * The height of the ground under a subject with these corners: the plot's zero, or the foot of a
+ * subject that stands higher. For a subject underground, it is the subject's middle.
+ */
+export function groundOf(corners: readonly Vector3[]): number {
+  if (corners.length === 0) return 0;
+  const heights = corners.map((corner) => corner.y);
+  const foot = Math.min(...heights);
+  return Math.min((foot + Math.max(...heights)) / 2, Math.max(foot, 0));
+}
+
+/** The least distance in front of a perspective camera at which it draws, in metres. */
+export const NEAR = 0.05;
+
+/**
+ * Places a perspective camera to look along `sight`, as close as it can be with every corner of the
+ * bounds inside the image, clear of each side by 5% of the image's shorter side, and with the
+ * corners' extent centred in the image. The camera's image has the given aspect.
+ *
+ * Returns the point on the line of sight for the camera to turn about. It is as near as it can be
+ * to the upright line through the centre of the bounds, so that the subject turns in place, but
+ * not below the ground, so that a camera held above that point stays above the ground too.
  */
 export function framePerspective(
   camera: PerspectiveCamera,
@@ -241,24 +264,65 @@ export function framePerspective(
   const centre = new Vector3();
   for (const corner of corners) centre.add(corner);
   centre.divideScalar(Math.max(corners.length, 1));
-  const radius = Math.max(
-    1,
-    ...corners.map((corner) => corner.distanceTo(centre)),
-  );
-  const half = MathUtils.degToRad(camera.fov / 2);
-  // The narrower of the image's two angles of view decides how far back the camera stands.
-  const narrow = Math.min(half, Math.atan(Math.tan(half) * aspect));
-  const distance = radius / Math.sin(narrow);
+  placeLooking(camera, centre.clone().sub(sight), centre);
+  const right = new Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+  const up = new Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+  // Each corner from the centre, along the image's two axes and into its depth.
+  const points = (corners.length === 0 ? [centre] : corners).map((corner) => {
+    const from = corner.clone().sub(centre);
+    return { across: [from.dot(right), from.dot(up)], depth: from.dot(sight) };
+  });
+  const pairs = points.flatMap((a) => points.map((b) => [a, b] as const));
+  const half = Math.tan(MathUtils.degToRad(camera.fov / 2));
+  const margin = 2 * MARGIN * Math.min(aspect, 1);
+  // The slopes from the line of sight to the margins at the sides, and at the top and bottom.
+  const slopes = [half * (aspect - margin), half * (1 - margin)];
+  camera.near = NEAR;
+  // Two corners fit between opposite margins once the camera is this far back from the centre.
+  // Even a subject without extent is kept clear of the near plane.
+  let distance = 2 * NEAR - Math.min(...points.map((p) => p.depth));
+  slopes.forEach((slope, axis) => {
+    for (const [a, b] of pairs) {
+      const span = (a.across[axis] as number) - (b.across[axis] as number);
+      distance = Math.max(distance, (span / slope - a.depth - b.depth) / 2);
+    }
+  });
+  // From that distance, the narrowest slope that holds every pair of corners meets the outermost
+  // corners on both sides, so the line of sight midway between them centres the image.
+  const [x, y] = slopes.map((_, axis) => {
+    const across = (point: (typeof points)[number]) =>
+      point.across[axis] as number;
+    const slope = Math.max(
+      ...pairs.map(
+        ([a, b]) =>
+          (across(a) - across(b)) / (a.depth + b.depth + 2 * distance),
+      ),
+    );
+    return Math.max(
+      ...points.map((p) => across(p) - slope * (p.depth + distance)),
+    );
+  }) as [number, number];
+  const offset = right.multiplyScalar(x).addScaledVector(up, y);
+  const level = Math.hypot(sight.x, sight.z);
+  let along =
+    level === 0 ? 0 : -(offset.x * sight.x + offset.z * sight.z) / level ** 2;
+  if (sight.y < 0) {
+    along = Math.min(
+      along,
+      (groundOf(corners) - centre.y - offset.y) / sight.y,
+    );
+  }
+  along = Math.max(along, -distance / 2);
+  const target = centre.add(offset).addScaledVector(sight, along);
   placeLooking(
     camera,
-    centre.clone().addScaledVector(sight, -distance),
-    centre,
+    target.clone().addScaledVector(sight, -distance - along),
+    target,
   );
   camera.aspect = aspect;
-  camera.near = 0.05;
-  camera.far = Math.max(2000, distance + radius * 2);
+  camera.far = Math.max(2000, 4 * distance);
   camera.updateProjectionMatrix();
-  return centre;
+  return target;
 }
 
 /** Stands a camera at a point of the world, looking at another, with no roll. */

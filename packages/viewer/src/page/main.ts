@@ -1,10 +1,9 @@
 /**
- * The page: draws the model the server holds in one of five views (a walk at eye height, the whole
- * subject from outside, a floor plan from above, a three-quarters view with its nearest walls hidden,
- * or a free view in perspective) with a scene's figures, takes up a scene's saved cameras, and
- * lists the findings. Each view works with a mouse and keyboard or by touch. It follows the
- * server's reports and loads each new model in place of the last, keeping the view, subject and
- * level where they still exist.
+ * The page: draws the model the server holds in one of four views (the whole subject from outside, a
+ * three-quarters view with its nearest walls hidden, a floor plan from above, or a walk at eye
+ * height) with a scene's figures, takes up a scene's saved cameras, and lists the findings. Each
+ * view works with a mouse and keyboard or by touch. It follows the server's reports and loads each
+ * new model in place of the last, keeping the view, subject and level where they still exist.
  */
 
 import {
@@ -27,6 +26,7 @@ import {
   type ViewerReport,
 } from "../report.ts";
 import {
+  buttonOf,
   type Choice,
   cutByRegions,
   cutsOf,
@@ -44,7 +44,7 @@ import {
 } from "./cut.ts";
 import { FigureFocus, type Pointer } from "./figure-focus.ts";
 import { Cut, LoadedModel, type LoadedPiece } from "./model.ts";
-import { type OrbitPose, OrbitViewCamera } from "./orbit.ts";
+import { isPerspective, type OrbitPose, OrbitViewCamera } from "./orbit.ts";
 import {
   drawsFigure,
   type Eye,
@@ -88,11 +88,16 @@ const panel = element("findings");
 const title = element("findings-title");
 const note = element("findings-note");
 const list = element<HTMLUListElement>("findings-list");
+const bar = document.querySelector(".bar") as HTMLElement;
 const controlsForm = element<HTMLFormElement>("controls");
 const fileField = element("file-field");
 const fileSelect = element<HTMLSelectElement>("file-select");
 const sceneSelect = element<HTMLSelectElement>("scene-select");
 const cameraSelect = element<HTMLSelectElement>("camera-select");
+const moreButton = element<HTMLButtonElement>("more-button");
+const more = element("more");
+const sceneField = element("scene-field");
+const cameraField = element("camera-field");
 const viewSelect = element<HTMLFieldSetElement>("view-select");
 const viewOptions = viewSelect.querySelectorAll<HTMLInputElement>("input");
 const subjectSelect = element<HTMLSelectElement>("subject-select");
@@ -126,9 +131,9 @@ const scene = litScene();
 const orbitView = new OrbitViewCamera(canvas);
 const {
   parallel: camera,
-  perspective: freeCamera,
+  perspective: perspectiveCamera,
   controls,
-  freeControls,
+  perspectiveControls,
 } = orbitView;
 /** The field of view of a walk, in degrees, where a saved camera does not set it. */
 const WALK_FOV = 60;
@@ -170,13 +175,13 @@ let failedModel: string | null = null;
 /** Whether the user has moved the camera; until then, the view is framed again on each resize. */
 let moved = false;
 const defaultChoice: Choice = {
-  view: "three-quarters",
+  view: "whole",
   subject: null,
   level: null,
   cut: null,
 };
 let choice = defaultChoice;
-/** Whether a subject has been chosen; until one is, the page shows the first building. */
+/** Whether a subject has been chosen; until one is, the page shows the whole precinct. */
 let subjectChosen = false;
 const nothingHidden = (): Hidden => ({ features: new Set(), regions: [] });
 let hidden = nothingHidden();
@@ -248,7 +253,7 @@ function draw() {
 
 function viewedCamera() {
   if (choice.view === "walk") return walkCamera;
-  if (choice.view === "free") return freeCamera;
+  if (isPerspective(choice.view)) return perspectiveCamera;
   if (choice.view !== "floor-plan") return camera;
   // OrbitControls keeps a little away from its pole to preserve the heading. Render vertically.
   return verticalPlan(planCamera, camera, controls.target);
@@ -279,9 +284,9 @@ function figureAt(pointer: Pointer, seen = viewedCamera()) {
 }
 
 controls.addEventListener("change", draw);
-freeControls.addEventListener("change", draw);
+perspectiveControls.addEventListener("change", draw);
 canvas.addEventListener("webglcontextrestored", draw);
-for (const orbit of [controls, freeControls]) {
+for (const orbit of [controls, perspectiveControls]) {
   orbit.addEventListener("start", () => {
     moved = true;
     leaveCamera();
@@ -300,7 +305,7 @@ function resize() {
   renderer.setSize(width, height, false);
   if (moved || shown === undefined) setAspect(camera, aspect());
   else frame();
-  for (const perspective of [walkCamera, freeCamera]) {
+  for (const perspective of [walkCamera, perspectiveCamera]) {
     perspective.aspect = aspect();
     perspective.updateProjectionMatrix();
   }
@@ -406,7 +411,7 @@ function boundsTop(at: Shown) {
 
 /**
  * Draws the figures whose feet lie within the subject's bounds and below the plane of the view's
- * cut. A walk and a free view are not cut.
+ * cut. Only a floor plan and a three-quarters view are cut.
  */
 function showFigures(at: Shown) {
   const bounds = boxOf(ownPoints(at), at.subject.rotation, boundsTop(at));
@@ -427,37 +432,18 @@ function frame() {
   const corners = boundsOf(ownPoints(at), at.subject.rotation, boundsTop(at));
   if (corners === undefined) {
     if (choice.view === "free" && saved?.free !== undefined) {
-      orbitView.frame("free", [], at.subject.rotation, aspect(), 0, saved);
+      orbitView.frame("free", [], at.subject.rotation, aspect(), [], saved);
       return;
     }
     if (renderToken !== null) throw new Error("The subject has no bounds");
     return;
-  }
-  if (choice.view === "free") {
-    orbitView.frame(
-      "free",
-      corners,
-      at.subject.rotation,
-      aspect(),
-      0,
-      saved ?? undefined,
-    );
-    return;
-  }
-  // The camera stands clear of everything drawn, the plot's ground included, as it turns.
-  const centre = corners
-    .reduce((sum, corner) => sum.add(corner), new Vector3())
-    .divideScalar(corners.length);
-  let reach = 0;
-  for (const point of at.model.points((piece) => inView(at, piece))) {
-    reach = Math.max(reach, point.distanceTo(centre));
   }
   orbitView.frame(
     choice.view,
     corners,
     at.subject.rotation,
     aspect(),
-    reach,
+    at.model.points((piece) => inView(at, piece)),
     saved ?? undefined,
   );
 }
@@ -711,6 +697,8 @@ function look(dx: number, dy: number) {
 // where the pointer cannot be locked, dragging looks around.
 // A finger is handled by the touch controls, with no pointer lock.
 let dragFrom: [number, number] | null = null;
+/** Whether the last press on the view closed the panel under More, which is all its click does. */
+let closedMore = false;
 document.addEventListener("pointerdown", usePointer, { capture: true });
 canvas.addEventListener("pointerdown", (event) => {
   focus.down(event);
@@ -768,7 +756,7 @@ function lift(event: PointerEvent) {
 }
 canvas.addEventListener("click", () => {
   if (choice.view !== "walk" || document.pointerLockElement === canvas) return;
-  if (touching) return;
+  if (touching || closedMore) return;
   // A browser that cannot lock the pointer rejects the request, and dragging still looks around.
   Promise.resolve(canvas.requestPointerLock()).catch(() => {});
 });
@@ -837,6 +825,7 @@ function showControls() {
     ...files.map(({ key, report }) => option(key, report.title ?? report.file)),
   );
   fileSelect.value = fileKey ?? "";
+  sceneField.hidden = !file?.scenes.length;
   sceneSelect.replaceChildren(
     option("", "None"),
     ...(file?.scenes ?? []).map((scene) => option(scene.key, scene.label)),
@@ -845,7 +834,8 @@ function showControls() {
   showCameras();
   const subject = chosenSubject();
   if (subject === undefined) return;
-  for (const input of viewOptions) input.checked = input.value === choice.view;
+  for (const input of viewOptions)
+    input.checked = input.value === buttonOf(choice.view);
   // A space is listed while it is the subject, as a saved camera chooses it.
   const listed = [...(report?.subjects ?? [])];
   if (subject.space !== undefined) listed.push(subject);
@@ -854,14 +844,15 @@ function showControls() {
   );
   subjectSelect.value = choice.subject ?? "";
   levelSelect.replaceChildren(
-    ...(choice.view === "three-quarters" ? [option("", "None")] : []),
+    ...(choice.view === "three-quarters" ? [option("", "All levels")] : []),
     ...subject.levels.map((l) => option(levelKey(l), l.label)),
   );
   levelSelect.value = choice.level ?? "";
-  // A space is not cut.
+  // A space is not cut, nor is a subject without levels.
   const above =
     (choice.view === "floor-plan" || choice.view === "three-quarters") &&
-    subject.space === undefined;
+    subject.space === undefined &&
+    subject.levels.length > 0;
   levelField.hidden = !above;
   const level = subject.levels.find((l) => levelKey(l) === choice.level);
   cutField.hidden = !above;
@@ -895,7 +886,7 @@ function showControls() {
 /** Lists the scene's saved cameras, showing the one taken up, if any. */
 function showCameras() {
   const cameras = activeScene?.cameras ?? [];
-  cameraSelect.disabled = activeScene === undefined;
+  cameraField.hidden = cameras.length === 0;
   cameraSelect.replaceChildren(
     option("", "None"),
     ...cameras.map((c) => option(c.id, c.label)),
@@ -910,16 +901,30 @@ function leaveCamera() {
   eyePending = false;
 }
 
+/**
+ * Leaves the saved camera taken up and its name in the menu, and any view yet to be restored, as
+ * the user sets up a view. A view from outside goes back from the camera's projection to Whole's
+ * own.
+ */
+function dropCamera() {
+  leaveCamera();
+  restoring = undefined;
+  cameraId = "";
+  choice = { ...choice, view: buttonOf(choice.view) };
+}
+
 cameraSelect.addEventListener("change", () => {
   const camera = activeScene?.cameras.find((c) => c.id === cameraSelect.value);
-  // The arrow keys move a walker, or turn a view, rather than choosing another camera.
-  cameraSelect.blur();
-  if (camera === undefined) {
-    cameraId = "";
-    leaveCamera();
+  closeMore();
+  if (camera !== undefined) {
+    takeUpCamera(camera);
     return;
   }
-  takeUpCamera(camera);
+  const { view } = choice;
+  dropCamera();
+  if (choice.view === view) return;
+  moved = false;
+  update(true);
 });
 
 /** Takes up a saved camera: its view, subject, level and cut, and where it stands and looks. */
@@ -942,23 +947,42 @@ function takeUpCamera(camera: scenes.Camera) {
 }
 
 viewSelect.addEventListener("change", (event) => {
-  if (!(event.target instanceof HTMLInputElement)) return;
-  leaveCamera();
-  choice = { ...choice, view: event.target.value as View, cut: null };
+  if (event.target instanceof HTMLInputElement) chooseView(event.target);
+});
+// Whole's button is already checked while a saved camera looks from outside, so it does not change.
+// Browsers differ on whether Space then clicks it.
+viewSelect.addEventListener("click", chooseAgain);
+viewSelect.addEventListener("keyup", (event) => {
+  if (event.key === " ") chooseAgain(event);
+});
+
+/** Chooses the view of a checked button that stands for the saved camera shown. */
+function chooseAgain({ target }: Event) {
+  if (
+    target instanceof HTMLInputElement &&
+    target.value === buttonOf(choice.view) &&
+    target.value !== choice.view
+  )
+    chooseView(target);
+}
+
+function chooseView(button: HTMLInputElement) {
+  dropCamera();
+  choice = { ...choice, view: button.value as View, cut: null };
   moved = false;
   if (choice.view === "walk") {
     // The walk starts again in front of the entrance.
     if (walking !== undefined) walking.subject = "";
     // A pointer selection hands the arrow keys to the walk. Keyboard selection keeps the group focused.
-    if (!event.target.matches(":focus-visible")) event.target.blur();
+    if (!button.matches(":focus-visible")) button.blur();
   } else {
     letGo(keys);
     if (document.pointerLockElement === canvas) document.exitPointerLock();
   }
   update(true);
-});
+}
 subjectSelect.addEventListener("change", () => {
-  leaveCamera();
+  dropCamera();
   const id = subjectSelect.value === "" ? null : subjectSelect.value;
   const subject = allSubjects().find((s) => s.id === id);
   const first = subject === undefined ? undefined : defaultLevel(subject);
@@ -974,7 +998,7 @@ subjectSelect.addEventListener("change", () => {
   update(true);
 });
 levelSelect.addEventListener("change", () => {
-  leaveCamera();
+  dropCamera();
   choice = {
     ...choice,
     level: levelSelect.value === "" ? null : levelSelect.value,
@@ -985,14 +1009,15 @@ levelSelect.addEventListener("change", () => {
 });
 // While the slider is dragged, the cut follows it; when it is let go, the view is framed again.
 cutRange.addEventListener("input", () => {
-  leaveCamera();
+  dropCamera();
   choice = { ...choice, cut: Number(cutRange.value) };
   update(false);
 });
 cutRange.addEventListener("change", () => update(true));
 
 resetView.addEventListener("click", () => {
-  leaveCamera();
+  dropCamera();
+  closeMore();
   if (choice.view === "walk") {
     if (walking !== undefined) walking.subject = "";
   } else {
@@ -1097,6 +1122,22 @@ async function load(id: string, key: string) {
   showPanel();
 }
 
+/** Closes the panel of controls under More, where it is open. The focus in it goes back to More. */
+function closeMore() {
+  if (more.matches(":popover-open")) more.hidePopover();
+}
+more.addEventListener("beforetoggle", (event) => {
+  moreButton.ariaExpanded = String(event.newState === "open");
+});
+// Some versions of Safari on iOS leave a popover open when the page outside it is tapped.
+canvas.addEventListener("pointerdown", () => {
+  closedMore = more.matches(":popover-open");
+  closeMore();
+});
+new ResizeObserver(() => {
+  document.body.style.setProperty("--bar-height", `${bar.offsetHeight}px`);
+}).observe(bar);
+
 showWalkHint();
 
 const catalogUrl = document.querySelector<HTMLMetaElement>(
@@ -1168,7 +1209,7 @@ fileSelect.addEventListener("change", () => {
   select(file, sceneByFile.get(fileSelect.value) ?? "");
 });
 sceneSelect.addEventListener("change", () => {
-  sceneSelect.blur();
+  closeMore();
   select(
     catalog?.files.find(({ key }) => key === fileKey),
     sceneSelect.value,

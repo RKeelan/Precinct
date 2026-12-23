@@ -69,7 +69,7 @@ export function takeUp(camera: scene.Camera): TakenUp {
     }
     case "whole":
       return {
-        choice: { view: "whole", subject: camera.of, ...none },
+        choice: { view: "parallel", subject: camera.of, ...none },
         aim: { facing: camera.facing, pitch: camera.pitch },
       };
     case "floor-plan":

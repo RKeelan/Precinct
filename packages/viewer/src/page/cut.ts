@@ -7,7 +7,18 @@
 import type { HideableEdge, Level, Subject } from "../report.ts";
 import type { Region } from "./clip.ts";
 
-export type View = "walk" | "whole" | "floor-plan" | "three-quarters" | "free";
+/**
+ * A view the page draws. `whole` looks at the subject from outside in perspective. A saved `whole`
+ * camera is drawn as `parallel`, the same view in parallel projection, and a saved `free` camera as
+ * `free`, in perspective from any side.
+ */
+export type View =
+  "whole" | "parallel" | "free" | "three-quarters" | "floor-plan" | "walk";
+
+/** The view whose button stands for a view: Whole, for each view from outside. */
+export function buttonOf(view: View): View {
+  return view === "parallel" || view === "free" ? "whole" : view;
+}
 
 /** How a view is set up: the view, its subject, and the level and height of its cut. */
 export interface Choice {
@@ -182,10 +193,10 @@ export function labelsFor(
 
 /**
  * A choice kept to what the subjects offer. Until a subject has been chosen, and where the one
- * chosen is gone, the subject is the first building, or the whole precinct where there is none.
- * A space is the subject only of a three-quarters view; in another, the subject is the building
- * that holds it. Where the level chosen is gone, it is the subject's default; a three-quarters
- * view may also be left without a level.
+ * chosen is gone, the subject is the whole precinct. A space is the subject only of a
+ * three-quarters view; in another, the subject is the building that holds it. Where the level
+ * chosen is gone, it is the subject's default; a three-quarters view may also be left without a
+ * level.
  */
 export function settle(
   choice: Choice,
@@ -196,7 +207,7 @@ export function settle(
   if (!chosen || !subjects.some((s) => s.id === settled.subject)) {
     settled = {
       ...settled,
-      subject: subjects[1]?.id ?? null,
+      subject: null,
       level: null,
       cut: null,
     };
