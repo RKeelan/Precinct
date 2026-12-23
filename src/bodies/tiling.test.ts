@@ -55,8 +55,8 @@ interface Strip {
   half: number;
 }
 
-/** Whether a point lies within a strip's square-ended length, by more than `margin`. */
-function inStrip({ edge, half }: Strip, p: Point, margin: number): boolean {
+/** How far a point lies within a strip's square-ended length: negative where it lies outside. */
+function depthIn({ edge, half }: Strip, p: Point): number {
   let along: number;
   let across: number;
   if (edge.shape === "segment") {
@@ -67,16 +67,33 @@ function inStrip({ edge, half }: Strip, p: Point, margin: number): boolean {
     along = distanceAlong(edge, p);
     across = Math.abs(distance(p, edge.centre) - edge.radius);
   }
-  return (
-    along > margin && along < edge.length - margin && across < half - margin
-  );
+  return Math.min(along, edge.length - along, half - across);
 }
 
-/** Whether a point lies in a polygon by more than `margin`, or, where it is negative, within it of one. */
-function inRegion(points: Point[], p: Point, margin: number): boolean {
+/** A polygon by its edges, and the box round them. */
+interface Region {
+  edges: Edge[];
+  box: Box;
+}
+
+function regionOf(points: Point[]): Region {
   const edges = points.map((a, k) =>
     segment(a, points[(k + 1) % points.length] as Point),
   );
+  return { edges, box: boxOf(edges) };
+}
+
+/** Whether a point lies in a region by more than `margin`, or, where it is negative, within it of one. */
+function inRegion({ edges, box }: Region, p: Point, margin: number): boolean {
+  const spare = Math.max(0, -margin);
+  if (
+    p[0] < box.min[0] - spare ||
+    p[0] > box.max[0] + spare ||
+    p[1] < box.min[1] - spare ||
+    p[1] > box.max[1] + spare
+  ) {
+    return false;
+  }
   const near = Math.min(...edges.map((e) => distanceTo(e, p)));
   const placed = placePoint(p, edges);
   return margin >= 0
@@ -301,7 +318,7 @@ function expectJunctions(file: BuildingFile, heights = [1]): void {
   const addPair = (a: string, b: string) => {
     if (runName(a) !== runName(b)) pairs.add(pairOf(a, b));
   };
-  const overlapping: [string, string, Point[]][] = [];
+  const overlapping: [string, string, Region][] = [];
   for (const z of heights) {
     const standing = bodies.bodies.filter((b) => {
       const [low, high] = bodyHeights(b);
@@ -323,7 +340,12 @@ function expectJunctions(file: BuildingFile, heights = [1]): void {
       edge: (walls.stretches[b.stretch] as { edge: Edge }).edge,
       half: b.thickness / 2,
     }));
-    const nodes: { node: Point; gaps: Gaps }[] = [];
+    // Each node with the points sampled round it, and how far each lies within each strip.
+    const nodes: {
+      node: Point;
+      gaps: Gaps;
+      points: { p: Point; depths: number[] }[];
+    }[] = [];
     // The walls further along a run, and the nodes where the run meets other walls.
     const ranTo: [string, number][] = [];
     for (const [n, ends] of walls.adjacency.entries()) {
@@ -377,18 +399,27 @@ function expectJunctions(file: BuildingFile, heights = [1]): void {
       if (leaving.length < 2) continue;
       const node = walls.nodes[n] as Point;
       const gaps = gapsAt(node, leaving);
-      nodes.push({ node, gaps });
-      overlapping.push(...gaps.overlaps);
+      nodes.push({
+        node,
+        gaps,
+        points: samples(node, gaps).map((p) => ({
+          p,
+          depths: strips.map((s) => depthIn(s, p)),
+        })),
+      });
+      for (const [a, b, ground] of gaps.overlaps) {
+        overlapping.push([a, b, regionOf(ground)]);
+      }
     }
     for (const [a, b] of overlapping) addPair(a, b);
     // Walls also overlap where their strips share ground beyond the reach of every junction, as
     // where a curved wall bends back over its neighbour.
-    for (const { node, gaps } of nodes) {
-      for (const p of samples(node, gaps)) {
+    for (const { points } of nodes) {
+      for (const { p, depths } of points) {
         if (nodes.some((n) => distance(p, n.node) <= n.gaps.reach + 0.05)) {
           continue;
         }
-        const holding = strips.filter((s) => inStrip(s, p, 0.01));
+        const holding = strips.filter((_, k) => (depths[k] as number) > 0.01);
         for (let x = 0; x < holding.length; x++) {
           for (let y = x + 1; y < holding.length; y++) {
             const a = holding[x]?.name ?? "";
@@ -412,32 +443,33 @@ function expectJunctions(file: BuildingFile, heights = [1]): void {
     }
     const meet = (a: string, b: string) =>
       [...(nodesOf.get(a) ?? [])].some((n) => nodesOf.get(b)?.has(n));
-    for (const { node, gaps } of nodes) {
-      for (const p of samples(node, gaps)) {
-        const holding = strips.filter((s) => inStrip(s, p, 0.01));
+    for (const { points } of nodes) {
+      for (const { depths } of points) {
+        const holding = strips.filter((_, k) => (depths[k] as number) > 0.01);
         for (const a of holding) {
           for (const b of holding) {
             if (a.name >= b.name || meet(a.name, b.name)) continue;
             // Ground a wall that meets both holds is shared out at its junctions.
             const ceded = strips.some(
-              (s) =>
+              (s, k) =>
+                (depths[k] as number) > -0.01 &&
                 meet(s.name, a.name) &&
-                meet(s.name, b.name) &&
-                inStrip(s, p, -0.01),
+                meet(s.name, b.name),
             );
             if (!ceded) addPair(a.name, b.name);
           }
         }
       }
     }
-    const regions = nodes.flatMap((n) => n.gaps.regions);
+    const regions = nodes.flatMap((n) => n.gaps.regions.map(regionOf));
     // Walls that overlap may both cover, or leave open, ground that lies in both their strips or
     // between their faces at the node where they meet.
-    const sharedBy = (a: string, b: string, p: Point) => {
+    const sharedBy = (a: string, b: string, p: Point, depths: number[]) => {
       if (!pairs.has(pairOf(a, b))) return false;
       const inRun = (name: string) =>
         strips.some(
-          (s) => runName(s.name) === runName(name) && inStrip(s, p, -0.01),
+          (s, k) =>
+            (depths[k] as number) > -0.01 && runName(s.name) === runName(name),
         );
       return (
         (inRun(a) && inRun(b)) ||
@@ -447,40 +479,39 @@ function expectJunctions(file: BuildingFile, heights = [1]): void {
         )
       );
     };
-    for (const { node, gaps } of nodes) {
-      for (const p of samples(node, gaps)) {
-        const inside = shapes.filter(
-          (s, k) =>
-            inBox(boxes[k] as Box, p) && placePoint(p, s.outline) === "inside",
+    for (const { points } of nodes) {
+      for (const { p, depths } of points) {
+        const placed = shapes.map((s, k) =>
+          inBox(boxes[k] as Box, p) ? placePoint(p, s.outline) : "outside",
         );
+        const inside = shapes.filter((_, k) => placed[k] === "inside");
         const allOverlap = inside.every(
           (s, x) =>
             s.owner !== undefined &&
             inside
               .slice(x + 1)
-              .every((t) => sharedBy(s.owner ?? "", t.owner ?? "", p)),
+              .every((t) => sharedBy(s.owner ?? "", t.owner ?? "", p, depths)),
         );
         if (inside.length > 1 && !allOverlap) {
           problems.push(
             `${p} at ${z} lies in ${inside.map((s) => s.owner ?? "a fill").join(", ")}`,
           );
         }
-        const touched = shapes.some(
-          (s, k) =>
-            inBox(boxes[k] as Box, p) && placePoint(p, s.outline) !== "outside",
-        );
+        const touched = placed.some((where) => where !== "outside");
         const due =
-          strips.some((s) => inStrip(s, p, 0.002)) ||
+          depths.some((d) => d > 0.002) ||
           regions.some((r) => inRegion(r, p, 0.002));
         const paired = () =>
-          strips.some((s) => strips.some((t) => sharedBy(s.name, t.name, p)));
+          strips.some((s) =>
+            strips.some((t) => sharedBy(s.name, t.name, p, depths)),
+          );
         if (due && !touched && !paired()) {
           problems.push(
             `${p} at ${z} lies in a strip or a fill but in no body`,
           );
         }
         const allowed =
-          strips.some((s) => inStrip(s, p, -0.002)) ||
+          depths.some((d) => d > -0.002) ||
           regions.some((r) => inRegion(r, p, -0.002));
         if (inside.length === 1 && !allowed) {
           problems.push(

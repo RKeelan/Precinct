@@ -2440,17 +2440,13 @@ describe("a round room over a round cellar", () => {
     ["inside the plot", "reduced", inside],
     ["tangent to the plot edge", "full", tangent],
     ["tangent to the plot edge", "reduced", tangent],
-  ] as const)(
-    "is closed %s at %s detail",
-    (_, lod, model) => {
-      const { layout, unbuilt } = layOutAsFarAsBuilt(model, lod);
-      expect(unbuilt.map((u) => u.feature)).toEqual(
-        lod === "full" ? [] : ["over-cellar"],
-      );
-      expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
-    },
-    3000,
-  );
+  ] as const)("is closed %s at %s detail", (_, lod, model) => {
+    const { layout, unbuilt } = layOutAsFarAsBuilt(model, lod);
+    expect(unbuilt.map((u) => u.feature)).toEqual(
+      lod === "full" ? [] : ["over-cellar"],
+    );
+    expect(shellGaps(buildLayout(layout, bare))).toEqual([]);
+  });
 
   test("is closed at its seam when small and thick-walled", () => {
     const tight = { outline: { circle: [2, 2, 1] }, edges: ["thick"] };

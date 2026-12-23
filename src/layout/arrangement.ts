@@ -195,11 +195,15 @@ class Points {
 
   /** The index of the point, or of a point already within `SNAP` of it. */
   index(p: Point): number {
-    const cx = Math.floor(p[0] / Points.CELL);
-    const cy = Math.floor(p[1] / Points.CELL);
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dy = -1; dy <= 1; dy++) {
-        for (const i of this.cells.get(this.key(cx + dx, cy + dy)) ?? []) {
+    // A point within `SNAP` lies in another cell only across a side of this one that is as near.
+    const cell = (at: number) => Math.floor(at / Points.CELL);
+    // Twice `SNAP` allows for rounding.
+    const reach = 2 * SNAP;
+    const [x, y] = [cell(p[0] - reach), cell(p[1] - reach)];
+    const [across, up] = [cell(p[0] + reach) - x, cell(p[1] + reach) - y];
+    for (let dx = 0; dx <= across; dx++) {
+      for (let dy = 0; dy <= up; dy++) {
+        for (const i of this.cells.get(this.key(x + dx, y + dy)) ?? []) {
           const q = this.list[i] as Point;
           if (Math.hypot(q[0] - p[0], q[1] - p[1]) <= SNAP) return i;
         }
@@ -207,49 +211,54 @@ class Points {
     }
     const i = this.list.length;
     this.list.push([p[0], p[1]]);
-    const key = this.key(cx, cy);
-    const cell = this.cells.get(key);
-    if (cell === undefined) this.cells.set(key, [i]);
-    else cell.push(i);
+    const key = this.key(cell(p[0]), cell(p[1]));
+    const held = this.cells.get(key);
+    if (held === undefined) this.cells.set(key, [i]);
+    else held.push(i);
     return i;
   }
 }
 
-/** The distance along `a`→`b` of the foot of `p`, and its distance from the line. */
-function project(
-  p: Point,
-  a: Point,
-  b: Point,
-): { along: number; off: number; length: number } {
+/** A segment as `divide` compares it with others: its ends, its vector and its length. */
+interface Span {
+  a: Point;
+  b: Point;
+  dx: number;
+  dy: number;
+  length: number;
+}
+
+function spanOf(a: Point, b: Point): Span {
   const dx = b[0] - a[0];
   const dy = b[1] - a[1];
-  const length = Math.hypot(dx, dy);
+  return { a, b, dx, dy, length: Math.hypot(dx, dy) };
+}
+
+/** Whether a point lies on a segment, away from its ends. */
+function liesOn(p: Point, { a, dx, dy, length }: Span): boolean {
   const ux = dx / length;
   const uy = dy / length;
   const px = p[0] - a[0];
   const py = p[1] - a[1];
-  return { along: px * ux + py * uy, off: Math.abs(px * uy - py * ux), length };
+  if (!(Math.abs(px * uy - py * ux) <= SNAP)) return false;
+  const along = px * ux + py * uy;
+  return along > SNAP && along < length - SNAP;
 }
 
 /** The point where two segments cross away from their ends, if they do. */
-function crossing(a: Point, b: Point, c: Point, d: Point): Point | undefined {
-  const rx = b[0] - a[0];
-  const ry = b[1] - a[1];
-  const sx = d[0] - c[0];
-  const sy = d[1] - c[1];
-  const denominator = rx * sy - ry * sx;
-  const lengths = Math.hypot(rx, ry) * Math.hypot(sx, sy);
-  if (Math.abs(denominator) <= 1e-12 * lengths) return undefined;
-  const qx = c[0] - a[0];
-  const qy = c[1] - a[1];
-  const t = (qx * sy - qy * sx) / denominator;
-  const u = (qx * ry - qy * rx) / denominator;
-  const tEnd = SNAP / Math.hypot(rx, ry);
-  const uEnd = SNAP / Math.hypot(sx, sy);
+function crossing(e: Span, f: Span): Point | undefined {
+  const denominator = e.dx * f.dy - e.dy * f.dx;
+  if (Math.abs(denominator) <= 1e-12 * (e.length * f.length)) return undefined;
+  const qx = f.a[0] - e.a[0];
+  const qy = f.a[1] - e.a[1];
+  const t = (qx * f.dy - qy * f.dx) / denominator;
+  const u = (qx * e.dy - qy * e.dx) / denominator;
+  const tEnd = SNAP / e.length;
+  const uEnd = SNAP / f.length;
   if (t <= tEnd || t >= 1 - tEnd || u <= uEnd || u >= 1 - uEnd) {
     return undefined;
   }
-  return [a[0] + t * rx, a[1] + t * ry];
+  return [e.a[0] + t * e.dx, e.a[1] + t * e.dy];
 }
 
 /**
@@ -272,9 +281,10 @@ function divide(input: [Point, Point][]): {
   for (let pass = 0; pass < 32; pass++) {
     const points = pool.list;
     const splits = edges.map(() => [] as Point[]);
-    const boxes = edges.map(([i, j]) => {
-      const a = points[i] as Point;
-      const b = points[j] as Point;
+    const spans = edges.map(([i, j]) =>
+      spanOf(points[i] as Point, points[j] as Point),
+    );
+    const boxes = spans.map(({ a, b }) => {
       return [
         Math.min(a[0], b[0]) - SNAP,
         Math.min(a[1], b[1]) - SNAP,
@@ -304,34 +314,21 @@ function divide(input: [Point, Point][]): {
         }
         const [ei, ej] = edges[e] as [number, number];
         const [fi, fj] = edges[f] as [number, number];
-        const a = points[ei] as Point;
-        const b = points[ej] as Point;
-        const c = points[fi] as Point;
-        const d = points[fj] as Point;
-        const onto = (
-          p: number,
-          q: Point,
-          s: Point,
-          t: Point,
-          into: number,
-        ) => {
-          if (p === edges[into]?.[0] || p === edges[into]?.[1]) return;
-          const { along, off, length } = project(q, s, t);
-          if (off <= SNAP && along > SNAP && along < length - SNAP) {
-            (splits[into] as Point[]).push(q);
-            changed = true;
-          }
-        };
-        onto(fi, c, a, b, e);
-        onto(fj, d, a, b, e);
-        onto(ei, a, c, d, f);
-        onto(ej, b, c, d, f);
-        const x = crossing(a, b, c, d);
+        const se = spans[e] as Span;
+        const sf = spans[f] as Span;
+        const onE = splits[e] as Point[];
+        const onF = splits[f] as Point[];
+        const before = onE.length + onF.length;
+        if (fi !== ei && fi !== ej && liesOn(sf.a, se)) onE.push(sf.a);
+        if (fj !== ei && fj !== ej && liesOn(sf.b, se)) onE.push(sf.b);
+        if (ei !== fi && ei !== fj && liesOn(se.a, sf)) onF.push(se.a);
+        if (ej !== fi && ej !== fj && liesOn(se.b, sf)) onF.push(se.b);
+        const x = crossing(se, sf);
         if (x !== undefined) {
-          (splits[e] as Point[]).push(x);
-          (splits[f] as Point[]).push(x);
-          changed = true;
+          onE.push(x);
+          onF.push(x);
         }
+        if (onE.length + onF.length > before) changed = true;
       }
     }
     if (!changed) break;

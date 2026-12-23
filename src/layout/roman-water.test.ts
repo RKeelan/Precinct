@@ -6,21 +6,25 @@ import { parseBuilding } from "../format/parse.ts";
 import type { Model } from "../look.ts";
 import plain from "../looks/plain/index.ts";
 import { resolve } from "../model/resolve.ts";
+import type { BuildingModel } from "../model/types.ts";
 import { inRing } from "./arrangement.ts";
 import { buildLayout } from "./build.ts";
 import { buildExteriors } from "./exterior.ts";
 import { layOut } from "./index.ts";
 import { trianglesOf } from "./test-closure.ts";
 
-function drawings(file: unknown) {
+function buildingOf(file: unknown) {
   expect(checkBuilding(JSON.stringify(file))).toEqual([]);
   const parsed = parseBuilding(file);
   if (!parsed.ok) throw new Error("Invalid example");
-  const { building } = resolve(parsed.file);
+  return resolve(parsed.file).building;
+}
+
+function fullModel(building: BuildingModel) {
   const layout = layOut(building, "full");
   const full = buildLayout(layout, plain);
   expect(full.missing).toEqual([]);
-  return { layout, full, ...buildExteriors(building, plain) };
+  return { layout, full };
 }
 
 function checkExterior(
@@ -39,25 +43,19 @@ function checkExterior(
   expect(Object.keys(model.buffers).length).toBeLessThanOrEqual(materials);
 }
 
-test("the baths retain the open colonnades and roof tank but hide the vaulted rooms", () => {
-  const { full, near, mid } = drawings(baths);
-  const outside = [
-    "fountain",
-    "cistern",
-    "court-door",
-    "west-shopfront",
-    "east-shopfront",
-    "second-entrance",
-  ];
-  const inside = [
-    "alveus",
-    "labrum",
-    "cold-boiler",
-    "hot-boiler",
-    "warm-boiler",
-    "brazier",
-    "cold-door",
-  ];
+/** What the baths have indoors. */
+const inside = [
+  "alveus",
+  "labrum",
+  "cold-boiler",
+  "hot-boiler",
+  "warm-boiler",
+  "brazier",
+  "cold-door",
+];
+
+test("the baths have their fittings and a pool below the floor at full detail", () => {
+  const { full } = fullModel(buildingOf(baths));
   const features = new Set(full.pieces.map((p) => p.feature));
   for (const name of inside) expect(features.has(name), name).toBe(true);
   const pool = trianglesOf(
@@ -74,6 +72,18 @@ test("the baths retain the open colonnades and roof tank but hide the vaulted ro
         ),
     ),
   ).toBe(true);
+});
+
+test("the baths retain the open colonnades and roof tank but hide the vaulted rooms", () => {
+  const { near, mid } = buildExteriors(buildingOf(baths), plain);
+  const outside = [
+    "fountain",
+    "cistern",
+    "court-door",
+    "west-shopfront",
+    "east-shopfront",
+    "second-entrance",
+  ];
   for (const model of [near, mid]) {
     const bays = new Set(
       model.pieces
@@ -87,7 +97,9 @@ test("the baths retain the open colonnades and roof tank but hide the vaulted ro
 });
 
 test("the distribution pipes pass through both the drum and brick front clear of the pilasters", () => {
-  const { layout, near, mid } = drawings(tank);
+  const building = buildingOf(tank);
+  const { layout } = fullModel(building);
+  const { near, mid } = buildExteriors(building, plain);
   const outlets = ["west-outlet", "main-outlet", "east-outlet"];
   const piers = layout.placements.filter((p) => p.group === "support");
   expect(piers).toHaveLength(4);
@@ -117,7 +129,7 @@ test("the distribution pipes pass through both the drum and brick front clear of
     "arcade-1",
     "arcade-2",
   ];
-  const inside = ["screen", "sluice", "left-divider", "right-divider"];
-  checkExterior(near, 6000, 12, outside, inside);
-  checkExterior(mid, 400, 8, outside, inside);
+  const enclosed = ["screen", "sluice", "left-divider", "right-divider"];
+  checkExterior(near, 6000, 12, outside, enclosed);
+  checkExterior(mid, 400, 8, outside, enclosed);
 });

@@ -261,17 +261,23 @@ export function floodOf(
     queue[length++] = cell;
   };
   reach(count - 1);
+  /** Reaches the points either side of a cell along an axis, at a place on it. */
+  const spread = (cell: number, at: number, axis: 0 | 1 | 2) => {
+    const stride = strides[axis];
+    const bit = 1 << axis;
+    if (at + 1 < size[axis] && !((shut[cell] as number) & bit))
+      reach(cell + stride);
+    if (at > 0 && !((shut[cell - stride] as number) & bit))
+      reach(cell - stride);
+  };
   for (let next = 0; next < length; next++) {
     const cell = queue[next] as number;
-    for (const axis of [0, 1, 2] as const) {
-      const stride = strides[axis];
-      const at = Math.floor(cell / stride) % size[axis];
-      const bit = 1 << axis;
-      if (at + 1 < size[axis] && !((shut[cell] as number) & bit))
-        reach(cell + stride);
-      if (at > 0 && !((shut[cell - stride] as number) & bit))
-        reach(cell - stride);
-    }
+    const z = Math.trunc(cell / strides[2]);
+    const inLayer = cell - z * strides[2];
+    const y = Math.trunc(inLayer / strides[1]);
+    spread(cell, inLayer - y * strides[1], 0);
+    spread(cell, y, 1);
+    spread(cell, z, 2);
   }
   return (point) => {
     const [x, y, z] = toGrid(point);

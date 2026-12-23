@@ -20,7 +20,7 @@ Treat everything in this repository as public: files, commit messages, branch an
 - `bun run lint` and `bun run lint:pkg`—lint
 - `bun fmt`—format; `bun fmt --check` checks without writing
 - `bun check`—type check
-- `bun test`—run the tests, failing below 75% coverage
+- `bun test`—run the tests, failing below 75% coverage; `bun test --parallel=4` runs four test files at a time, which is much faster
 - `bun run baselines`—regenerate the ordinary shell baselines
 
 `scripts/generate-validators.ts` generates `src/format/validators.generated.js` from the schemas. It is git-ignored; `bun check`, `bun test` and `bun run build` generate it first.
