@@ -35,21 +35,26 @@ export function caster(model: Model) {
       const y = centre[1] - from[1];
       const z = centre[2] - from[2];
       const along = x * direction[0] + y * direction[1] + z * direction[2];
-      if (along < -radius || along - radius > (best?.distance ?? reach))
+      if (along < -radius || along - radius > (best?.distance ?? reach) + 1e-5)
         continue;
       if (x * x + y * y + z * z - along * along > radius * radius + 1e-6)
         continue;
       const slope = dot(normal, direction);
       if (Math.abs(slope) < 1e-12) continue;
       const distance = dot(normal, sub(a, from)) / slope;
-      if (distance < 1e-6 || distance > (best?.distance ?? reach)) continue;
+      // Two faces in one plane form a sheet. The one that faces the viewer is seen.
+      const faces = slope < 0;
+      const nearest = best?.distance ?? reach;
+      const sheet =
+        faces && best !== undefined && dot(best.normal, direction) > 0;
+      if (distance < 1e-6 || distance > nearest + (sheet ? 1e-5 : 0)) continue;
       const w = sub(at(from, direction, distance), a);
       const size = dot(normal, normal);
       const s = dot(cross(w, v), normal) / size;
       const t = dot(cross(u, w), normal) / size;
       if (s < -1e-7 || t < -1e-7 || s + t > 1 + 1e-7) continue;
-      // Two faces in one plane form a sheet. The one that faces the viewer is seen.
       if (
+        !faces &&
         best !== undefined &&
         best.distance - distance < 1e-5 &&
         dot(best.normal, direction) < 0

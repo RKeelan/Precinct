@@ -16,6 +16,7 @@ import { layOutAsFarAsBuilt } from "./index.ts";
 
 import { shellGaps, trianglesOf } from "./test-closure.ts";
 import { randomOf } from "./test-coverage.ts";
+import { modelOf } from "./test-outdoor.ts";
 import { describeOverlaps, overlappingFaces } from "./test-overlaps.ts";
 import { at, caster } from "./test-rays.ts";
 import { layOut } from "./test-wall-faces.ts";
@@ -305,6 +306,71 @@ function randomPorch(random: () => number) {
   };
 }
 
+/**
+ * A porch of one or two rooms at any angle, with walls of any thickness. The edges beside its
+ * arcades can be walls as high as the openings, low walls, other arcades or open.
+ */
+function randomAngles(random: () => number) {
+  const pick = <T>(...of: T[]) => of[Math.floor(random() * of.length)] as T;
+  const between = (low: number, high: number) =>
+    Math.round((low + (high - low) * random()) * 1000) / 1000;
+  const thickness = () => pick(0.2, 0.3, 0.4, 0.6, 0.8);
+  const made = (more: object = {}) => ({
+    wall: { ...wall, thickness: thickness() },
+    ...more,
+  });
+  const row = () =>
+    arcade(pick(1, 2), 2.2, {
+      rise: 0.3,
+      support: pick(
+        { kind: "column", diameter: 0.15 },
+        { kind: "pier", width: 0.15, depth: 0.15 },
+      ),
+      ...made(),
+      ...pick(
+        {},
+        {},
+        { respond: { kind: "pilaster", width: 0.4, projection: 0.1 } },
+      ),
+    });
+  const beside = () =>
+    pick<() => unknown>(
+      row,
+      () => made({ top: pick(0.6, 1.7, 2.6) }),
+      () => made(),
+      () => made(),
+      () => "open",
+    )();
+  const from: Point = [between(11, 14), between(0, 1.4)];
+  const to: Point = [between(11, 14), between(4.6, 6)];
+  const middle: Point = [between(11.5, 14), between(2.6, 3.4)];
+  const porch = (points: Point[], edges: unknown[]) => ({
+    ...room([], flat(3), edges),
+    outline: { points },
+  });
+  const spaces: Record<string, object> =
+    random() < 0.5
+      ? {
+          store,
+          porch: porch(
+            [[9, 0], from, middle, [9, 3]],
+            [beside(), row(), beside(), null],
+          ),
+          other: porch(
+            [[9, 3], middle, to, [9, 6]],
+            [null, beside(), beside(), null],
+          ),
+        }
+      : {
+          store,
+          porch: porch(
+            [[9, 0], from, to, [9, 6]],
+            [beside(), row(), beside(), null],
+          ),
+        };
+  return { file: fileOf(spaces), corners: [from, middle, to] };
+}
+
 /** What is seen of the backs of faces round the ends of the porch's arcades. */
 function backsSeen(
   building: BuildingModel,
@@ -366,20 +432,28 @@ function porchFaults(
 }
 
 describe("the ends of arcades", () => {
-  test.each([1, 2])(
-    "are closed, with no two faces in one plane, in random porches (%i)",
-    (seed) => {
+  test.each([
+    ["square", 1, randomPorch, 20, 200],
+    ["square", 2, randomPorch, 20, 200],
+    ["square", 7, randomPorch, 20, 200],
+    ["square", 8, randomPorch, 20, 200],
+    ["slanted", 3, randomAngles, 14, 400],
+    ["slanted", 4, randomAngles, 14, 400],
+    ["slanted", 5, randomAngles, 14, 400],
+  ] as const)(
+    "are closed, with no two faces in one plane, in random %s porches (%i)",
+    (_, seed, randomFile, count, rays) => {
       const random = randomOf(seed);
       let valid = 0;
-      for (let i = 0; i < 40; i++) {
-        const { file, corners } = randomPorch(random);
+      for (let i = 0; i < count; i++) {
+        const { file, corners } = randomFile(random);
         if (checkBuilding(JSON.stringify(file)).length > 0) continue;
         valid++;
-        const faults = porchFaults(file, corners, random, 200);
+        const faults = porchFaults(file, corners, random, rays);
         const { spaces } = file.buildings.range;
         expect(faults, `porch ${i}: ${JSON.stringify(spaces)}`).toEqual([]);
       }
-      expect(valid).toBeGreaterThan(20);
+      expect(valid).toBeGreaterThan(count / 2);
     },
     20_000,
   );
@@ -392,6 +466,12 @@ describe("the ends of arcades", () => {
     [9, 0],
     [14, 0],
     [14, 6],
+    [9, 6],
+  ];
+  const slanted: Point[] = [
+    [9, 0],
+    [12.4, 1.4],
+    [12.9, 5.1],
     [9, 6],
   ];
   const low = (top: number) => ({ wall, top });
@@ -413,6 +493,24 @@ describe("the ends of arcades", () => {
           construction: "masonry",
         },
       },
+    },
+    "walls as high as the openings, at a slant": {
+      points: slanted,
+      edges: [
+        { wall },
+        arcade(2, 2.2, { ...thin, ...thick(0.6), rise: 0.5 }),
+        thick(0.6),
+        null,
+      ],
+    },
+    "a low wall and an arcade, at a slant": {
+      points: slanted,
+      edges: [
+        { ...thick(0.6), top: 1.7 },
+        arcade(2, 2.2, { ...thin, ...thick(0.6), rise: 0.5 }),
+        arcade(2, 2.2, { ...thin, rise: 0.5 }),
+        null,
+      ],
     },
     "a respond, and no wall for it to stand against": {
       edges: [
@@ -491,6 +589,42 @@ describe("the ends of arcades", () => {
       expect(porchFaults(file, ends, randomOf(1), 2500)).toEqual([]);
     },
   );
+
+  test("stop exactly where both faces of the arcade are clear of a wall", () => {
+    // Any error here leaves a sliver of the wall's face beside the opening.
+    const random = randomOf(6);
+    for (let i = 0; i < 25; i++) {
+      const [x, z] = [12 + 2 * random(), 12 + 2 * random()].map(
+        (v) => Math.round(v * 1000) / 1000,
+      ) as Point;
+      const points: Point[] = [
+        [9, 0],
+        [x, 0],
+        [z, 6],
+        [9, 6],
+      ];
+      const [before, own] = [0.3 + 0.4 * random(), 0.3 + 0.4 * random()].map(
+        (v) => Math.round(v * 100) / 100,
+      ) as Point;
+      const edges = [
+        thick(before),
+        arcade(2, 2.2, { ...thin, ...thick(own), rise: 0.5 }),
+        { wall },
+        null,
+      ];
+      const file = fileOf({
+        store,
+        porch: { ...room([], flat(3), edges), outline: { points } },
+      });
+      const model = modelOf(file);
+      const [row] = contextOf(model, "full").bodies.arcades;
+      // The inner faces of the wall and the arcade meet farthest from the corner.
+      const length = Math.hypot(z - x, 6);
+      const [cos, sin] = [(x - z) / length, 6 / length];
+      const reach = (before / 2 + (own / 2) * cos) / sin;
+      expect(Math.abs((row?.bays[0]?.from ?? 0) - reach)).toBeLessThan(1e-11);
+    }
+  });
 
   test("share a pier as large as either at a square corner", () => {
     const layout = laidOut({
