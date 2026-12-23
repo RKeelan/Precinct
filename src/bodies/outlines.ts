@@ -33,9 +33,22 @@ function join(a: Point, b: Point): Edge[] {
   return coincide(a, b) ? [] : [segment(a, b)];
 }
 
-/** Segments joining the points in turn, leaving out any of no length. */
+/**
+ * Segments joining the points in turn, each starting where the one before it ends. A point that
+ * coincides with the one before it is left out, and so is any that coincides with the last point,
+ * so that the first and last points stay where they are: a face that ends at one of them keeps to
+ * its line.
+ */
 function polyline(points: Point[]): Edge[] {
-  return points.slice(1).flatMap((p, k) => join(points[k] as Point, p));
+  const last = points[points.length - 1];
+  if (last === undefined) return [];
+  const kept: Point[] = [];
+  for (const p of points.slice(0, -1)) {
+    const before = kept[kept.length - 1];
+    if (before === undefined || !(coincide(p, before) || coincide(p, last)))
+      kept.push(p);
+  }
+  return [...kept.slice(1), last].flatMap((p, k) => join(kept[k] as Point, p));
 }
 
 /**
@@ -215,6 +228,8 @@ export function bodyPieces(walls: Walls, body: Body): BodyPiece[] {
   // Ground beyond the body's strip that it takes in is a piece of its own.
   for (const extra of body.extras ?? []) {
     const outline = polyline([...extra.outline, ...extra.outline.slice(0, 1)]);
+    // Ground too narrow for its corners to be told apart has no area, and is no piece.
+    if (outline.length < 3) continue;
     pieces.push({
       body,
       base: Math.max(bottom, extra.base),
