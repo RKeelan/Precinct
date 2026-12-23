@@ -47,6 +47,7 @@ import {
   boundaryStations,
   arrange,
   inRing,
+  ringArea,
   ringSegments,
   type Ring,
   triangulate,
@@ -79,13 +80,15 @@ import {
   inEarth,
   markBeyondVertical,
 } from "./context.ts";
-import { edgePoints, outlinePoints } from "./facet.ts";
+import { alongFace, edgePoints, outlinePoints } from "./facet.ts";
 import {
   type HoleFrame,
   holePoint,
+  faceDepth,
   holeFaces,
+  ledgesAcross,
   type Reveal,
-  revealsOf,
+  liningsOf,
   liningTriangles,
 } from "./holes.ts";
 import type { Mapping, Owner, Shell } from "./shell.ts";
@@ -176,20 +179,6 @@ function facingSpace(
   const plot = context.model.plot.id;
   if (left === right || left === plot || right === plot) return undefined;
   return band[side === body.left ? "left" : "right"];
-}
-
-/** Whether an edge of a piece continues the plane or curve of a wall face. */
-function alongFace(a: Point, b: Point, face: Edge): boolean {
-  const onLine = (p: Point, at: Point, direction: Point) =>
-    Math.abs(cross(sub(p, at), direction)) <= 1e-6;
-  const onTangent = (distance: number) => {
-    const { point, tangent } = stationAt(face, distance);
-    return onLine(a, point, tangent) && onLine(b, point, tangent);
-  };
-  if (face.shape === "segment") return onTangent(0);
-  const onCircle = (p: Point) =>
-    Math.abs(Math.hypot(...sub(p, face.centre)) - face.radius) <= 1e-6;
-  return (onCircle(a) && onCircle(b)) || onTangent(0) || onTangent(face.length);
 }
 
 /** The source facet's stations, carried by the chord that survives the junction. */
@@ -398,6 +387,8 @@ interface Level {
   down: LevelFace[];
   /** The plan of each hole open to the sky at this height, which the tops leave open. */
   open: Ring[];
+  /** The plan of each hole that runs up through this height, which leaves out tops and feet. */
+  through: Ring[];
 }
 
 /**
@@ -431,7 +422,7 @@ class Gathered {
     const key = Math.round(z * 1e6);
     let level = this.levels.get(key);
     if (level === undefined) {
-      level = { z, up: [], down: [], open: [] };
+      level = { z, up: [], down: [], open: [], through: [] };
       this.levels.set(key, level);
     }
     return level;
@@ -1071,20 +1062,30 @@ export function makeWalls(
     );
   }
   addArcades(context, gathered, shell, arcades);
+  const openings: { frame: HoleFrame; cut: HoleCut }[] = [];
   for (const frame of holes) {
     const { opening, stretch } = frame.placed;
-    addHole(gathered, frame, {
+    const metadata = {
       feature: opening.id,
       kind: opening.kind,
       head: opening.head,
       wall: stretch,
-    });
+    };
+    openings.push({ frame, cut: addHole(gathered, frame, metadata) });
     const plan = openToSky(frame);
     if (plan !== undefined) gathered.level(wallTopAt(frame)).open.push(plan);
+    for (const { z, ring } of ledgesAcross(frame))
+      gathered.level(z).through.push(ring);
   }
   const wallFaces: WallFace[] = [];
   for (const plane of gathered.planes.all)
     writePlane(context, shell, plane, wallFaces);
+  for (const { frame, cut } of openings)
+    if (isCovered(context, frame, cut))
+      context.unbuilt(
+        frame.placed.opening.id,
+        "an opening that is not cut through the whole of its wall's face",
+      );
   for (const level of gathered.levels.values())
     writeLevel(context, shell, level);
   for (const frame of holes) makeReveals(context, shell, frame);
@@ -1358,13 +1359,64 @@ function addArcades(
   }
 }
 
+/** The parts of a wall's front and back faces that a hole takes away, in the hole's x and z. */
+interface HoleCut {
+  front: Ring[];
+  back: Ring[];
+}
+
+/** How many samples a hole's profile is checked at, across and up. */
+const COVER_SAMPLES = 24;
+
+/** How far to each side of a hole's face a check looks for the open air and the wall, in metres. */
+const COVER_MARGIN = 0.01;
+
+/** Whether part of a wall's front or back face still stands across a hole. */
+function isCovered(context: Context, frame: HoleFrame, cut: HoleCut): boolean {
+  const { front, back, y } = frame;
+  const across = (profile: Ring, isFront: boolean): boolean => {
+    const taken = isFront ? cut.front : cut.back;
+    const area = taken.reduce((sum, t) => sum + Math.abs(ringArea(t)), 0);
+    if (area > ringArea(profile) - 2e-3) return false;
+    const extent = ([0, 1] as const).map((axis) => {
+      const values = profile.map((p) => p[axis]);
+      const low = Math.min(...values);
+      const step = (Math.max(...values) - low) / COVER_SAMPLES;
+      return Array.from(
+        { length: COVER_SAMPLES },
+        (_, i) => low + (i + 0.5) * step,
+      );
+    }) as [number[], number[]];
+    const out = isFront ? scale(y, -1) : y;
+    return extent[1].some((v) =>
+      extent[0].some((u) => {
+        const p: Point = [u, v];
+        if (!inRing(p, profile) || taken.some((t) => inRing(p, t)))
+          return false;
+        const [px, py, z] = holePoint(frame, p, faceDepth(frame, isFront, p));
+        // Looked at from a little to each side, in case the hole's face is not quite the wall's.
+        const beyond = (axis: Point) => {
+          const at = add([px, py], scale(axis, COVER_MARGIN));
+          return markBeyondBoundary(context, at, axis, z, at, undefined, at);
+        };
+        return (
+          beyond(out) !== undefined && beyond(scale(out, -1)) === undefined
+        );
+      }),
+    );
+  };
+  return across(front, true) || (back !== undefined && across(back, false));
+}
+
 /** Adds a hole's profiles to the planes of the faces it is cut through. */
 function addHole(
   gathered: Gathered,
   frame: PlaneHole["frame"],
   metadata: Pick<PlaneHole, "feature" | "kind" | "head" | "wall">,
-): void {
-  for (const { points, along } of holeFaces(frame)) {
+): HoleCut {
+  const cut: HoleCut = { front: [], back: [] };
+  const origin: Point = [frame.origin[0], frame.origin[1]];
+  for (const { points, along, front } of holeFaces(frame)) {
     const a: Point = [points[0]?.[0] ?? 0, points[0]?.[1] ?? 0];
     const found = gathered.planes.of(a, [a[0] + along[0], a[1] + along[1]]);
     if (found === undefined) continue;
@@ -1373,8 +1425,18 @@ function addHole(
       frame,
       ring: points.map((p): Point => [uOf(found.plane, [p[0], p[1]]), p[2]]),
       facing: found.facing,
+      take: (triangles) => {
+        const local = ([u, z]: Point): Point => [
+          dot(sub(onPlane(found.plane, u), origin), frame.x),
+          z - frame.origin[2],
+        ];
+        cut[front ? "front" : "back"].push(
+          ...triangles.map((t) => t.map(local)),
+        );
+      },
     });
   }
+  return cut;
 }
 
 /**
@@ -1641,6 +1703,7 @@ function writePlane(
           : []
         : [{ ...f, maker: massMaker(mass) }];
     });
+    const cuts = plane.holes.filter((h) => inRing(face.sample, h.ring));
     // A face of masonry stands for the side of the earth that lies in it.
     const first =
       holding.find(
@@ -1653,14 +1716,10 @@ function writePlane(
       ) ??
       holding[0];
     if (first === undefined) continue;
+    for (const { facing, take } of cuts)
+      if (holding.some((f) => f.facing === facing)) take(face.triangles);
     if (holding.some((f) => f.facing !== first.facing)) continue;
-    if (
-      plane.holes.some(
-        (h) => h.facing === first.facing && inRing(face.sample, h.ring),
-      )
-    ) {
-      continue;
-    }
+    if (cuts.some((h) => h.facing === first.facing)) continue;
     const normal: Point = [l[0] * first.facing, l[1] * first.facing];
     const to3 = (p: Point): Vec3 => {
       const q = onPlane(plane, p[0]);
@@ -1779,7 +1838,7 @@ function vaultOutline(context: Context, space: PlanSpace): Edge[] {
 function writeLevel(context: Context, shell: Shell, level: Level): void {
   const { z } = level;
   const rings = [...level.up, ...level.down].map((f) => f.ring);
-  rings.push(...level.open);
+  rings.push(...level.open, ...level.through);
   const { plan } = context.bodies;
   const masses = plan.masses.filter(
     (m) => m.bottom <= z + 1e-6 && z <= m.top + 1e-6,
@@ -1868,6 +1927,7 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
     const down = cap(level.down, 1);
     if ((up === undefined) === (down === undefined)) continue;
     if (up !== undefined && level.open.some((r) => inRing(p, r))) continue;
+    if (level.through.some((r) => inRing(p, r))) continue;
     let side: Side;
     let maker: Maker;
     if (up !== undefined) {
@@ -2143,7 +2203,7 @@ function makeReveals(context: Context, shell: Shell, frame: HoleFrame): void {
     }
   };
   const { front, depth } = frame;
-  const [near, far] = revealsOf(frame);
+  const [near, far] = liningsOf(frame);
   if (!frame.through) {
     lining(near, frame.frontMark);
     const indices = triangulate(front);
