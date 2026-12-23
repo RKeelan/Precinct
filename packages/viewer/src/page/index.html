@@ -13,59 +13,77 @@
     <header class="bar">
       <span class="brand">Precinct</span>
       <form id="controls" hidden>
-        <label class="field" id="file-field" hidden>
-          <span class="caption">Precinct</span>
-          <select id="file-select"></select>
-        </label>
-        <label class="field">
-          <span class="caption">Scene</span>
-          <select id="scene-select"></select>
-        </label>
-        <label class="field">
-          <span class="caption">Saved view</span>
-          <select id="camera-select" disabled></select>
-        </label>
-        <fieldset class="segmented" id="view-select">
-          <legend class="caption">View</legend>
-          <div class="segments">
-            <label>
-              <input type="radio" name="view" value="three-quarters" checked />
-              <span>Three-quarters</span>
-            </label>
-            <label>
-              <input type="radio" name="view" value="floor-plan" />
-              <span>Floor plan</span>
-            </label>
-            <label>
-              <input type="radio" name="view" value="whole" />
-              <span>Whole</span>
-            </label>
-            <label>
-              <input type="radio" name="view" value="walk" />
-              <span>Walk</span>
-            </label>
-            <label>
-              <input type="radio" name="view" value="free" />
-              <span>Free</span>
-            </label>
-          </div>
-        </fieldset>
-        <label class="field">
-          <span class="caption">Building</span>
-          <select id="subject-select"></select>
-        </label>
-        <label class="field" id="level-field">
-          <span class="caption">Level</span>
-          <select id="level-select"></select>
-        </label>
-        <div class="field" id="cut-field">
-          <label class="caption" for="cut-range">Cut height</label>
-          <div class="cut-control">
-            <input id="cut-range" type="range" min="0.05" step="0.05" />
-            <output id="cut-value" for="cut-range"></output>
-          </div>
+        <div class="field" id="file-field" hidden>
+          <select
+            id="file-select"
+            aria-label="Precinct"
+            title="Precinct"
+          ></select>
         </div>
-        <button id="reset-view" type="button">Reset view</button>
+        <div class="field" id="subject-field">
+          <select
+            id="subject-select"
+            aria-label="Building"
+            title="Building"
+          ></select>
+        </div>
+        <fieldset id="view-select" aria-label="View" title="View">
+          <label>
+            <input type="radio" name="view" value="whole" checked />
+            <span>Whole</span>
+          </label>
+          <label title="Three-quarters">
+            <input
+              type="radio"
+              name="view"
+              value="three-quarters"
+              aria-label="3/4, three-quarters"
+            />
+            <span>3/4</span>
+          </label>
+          <label>
+            <input type="radio" name="view" value="floor-plan" />
+            <span>Floor plan</span>
+          </label>
+          <label>
+            <input type="radio" name="view" value="walk" />
+            <span>Walk</span>
+          </label>
+        </fieldset>
+        <div class="field" id="level-field" hidden>
+          <select id="level-select" aria-label="Level" title="Level"></select>
+        </div>
+        <div id="cut-field" title="Cut height" hidden>
+          <label class="caption" for="cut-range">Cut</label>
+          <input
+            id="cut-range"
+            type="range"
+            min="0.05"
+            step="0.05"
+            aria-label="Cut height"
+          />
+          <output id="cut-value" for="cut-range"></output>
+        </div>
+        <button
+          id="more-button"
+          type="button"
+          title="More controls"
+          popovertarget="more"
+          aria-expanded="false"
+        >
+          More
+        </button>
+        <div id="more" popover>
+          <label class="menu" id="scene-field" hidden>
+            <span class="caption">Scene</span>
+            <select id="scene-select"></select>
+          </label>
+          <label class="menu" id="camera-field" hidden>
+            <span class="caption">Saved view</span>
+            <select id="camera-select"></select>
+          </label>
+          <button id="reset-view" type="button">Reset view</button>
+        </div>
       </form>
     </header>
     <div id="stage">

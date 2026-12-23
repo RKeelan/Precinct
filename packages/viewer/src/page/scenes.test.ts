@@ -90,11 +90,11 @@ describe("takeUp", () => {
     );
   });
 
-  test("takes up a whole view of its subject", () => {
+  test("takes up a whole view of its subject in parallel projection", () => {
     expect(
       takeUp({ ...named, view: "whole", of: null, facing: 60, pitch: -20 }),
     ).toEqual({
-      choice: { view: "whole", subject: null, level: null, cut: null },
+      choice: { view: "parallel", subject: null, level: null, cut: null },
       aim: { facing: 60, pitch: -20 },
     });
   });
