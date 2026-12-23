@@ -8,16 +8,21 @@ import type { HideableEdge, Level, Subject } from "../report.ts";
 import type { Region } from "./clip.ts";
 
 /**
- * A view the page draws. `whole` looks at the subject from outside in perspective. A saved `whole`
- * camera is drawn as `parallel`, the same view in parallel projection, and a saved `free` camera as
- * `free`, in perspective from any side.
+ * A view the page draws. `free` looks at the subject from any side in perspective. A scene's `free`
+ * camera is drawn as `saved-free`, and its `whole` camera as `saved-whole`, in parallel projection
+ * from above.
  */
 export type View =
-  "whole" | "parallel" | "free" | "three-quarters" | "floor-plan" | "walk";
+  | "free"
+  | "saved-whole"
+  | "saved-free"
+  | "three-quarters"
+  | "floor-plan"
+  | "walk";
 
-/** The view whose button stands for a view: Whole, for each view from outside. */
+/** The view whose button stands for a view: Free, for each view from outside. */
 export function buttonOf(view: View): View {
-  return view === "parallel" || view === "free" ? "whole" : view;
+  return view === "saved-whole" || view === "saved-free" ? "free" : view;
 }
 
 /** How a view is set up: the view, its subject, and the level and height of its cut. */

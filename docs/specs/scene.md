@@ -137,7 +137,7 @@ A figure stands for a person. It is drawn as an upright, semi-transparent shade 
 
 ## Cameras
 
-A saved camera is one of the viewer's four views with what that view needs, or a free camera, which the viewer shows under Whole. Cameras are in `cameras`.
+A saved camera is one of the viewer's views with what that view needs. The viewer shows `whole` and `free` cameras under Free. Cameras are in `cameras`.
 
 - `view` (required): `eye`, `floor-plan`, `three-quarters`, `whole` or `free`.
 
@@ -229,7 +229,7 @@ In a floor plan or cut three-quarters view, each drawn floor below ground define
 
 ### Whole
 
-A `whole` camera looks at a building, or the precinct, from outside. It is in parallel projection, where the viewer's own Whole view is in perspective.
+A `whole` camera looks at a building, or the precinct, from outside. It is in parallel projection, where the viewer's own Free view is in perspective.
 
 - `of`: a building. See [Subjects](#subjects).
 - `facing`: the direction the camera looks in plan. The default is 45.

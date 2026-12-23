@@ -39,7 +39,7 @@ describe("takeUp", () => {
       fov: 60,
     });
     expect(taken).toEqual({
-      choice: { view: "free", subject: null, level: null, cut: null },
+      choice: { view: "saved-free", subject: null, level: null, cut: null },
       free: { position: [0, 0, 5], target: [3, 0, 1], fov: 60 },
     });
   });
@@ -94,7 +94,7 @@ describe("takeUp", () => {
     expect(
       takeUp({ ...named, view: "whole", of: null, facing: 60, pitch: -20 }),
     ).toEqual({
-      choice: { view: "parallel", subject: null, level: null, cut: null },
+      choice: { view: "saved-whole", subject: null, level: null, cut: null },
       aim: { facing: 60, pitch: -20 },
     });
   });

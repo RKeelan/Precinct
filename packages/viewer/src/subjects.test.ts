@@ -420,9 +420,9 @@ for (const path of fixtures) {
       }
       for (const view of [
         "walk",
-        "whole",
-        "parallel",
         "free",
+        "saved-whole",
+        "saved-free",
         "three-quarters",
       ] as const) {
         expect(
@@ -624,7 +624,7 @@ for (const path of fixtures) {
     expect(quarters("cut-high")).toBeUndefined();
     expect(quarters("cut-above")).toBe(quarters(null));
     expect(
-      cutsOf({ ...choice, view: "whole" }, subject)("cut-above"),
+      cutsOf({ ...choice, view: "free" }, subject)("cut-above"),
     ).toBeUndefined();
     for (const level of subject.levels) {
       for (const view of ["floor-plan", "three-quarters"] as const) {
