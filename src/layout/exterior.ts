@@ -258,6 +258,20 @@ const leastArea = 1e-7;
 
 /** Leaves out the triangles so thin that nobody can see them and that rounding can turn over. */
 function withoutSlivers(mesh: MeshData, indices: number[]): number[] {
+  return trianglesWhere(mesh, indices, (_, thin) => !thin);
+}
+
+/** Leaves out the triangles so thin that rounding has turned them over, or left them no area. */
+function withoutTurned(mesh: MeshData, indices: number[]): number[] {
+  return trianglesWhere(mesh, indices, (upright, thin) => upright || !thin);
+}
+
+/** The triangles to keep, by whether they face as their normal does and whether they are slivers. */
+function trianglesWhere(
+  mesh: MeshData,
+  indices: number[],
+  keep: (upright: boolean, thin: boolean) => boolean,
+): number[] {
   const kept: number[] = [];
   for (let i = 0; i < indices.length; i += 3) {
     const ids = indices.slice(i, i + 3);
@@ -269,7 +283,9 @@ function withoutSlivers(mesh: MeshData, indices: number[]): number[] {
     const longest = Math.max(
       ...[sub(b, a), sub(c, b), sub(a, c)].map((v) => Math.hypot(...v)),
     );
-    if (Math.hypot(...cross(sub(b, a), sub(c, a))) > 1e-4 * longest)
+    const across = cross(sub(b, a), sub(c, a));
+    const upright = dot(across, vertex(mesh.normals, ids[0] as number)) > 0;
+    if (keep(upright, Math.hypot(...across) <= 1e-4 * longest))
       kept.push(...ids);
   }
   return kept;
@@ -458,7 +474,10 @@ function compact(source: Model, layout: Layout, openAir: OpenAir): Model {
   );
   for (const { piece, indices, planar } of groups) {
     const data = source.buffers[piece.material] as MeshData;
-    const ids = planar ? planarIndices(data, indices) : indices;
+    const ids = planar
+      ? withoutTurned(data, planarIndices(data, indices))
+      : indices;
+    if (ids.length === 0) continue;
     // Aliases of the same material object share a draw call.
     const material =
       Object.keys(source.materials).find(

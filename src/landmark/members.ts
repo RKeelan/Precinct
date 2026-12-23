@@ -6,6 +6,7 @@ import {
   arrange,
   type Face,
   inRing,
+  isSliver,
   type Ring,
   ringSegments,
 } from "../layout/arrangement.ts";
@@ -20,7 +21,6 @@ import {
   absorbSlivers,
   areaOf,
   footOn,
-  isSliver,
   offRing,
   type Polygon,
   polygonsOf,

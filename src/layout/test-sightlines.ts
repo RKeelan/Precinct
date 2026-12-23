@@ -27,7 +27,7 @@ import {
   facetedRoofs,
 } from "./context.ts";
 import type { Point } from "../model/vector.ts";
-import { type Lod, outlinePoints } from "./facet.ts";
+import { type Detail, type Lod, outlinePoints } from "./facet.ts";
 import { planShafts } from "./floors.ts";
 import { type HoleFrame, holeFrame, simplifiedArch } from "./holes.ts";
 import { makePlacements } from "./placements.ts";
@@ -92,7 +92,9 @@ function openHoles(
               p.frame.origin,
               turn(p.frame.rotation),
               // The middle-distance drawing has two chords for an arched head.
-              context.lod === "full" ? p.profile : simplifiedArch(p.profile),
+              context.lod.level === "full"
+                ? p.profile
+                : simplifiedArch(p.profile),
               [-p.thickness / 2, p.thickness / 2],
               p.springing,
             ),
@@ -104,7 +106,7 @@ function openHoles(
       if (!cut.through || cut.backMark === "outside")
         return [hole(cut.origin, cut.x, cut.front, [0, cut.depth])];
       // The recess in front of a filling. The reduced drawing keeps the wall whole.
-      return context.lod === "full"
+      return context.lod.level === "full"
         ? [hole(cut.origin, cut.x, cut.front, [0, cut.inset])]
         : [];
     }),
@@ -128,7 +130,7 @@ function openHoles(
 
 /** The regions of the plot that the drawing should show, told from the building alone. */
 function regionsOf(building: BuildingModel, lod: Lod) {
-  const context = contextOf(building, lod);
+  const context = contextOf(building, lod, true);
   const frames = context.placed.map((placed) => holeFrame(context, placed));
   const placements = makePlacements(context, frames, planShafts(context));
   const { plan } = context.bodies;
@@ -144,7 +146,11 @@ function regionsOf(building: BuildingModel, lod: Lod) {
       (
         facets.find((facet) => holds(facet.outline, facet.box, p)) ?? surface
       ).heightAt(p);
-    return { ...surface, ring: outlinePoints(surface.outline, lod), heightAt };
+    return {
+      ...surface,
+      ring: outlinePoints(surface.outline, context.lod),
+      heightAt,
+    };
   });
   /** The heights of the roofs over a point. */
   const roofsOver = (x: number, y: number) =>
@@ -453,7 +459,7 @@ export function sightlineProblems(
     }
   };
   for (const room of rooms) {
-    const points = standpoints(room, lod, vaults.get(room.id)).filter(
+    const points = standpoints(room, context.lod, vaults.get(room.id)).filter(
       (p) => classify(p) === room.id,
     );
     if (points.length === 0)
@@ -462,7 +468,7 @@ export function sightlineProblems(
       for (const direction of directions(Math.ceil(rays / points.length)))
         follow(room.id, from, direction);
     // Look up at whatever stands over the room's edges, from each side of them.
-    for (const point of beside(room, lod)) {
+    for (const point of beside(room, context.lod)) {
       const from = aboveWall(point);
       if (classify(from) !== room.id && classify(from) !== "air") continue;
       if (from !== point)
@@ -477,14 +483,15 @@ export function sightlineProblems(
     lookInto(room, points, rays);
   }
   // No sightline from outside reaches the air of an enclosed room.
-  for (const room of enclosed) lookInto(room, standpoints(room, lod), 24);
+  for (const room of enclosed)
+    lookInto(room, standpoints(room, context.lod), 24);
   return problems;
 }
 
 /** Points at eye level and higher, beneath any vault, spread over the room. */
 function standpoints(
   room: PlanSpace,
-  lod: Lod,
+  lod: Detail,
   highest = room.ceilingTop ?? Infinity,
 ): Vec3[] {
   const ring = outlinePoints(room.outline, lod);
@@ -506,7 +513,7 @@ function standpoints(
  * Points at eye level on both sides of the room's edges, near enough to be beneath their walls. They
  * keep off the middle of an edge, where the crown of a vault only touches the top of its bounds.
  */
-function beside(room: PlanSpace, lod: Lod): Vec3[] {
+function beside(room: PlanSpace, lod: Detail): Vec3[] {
   const ring = outlinePoints(room.outline, lod);
   return ring.flatMap((a, i) => {
     const b = ring[(i + 1) % ring.length] as (typeof ring)[number];

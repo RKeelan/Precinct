@@ -545,24 +545,41 @@ describe("a round tower", () => {
     );
   });
 
-  test("is refused where a curved plot meets its surroundings in two outlines", () => {
-    const curved = placementRecord(
-      ...drawn(roundTower, (file) => {
-        file.plot.outline = {
-          points: [
-            [0, 0],
-            [20, 0],
-            [20, 20, 10],
-            [0, 20],
-          ],
-        } as typeof file.plot.outline;
-      }),
-      request,
-    );
-    expect(curved.ok).toBe(false);
-    expect(JSON.stringify(curved)).toContain(
-      "mid drawing: the ground does not meet the plot's outline",
-    );
+  const curved = (bulge: number) =>
+    drawn(roundTower, (file) => {
+      file.plot.outline = {
+        points: [
+          [0, 0],
+          [20, 0],
+          [20, 20, bulge],
+          [0, 20],
+        ],
+      };
+    });
+
+  test("is accepted on a curved plot, which both drawings meet in one outline", () => {
+    const placed = placementRecord(...curved(10), request);
+    if (!placed.ok) throw new Error(JSON.stringify(placed.findings));
+    // The half circle has 24 sides, and the square has three.
+    expect(placed.record.plot).toHaveLength(27);
+    expect(placed.record.coverage[0]?.outer).toHaveLength(27);
+  });
+
+  test("is refused where the ground of a drawing does not meet the plot's outline", () => {
+    const [model, own] = curved(10);
+    // The ground of a plot whose side bulges out 5 cm less.
+    const [, short] = curved(9.95);
+    for (const level of ["near", "mid"] as const) {
+      const refused = placementRecord(
+        model,
+        { ...own, [level]: short[level] },
+        request,
+      );
+      expect(refused.ok).toBe(false);
+      expect(JSON.stringify(refused)).toContain(
+        `${level} drawing: the ground does not meet the plot's outline`,
+      );
+    }
   });
 
   test("is refused where a drawing's ground is not the coverage", () => {

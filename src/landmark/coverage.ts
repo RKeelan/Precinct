@@ -5,7 +5,16 @@ import { type Context, buildingFor } from "../layout/context.ts";
 import { stepOf } from "../layout/facet.ts";
 import type { Model, Vec3 } from "../look.ts";
 import type { Id } from "../model/types.ts";
-import { add, distance, type Point, scale } from "../model/vector.ts";
+import { TOLERANCE } from "../model/tolerance.ts";
+import {
+  add,
+  distance,
+  left,
+  normalise,
+  type Point,
+  scale,
+  sub,
+} from "../model/vector.ts";
 import { trianglesOf } from "./drawings.ts";
 import { areaOf, offRing, type Polygon, polygonsOf, show } from "./rings.ts";
 import {
@@ -95,8 +104,8 @@ function planArea(points: readonly Vec3[]): number {
 
 /**
  * Where the ground of a drawing differs from the coverage. A drawing at the reduced level of detail
- * divides curves more coarsely, so its ground may differ beside the model's own curves by the
- * height of the longer chords, but not along the plot's outline, where the receiver's surfaces meet it.
+ * divides the curves inside the plot more coarsely, so its ground may differ beside them by the height
+ * of the longer chords, but not along the plot's outline, where the receiver's surfaces meet it.
  */
 export function coverageFaults(
   context: Context,
@@ -153,6 +162,13 @@ export function coverageFaults(
         const b = ring[(i + 1) % ring.length] as Point;
         const middle = middleOf(a, b);
         if (offRing(middle, context.plot) > 1e-6) return;
+        // A wall that stands on the outline can leave a strip too narrow to draw, since a file gives
+        // its curves to the millimetre.
+        const within = add(
+          middle,
+          scale(left(normalise(sub(b, a))), TOLERANCE),
+        );
+        if (!liesOn(within, polygon, 0)) return;
         if (seam.some(([p, q]) => offRing(middle, [p, q]) <= 1e-4)) return;
         faults.push(
           `the ground does not meet the plot's outline near ${show(middle)}`,

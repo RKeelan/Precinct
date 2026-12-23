@@ -4,6 +4,7 @@ import {
   arrange,
   type Face,
   inRing,
+  isSliver,
   type Ring,
   ringArea,
   ringSegments,
@@ -18,23 +19,12 @@ export interface Polygon {
   holes: Ring[];
 }
 
-/** A cell narrower than this comes from outlines that agree only within the format's tolerance. */
-const SLIVER = 0.0012;
+/** The sine of the least turn that makes a point a corner, however near it is to the next one. */
+const BEND = 1e-3;
 
 /** The area of a polygon, less its holes. */
 export function areaOf({ outer, holes }: Polygon): number {
   return [outer, ...holes].reduce((sum, ring) => sum + ringArea(ring) / 2, 0);
-}
-
-/** Whether a cell is too narrow to be a region of its own. */
-export function isSliver(face: Face): boolean {
-  const perimeter = [face.outer, ...face.holes].reduce(
-    (sum, ring) =>
-      sum +
-      ring.reduce((length, p, i) => length + distance(p, next(ring, i)), 0),
-    0,
-  );
-  return (2 * areaOf(face)) / perimeter < SLIVER;
 }
 
 function next<T>(ring: readonly T[], i: number): T {
@@ -112,9 +102,13 @@ export function polygonsOf(groups: readonly (readonly Face[])[]): Polygon[][] {
     ];
     if (others.length > 0) return true;
     const along = sub(b, a);
+    const [to, onward] = [sub(p, a), sub(b, p)];
     return (
-      Math.abs(cross(along, sub(p, a))) > SNAP * Math.hypot(...along) ||
-      dot(sub(a, p), sub(b, p)) >= 0
+      Math.abs(cross(along, to)) > SNAP * Math.hypot(...along) ||
+      // Two corners can lie so close together that each is on the line past the other.
+      Math.abs(cross(to, onward)) >
+        BEND * Math.hypot(...to) * Math.hypot(...onward) ||
+      dot(to, onward) <= 0
     );
   };
   return boundaries.map((edges) =>

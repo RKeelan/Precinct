@@ -6,7 +6,13 @@ import {
   type Ring,
   ringSegments,
 } from "../layout/arrangement.ts";
-import { absorbSlivers, areaOf, polygonsOf, ringFault } from "./rings.ts";
+import {
+  absorbSlivers,
+  areaOf,
+  type Polygon,
+  polygonsOf,
+  ringFault,
+} from "./rings.ts";
 
 const box = (x: number, y: number, w: number, h: number): Ring => [
   [x, y],
@@ -43,6 +49,19 @@ describe("polygonsOf", () => {
       [0, 1],
     ]);
     expect(high?.[0]?.outer).toEqual(box(1, 1, 2, 1));
+  });
+
+  test("keeps both of two corners that are almost in one place", () => {
+    const ring: Ring = [
+      [0, 0],
+      [4, 0],
+      [4, 2],
+      [2, 3],
+      [2 - 2e-6, 3 + 0.5e-6],
+      [0, 3],
+    ];
+    const [polygons] = unions([ring]);
+    expect(areaOf(polygons?.[0] as Polygon)).toBeCloseTo(11, 4);
   });
 
   test("cuts out what the cells leave open, clockwise", () => {

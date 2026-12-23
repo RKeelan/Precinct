@@ -367,7 +367,7 @@ The builder makes the following parts of the shell, using the materials and wall
 - a flat ceiling at its `top`;
 - floor areas with the faces round them, and the riser on an open edge between two floors;
 - masses and podiums, with every space cut from them;
-- the ground, lowered, raised and cut as the plot's spaces and the buildings require;
+- the ground, lowered, raised and cut as the plot's spaces and the buildings require, and left out where a strip of it is nowhere more than about 2 mm wide, as between a wall and the edge of the plot that it follows;
 - the earth: its sides and its bottom;
 - the cuts for shafts and for an oculus;
 - at the reduced level of detail, the caps described under [Levels of detail](#levels-of-detail).
@@ -937,7 +937,7 @@ A look appends each face to `context.inside` or `context.outside`. A kind whose 
 
 ## Levels of detail
 
-`context.lod` is `full` or `reduced`. The builder lays the building out the same way at both. At `reduced` it turns curves into fewer segments, so the points in a placement differ, and the placement is otherwise the same.
+`context.lod` is `full` or `reduced`. The builder lays the building out the same way at both. At `reduced` it turns curves into fewer segments, except along the plot's edge in an [exterior drawing](#exterior-drawings), so the points in a placement differ, and the placement is otherwise the same.
 
 At `reduced`, a kind:
 
@@ -968,6 +968,15 @@ A look makes these undersides at both levels. In an exterior drawing, a roof fac
 Where a roof, a floor or a cap lies on the face of a wall or a mass, and faces the same way, both drawings leave out that part of the wall or mass. The two would flicker if both were drawn.
 
 In the [podium temple](../../examples/podium-temple.building.json), the outdoor stair passes through an altar terrace to a colonnaded porch. In the [priory](../../examples/priory.building.json), the gate passage and the four cloister walks retain their paving, ceilings and walls at both distances. The shell cuts each arcade bay through the wall and lines the opening. The look supplies its supports and can add mouldings. At middle distance the shell uses two chords for an arched head.
+
+What surrounds a plot meets both drawings along one line, so the middle-distance model divides a curved side of the plot into the same segments as the near model. It decides this for each 22.5° of a circle, which is one segment at `reduced` and three at `full`. The segments start at fixed angles, so where only part of a curve is divided finely, the two parts meet at a shared point. These curves are divided finely:
+
+- the plot's outline, and the faces, lying beyond it, of the walls that stand on it;
+- a curve that shares any part of those 22.5° with one that is divided finely, such as the face of a wall or a mass along the edge, or that lies within it by less than the depth of the segments at `full`, which is about 2 mm for each metre of its radius;
+- a curve whose single segment would cross one that is divided finely, such as that of a wall just inside the edge;
+- the other face of a wall with a face that is divided finely, so that the wall keeps its thickness.
+
+Every other curve has the segments of `reduced`, including the far side of a mass that stands on the edge.
 
 Openings into enclosed rooms must be straight, filled and outward-facing. The same rule applies to an opening into a closed loft, which gets the same backing at full detail and the same continuous wall at middle distance. An opening between two outdoor places can be unfilled, or have a filling that is opaque at middle distance, but not glass. Shafts must be internal and filled. Roofs must have no overhangs, dormers, walkable surfaces or oculi. The two drawings include the above-ground plot surfaces. They omit the block of earth below the plot. Their wall subdivisions can differ because adjacent coplanar faces can share a single panel.
 

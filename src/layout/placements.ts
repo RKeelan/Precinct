@@ -393,7 +393,7 @@ function arcadePlacements(context: Context): Placement[] {
         bay.crown - sill,
         bay.crown - springing,
         0,
-        context.lod,
+        context.lod.level,
       );
       const xs = shape.map((p) => p[0]);
       const zs = shape.map((p) => p[1]);
@@ -712,9 +712,11 @@ function fixturePlacement(
   if (placing.by === "path") {
     const frame = holderFrame(holder);
     const base = fixture.base ?? 0;
-    const path: Vec3[] = pathPoints(placing.path.edges, context.lod).map(
-      (p) => [p[0], p[1], base],
-    );
+    const path: Vec3[] = pathPoints(
+      holder.frame,
+      placing.path.edges,
+      context.lod,
+    ).map((p) => [p[0], p[1], base]);
     const plotStart = pointOut(holder.frame, [
       path[0]?.[0] ?? 0,
       path[0]?.[1] ?? 0,
@@ -762,7 +764,7 @@ function fixturePlacement(
       if (surface !== undefined) {
         const roof = holderFor(context, surface.id).roofs.get(surface.id);
         if (roof !== undefined) {
-          const sides = context.lod === "full" ? 16 : 6;
+          const sides = context.lod.level === "full" ? 16 : 6;
           const footprint: Vec2[] = round
             ? Array.from({ length: sides }, (_, i) =>
                 scale(polar((2 * Math.PI * i) / sides), width / 2),
@@ -942,7 +944,7 @@ function stairPlacement(
     };
   }
   const flight = stair as Extract<typeof stair, { centreline: unknown }>;
-  const points = pathPoints(flight.centreline.edges, context.lod);
+  const points = pathPoints(holder.frame, flight.centreline.edges, context.lod);
   const [from, to] = [flight.serves[0] ?? 0, flight.serves[1] ?? 0];
   const lengths = [0];
   for (let i = 1; i < points.length; i++) {
@@ -2106,9 +2108,11 @@ function stairEnds(context: Context, z: number): [Point, Point][] {
   for (const holder of allHolders(context.model)) {
     for (const stair of holder.stairs.values()) {
       if (!("centreline" in stair)) continue;
-      const points = pathPoints(stair.centreline.edges, context.lod).map((p) =>
-        pointOut(holder.frame, p),
-      );
+      const points = pathPoints(
+        holder.frame,
+        stair.centreline.edges,
+        context.lod,
+      ).map((p) => pointOut(holder.frame, p));
       const heights = stair.serves.map((h) => heightOut(holder.frame, h));
       const at = (p: Point, q: Point) => {
         const dir = normalise(sub(q, p));

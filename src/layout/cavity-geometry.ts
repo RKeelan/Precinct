@@ -4,7 +4,7 @@ import { boxesMeet, type Box } from "../walls/box.ts";
 import type { Plan, PlanSpace } from "../walls/plan.ts";
 import { planeHeight } from "../walls/roofs.ts";
 import type { Ring } from "./arrangement.ts";
-import { type Lod, outlinePoints } from "./facet.ts";
+import { type Detail, type Lod, outlinePoints } from "./facet.ts";
 import { clipFace } from "./roof-geometry.ts";
 
 /** Whether a roof-bounded cavity needs the same tessellation as the roof mesh. */
@@ -41,7 +41,7 @@ export function cavityRoofRings(
   plan: Plan,
   box: Box,
   z: number,
-  lod: Lod,
+  lod: Lod | Detail,
   space?: PlanSpace,
 ): Ring[] {
   const spaces = space === undefined ? plan.spaces : [space];

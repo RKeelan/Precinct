@@ -215,7 +215,7 @@ function curvedFacet(
   const forward =
     cross(sub(a, edge.centre), sub(b, edge.centre)) * edge.sweep >= 0;
   const at = distanceAlong(edge, middle);
-  const points = edgePoints(edge, lod);
+  const points = edgePoints(edge, lod, side);
   let start = 0;
   for (let i = 1; i < points.length; i++) {
     const end =

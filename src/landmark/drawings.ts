@@ -3,13 +3,13 @@
 import {
   arrange,
   inRing,
+  isSliver,
   type Ring,
   ringSegments,
 } from "../layout/arrangement.ts";
 import { facetPlane } from "../layout/roof-geometry.ts";
 import type { ExteriorPair, Model, Piece, Vec3 } from "../look.ts";
 import type { Point } from "../model/vector.ts";
-import { isSliver } from "./rings.ts";
 
 export function trianglesOf(
   drawing: Model,

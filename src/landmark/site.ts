@@ -26,8 +26,9 @@ import { type Mapping, type Owner, Shell } from "../layout/shell.ts";
 import type { Side, Vec3 } from "../look.ts";
 import type { Edge } from "../model/edges.ts";
 import { baseKind } from "../model/holders.ts";
-import { TOLERANCE } from "../model/tolerance.ts";
+import { coincide, TOLERANCE } from "../model/tolerance.ts";
 import type { BuildingModel, Id } from "../model/types.ts";
+import type { Point } from "../model/vector.ts";
 import type { CoverageLayer } from "./types.ts";
 
 /** Notes something the request must state, or states wrongly, at a JSON Pointer in it. */
@@ -165,7 +166,23 @@ function partsOf(context: Context): Part[] {
         floor,
       });
   }
-  return parts;
+  return weld(parts);
+}
+
+/**
+ * The parts with one point for the corners that coincide, so that members share it exactly. Two
+ * walls that meet almost in line work out the corner between them a little apart.
+ */
+function weld(parts: Part[]): Part[] {
+  const corners: Point[] = [];
+  return parts.map((part) => {
+    const ring = part.ring.map((p) => {
+      const known = corners.find((q) => coincide(p, q));
+      if (known === undefined) corners.push(p);
+      return known ?? p;
+    });
+    return { ...part, ring: ring.filter((p, i) => p !== ring.at(i - 1)) };
+  });
 }
 
 /**

@@ -861,14 +861,14 @@ describe("precinct build --landmark", () => {
   test("says that no request settles a rule the building breaks", async () => {
     const { building, files, lines, again } = await exportTank();
     const file = await Bun.file(building).json();
-    // The far side of the plot is curved.
-    file.plot.outline = {
-      points: [
-        [0, 0],
-        [12, 0],
-        [12, 12, 2],
-        [0, 12],
-      ],
+    // A pillar of the plot is no part of the record, and rises more than 50 m above the rest of it.
+    file.plot.masses = {
+      pillar: {
+        outline: { rect: [0.5, 10.5, 1, 1] },
+        bottom: 0,
+        top: 60,
+        construction: "masonry.brick",
+      },
     };
     writeFileSync(building, JSON.stringify(file));
     lines.length = 0;
