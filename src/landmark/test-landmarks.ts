@@ -1,7 +1,7 @@
 /** Building files for the landmark tests, each with one of the shapes the placement record handles. */
 
 import type { BuildingFile, Outline, Space } from "../format/building.ts";
-import type { ExteriorPair, Look } from "../look.ts";
+import type { ExteriorPair } from "../look.ts";
 import { parseBuilding } from "../format/parse.ts";
 import { buildExteriors } from "../layout/exterior.ts";
 import plain from "../looks/plain/index.ts";
@@ -489,16 +489,10 @@ export function modelOf(
   return result.building;
 }
 
-/** The plain look, with water that the reduced exterior allows. */
-const look: Look = {
-  ...plain,
-  materials: { ...plain.materials, water: { colour: [0.2, 0.3, 0.4] } },
-};
-
 export function drawn(
   file: BuildingFile,
   change?: (file: BuildingFile) => void,
 ): [BuildingModel, ExteriorPair] {
   const model = modelOf(file, change);
-  return [model, buildExteriors(model, look)];
+  return [model, buildExteriors(model, plain)];
 }
