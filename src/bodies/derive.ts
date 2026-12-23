@@ -13,7 +13,7 @@ import { holderById } from "../model/queries.ts";
 import { inset, lengthsOf, thicknessIn } from "./interiors.ts";
 import type { Report } from "../walls/report.ts";
 import type { Walls } from "../walls/types.ts";
-import { arcadeBays, type Spanless } from "./arcades.ts";
+import { arcadeBays, type Spanless, type TooTall } from "./arcades.ts";
 import { checkEntrances } from "./entrance-checks.ts";
 import { clearInterior, lengthsBySpace } from "./interiors.ts";
 import { bodiesOf, joinBodies } from "./junctions.ts";
@@ -25,7 +25,7 @@ import { allHolders } from "../model/queries.ts";
 import { roofCuts } from "./roof-abutments.ts";
 import { checkInteriorsClear, checkSpaceOverlaps } from "./space-checks.ts";
 import type { Bodies } from "./types.ts";
-import { checkBodyOverlaps, checkSpans } from "./wall-checks.ts";
+import { checkBodyOverlaps, checkHeads, checkSpans } from "./wall-checks.ts";
 
 export interface BodiesResult {
   walls: Walls;
@@ -57,7 +57,7 @@ export function deriveBodies(
     seen.add(key);
     findings.push({ category: "consistency", message, feature, path });
   };
-  const { layout, spanless } = layoutOf(model, walls, report);
+  const { layout, spanless, tooTall } = layoutOf(model, walls, report);
   const { bodies, arcades } = layout;
   const fills = layout.fills.map(({ box: _, ...fill }) => fill);
   const interiors = [...layout.interiors.values()];
@@ -67,6 +67,7 @@ export function deriveBodies(
   checkInteriorsClear(layout);
   checkBodyOverlaps(layout);
   checkSpans(layout, spanless);
+  checkHeads(layout, tooTall);
   const placed = all("opening") ? placeAll(layout) : [];
   const surfaces = new Map(
     layout.plan.roofs.map((surface) => [surface.id, surface]),
@@ -102,13 +103,13 @@ export function deriveBodies(
 /**
  * The bodies of a model's walls, the fills of their junctions, the clear interiors of its spaces
  * and the bays of its arcades, as the checks and the builder work from them, with the bays whose
- * openings have no span.
+ * openings have no span and the arcades whose heads are too tall for them.
  */
 export function layoutOf(
   model: BuildingModel,
   walls: Walls,
   report: Report,
-): { layout: Layout; spanless: Spanless[] } {
+): { layout: Layout; spanless: Spanless[]; tooTall: TooTall[] } {
   const authored = planOf(model);
   const lengths = lengthsBySpace(walls);
   const podiums = authored.spaces.flatMap((space) => {
@@ -147,7 +148,12 @@ export function layoutOf(
   const interiors = plan.spaces.map((space) =>
     clearInterior(plan, walls, space, lengths.get(space.id)),
   );
-  const { arcades, spanless } = arcadeBays(plan, walls, bodies, slices);
+  const { arcades, spanless, tooTall } = arcadeBays(
+    plan,
+    walls,
+    bodies,
+    slices,
+  );
   const layout: Layout = {
     model,
     plan,
@@ -160,7 +166,7 @@ export function layoutOf(
     slices,
     report,
   };
-  return { layout, spanless };
+  return { layout, spanless, tooTall };
 }
 
 /**

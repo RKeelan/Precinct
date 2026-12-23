@@ -13,7 +13,7 @@ import { heightAt, highest, lowest } from "../walls/profiles.ts";
 import { distanceAlong, overlap } from "../model/region.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
 import { type Edge, stationAt } from "../model/edges.ts";
-import { edgeToPlot } from "../model/frames.ts";
+import { edgeToPlot, heightOut } from "../model/frames.ts";
 import { holderById } from "../model/queries.ts";
 import type { BuildingModel, Holder, Id, Wing } from "../model/types.ts";
 import {
@@ -532,6 +532,23 @@ function enclosedSpaces(context: Context): Set<Id> {
     if (space.roofed && find(space.id) !== find(air)) enclosed.add(space.id);
   }
   return enclosed;
+}
+
+/**
+ * The part of a space's clear interior that its ceiling covers. A vault keeps the plan that it has
+ * at its springing, so it stops at the face of a wall that ends beside it. A flat ceiling has the
+ * plan at its own height, and runs over such a wall.
+ */
+export function ceilingSlice(
+  context: Context,
+  { id, space, holder, ceilingTop }: PlanSpace,
+) {
+  const { ceiling } = space;
+  const z =
+    typeof ceiling === "object" && ceiling.vault
+      ? heightOut(holder.frame, ceiling.springing) + 1e-4
+      : (ceilingTop ?? Infinity) - 1e-4;
+  return sliceAt(context.bodies.interiors.get(id), z);
 }
 
 /**

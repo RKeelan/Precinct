@@ -21,7 +21,7 @@ import type {
 } from "../look.ts";
 import { newell } from "../mesh/vec3.ts";
 import * as vector3 from "../mesh/vec3.ts";
-import type { Body } from "../bodies/types.ts";
+import type { ArcadeEnd, Body } from "../bodies/types.ts";
 import { type Edge, type Segment, stationAt } from "../model/edges.ts";
 import { distanceAlong, distanceTo, overlap, within } from "../model/region.ts";
 import { heightAt, highest, lowest, type Profile } from "../walls/profiles.ts";
@@ -58,6 +58,7 @@ import {
 } from "./wall-faces.ts";
 import { sourceBoundary, triangleSeams } from "./wall-perimeter.ts";
 import {
+  ceilingSlice,
   areasIn,
   buildingFor,
   beyondVertical,
@@ -88,6 +89,7 @@ import {
 import type { Mapping, Owner, Shell } from "./shell.ts";
 import { constructionAt } from "../walls/construction.ts";
 import { unsupportedUnderside } from "../walls/slabs.ts";
+import { arcadeName } from "../bodies/arcades.ts";
 import { sliceAt, topOf } from "../bodies/layout.ts";
 import { topAt } from "../bodies/interiors.ts";
 import { cutsMass, type PlanMass, type PlanSpace } from "../walls/plan.ts";
@@ -1142,13 +1144,12 @@ function addArcades(
   placements: ArcadePlacement[],
 ) {
   const byName = new Map(placements.map((p) => [p.feature, p]));
-  const rows = new Map(context.bodies.arcades.map((row) => [row.name, row]));
   const standings = new Map(
     context.bodies.walls.stretches
       .flatMap((s) => s.bands)
       .map((b) => b.stands)
       .filter((s) => s.is === "arcade")
-      .map((s) => [s.name, s]),
+      .map((s) => [arcadeName(s), s]),
   );
   for (const row of context.bodies.arcades) {
     const space = context.bodies.plan.spaceById.get(row.space);
@@ -1158,39 +1159,10 @@ function addArcades(
     const { arcade } = stands;
     const x = stationAt(edge, 0).tangent,
       y = left(x);
-    // At a square return both outer faces must be cut to the outside corner.
-    // The outgoing edge owns the common square of soffit and sill.
-    const corner = (step: number) => {
-      if (!("diameter" in arcade.support)) return false;
-      const n = (row.edge + step + space.outline.length) % space.outline.length;
-      const next = space.outline[n];
-      if (
-        next?.shape !== "segment" ||
-        Math.abs(dot(x, stationAt(next, 0).tangent)) > 1e-6
-      )
-        return false;
-      const other = rows.get(`${row.space}:${n}`);
-      if (!other || !(step < 0 ? other.freeEnd : other.freeStart)) return false;
-      const neighbour = standings.get(other.name);
-      if (
-        !neighbour ||
-        !("diameter" in neighbour.arcade.support) ||
-        neighbour.arcade.support.diameter !== arcade.support.diameter
-      )
-        return false;
-      const a = byName.get(row.bays[0]?.name ?? "");
-      const b = byName.get(other.bays[0]?.name ?? "");
-      return (
-        a &&
-        b &&
-        a.thickness === b.thickness &&
-        a.springing === b.springing &&
-        a.frame.origin[2] === b.frame.origin[2] &&
-        a.thickness === arcade.support.diameter
-      );
-    };
-    const start = row.freeStart && corner(-1);
-    const end = row.freeEnd && corner(1);
+    // At a square return both outer faces are cut to the outside corner. The arcade that starts
+    // there owns the common square of soffit and sill.
+    const beyond = ({ is }: ArcadeEnd, thickness: number) =>
+      is === "corner" ? thickness / 2 : is === "support" ? 0 : undefined;
     const construction = arcade.wall?.construction ?? "masonry";
     for (const [index, bay] of row.bays.entries()) {
       const placement = byName.get(bay.name);
@@ -1199,19 +1171,24 @@ function addArcades(
       const middle = (bay.from + bay.to) / 2;
       const before = row.bays[index - 1],
         after = row.bays[index + 1];
-      const projection = arcade.respond?.projection ?? 0;
+      const jamb = ({ is }: ArcadeEnd) =>
+        is === "wall" ? (arcade.respond?.projection ?? 0) : 0;
+      const past = {
+        start: beyond(row.start, thickness),
+        end: beyond(row.end, thickness),
+      };
       const lo =
         (before
           ? (before.to + bay.from) / 2
-          : start
-            ? -thickness / 2
-            : bay.from - projection) - middle;
+          : past.start === undefined
+            ? bay.from - jamb(row.start)
+            : -past.start) - middle;
       const hi =
         (after
           ? (bay.to + after.from) / 2
-          : end
-            ? edge.length + thickness / 2
-            : bay.to + projection) - middle;
+          : past.end === undefined
+            ? bay.to + jamb(row.end)
+            : edge.length + past.end) - middle;
       const profileTo = (hi: number): Ring => [
         [lo, 0],
         [hi, 0],
@@ -1241,13 +1218,48 @@ function addArcades(
         head: arcade.head,
         wall: row.name,
       });
+      // Where a support stands alone at the end, the end of the wall is cut away behind it.
+      for (const [end, step, last] of [
+        [row.start, -1, !before],
+        [row.end, 1, !after],
+      ] as const) {
+        if (!last || end.is !== "support") continue;
+        const inward = scale(x, -step);
+        const across = right(inward);
+        const face: Ring = [
+          [-thickness / 2, 0],
+          [thickness / 2, 0],
+          [thickness / 2, springing],
+          [-thickness / 2, springing],
+        ];
+        const { point } = stationAt(edge, step < 0 ? 0 : edge.length);
+        addHole(
+          gathered,
+          {
+            ...frame,
+            origin: [...point, stands.sill],
+            x: across,
+            y: inward,
+            front: face,
+            back: undefined,
+            filling: face,
+          },
+          {
+            feature: bay.name,
+            kind: arcade.kind,
+            head: "flat",
+            wall: row.name,
+          },
+        );
+      }
       // The next bay lines the shared square, so stop at its inside face.
-      const outline = end && !after ? profileTo(hi - thickness) : cut;
+      const outline =
+        row.end.is === "corner" && !after ? profileTo(hi - thickness) : cut;
       for (const [i, a] of outline.entries()) {
         const b = outline[(i + 1) % outline.length] as Point;
         if (
-          (i === 1 && (after || end)) ||
-          (i === outline.length - 1 && (before || start)) ||
+          (i === 1 && (after || row.end.hidden)) ||
+          (i === outline.length - 1 && (before || row.start.hidden)) ||
           distance(a, b) < 1e-9
         )
           continue;
@@ -1638,6 +1650,16 @@ function writeEarth(
   shell.triangles(owner(found.side), triangles, back, mappingFor(back));
 }
 
+/** The outline that a space's vault covers, or that of the space under any other ceiling. */
+function vaultOutline(context: Context, space: PlanSpace): Edge[] {
+  const { ceiling } = space.space;
+  const vaulted = typeof ceiling === "object" && ceiling.vault;
+  return (
+    (vaulted ? ceilingSlice(context, space)?.outline : undefined) ??
+    space.outline
+  );
+}
+
 /** Divides the tops and feet at one height and writes what shows. */
 function writeLevel(context: Context, shell: Shell, level: Level): void {
   const { z } = level;
@@ -1672,6 +1694,12 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
       )
         rings.push(outlinePoints(lower.outline, context.lod));
     }
+  }
+  // A foot over an open edge rests on the ceiling to one side and shows on the other.
+  if (level.down.length > 0) {
+    for (const space of plan.spaces)
+      if (Math.abs((space.ceilingTop ?? Infinity) - z) <= 1e-6)
+        rings.push(outlinePoints(vaultOutline(context, space), context.lod));
   }
   // At and below the ground, a foot divides at the plot's outline, where the earth gives way to the
   // open air.
@@ -1741,7 +1769,7 @@ function writeLevel(context: Context, shell: Shell, level: Level): void {
         (s) =>
           s.ceilingTop !== undefined &&
           Math.abs(s.ceilingTop - z) <= 1e-6 &&
-          holdsAt(context, s.outline, p),
+          holdsAt(context, vaultOutline(context, s), p),
       );
       if (resting) continue;
       const mark = markBeyondVertical(context, p, z, -1);

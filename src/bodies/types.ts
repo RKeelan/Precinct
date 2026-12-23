@@ -197,12 +197,34 @@ export interface ArcadeBays {
   /** The space that states the arcade, and its edge. */
   space: Id;
   edge: number;
-  /** Whether each end stands free, even if a wall and a support have the same width. */
-  freeStart: boolean;
-  freeEnd: boolean;
+  start: ArcadeEnd;
+  end: ArcadeEnd;
   /** The height the openings spring from, in the plot's z. */
   springing: number;
   bays: Bay[];
+}
+
+/**
+ * What stands at an end of an arcade, below the springing:
+ * - `wall`: a wall as high as the openings, whose face the end opening runs to.
+ * - `post`: a short length of the arcade's own wall, from the end line to the opening. A support
+ *   can stand round it.
+ * - `support`: a support alone, as on the lines between. The arcade's wall is cut away to its end.
+ * - `corner`: a support alone, at a square corner between two arcades. Both walls are cut away.
+ */
+export interface ArcadeEnd {
+  is: "wall" | "post" | "support" | "corner";
+  /** Whether a pier hides the side of the opening. */
+  hidden: boolean;
+  /** The support on the end line. Where arcades meet, only one of them has it. */
+  support?: EndSupport;
+}
+
+export interface EndSupport {
+  /** The support's `diameter`, or its `width` along the edge and `depth` across it. */
+  size: { diameter: number } | { width: number; depth: number };
+  base: number;
+  top: number;
 }
 
 /** One bay of an arcade, with the opening it holds. */

@@ -414,6 +414,40 @@ describe("the checks that need the bodies", () => {
     );
   });
 
+  test("an arcade's opening is too wide for a round head of its height", () => {
+    const arcaded = (count: number) =>
+      bodyFindings(
+        room({
+          spaces: {
+            room: {
+              level: "ground",
+              outline: { rect: [0, 0, 6, 4] },
+              ceiling: { kind: "flat", top: 3 },
+              edges: [
+                "stone",
+                "stone",
+                {
+                  arcade: {
+                    kind: "arcade",
+                    support: { kind: "pier", width: 0.5, depth: 0.5 },
+                    height: 2.5,
+                    pattern: [{ count }],
+                  },
+                },
+                "stone",
+              ],
+            },
+          },
+        }),
+      );
+    expect(arcaded(1)).toEqual([
+      expect.stringMatching(
+        /^\/buildings\/house\/spaces\/room\/edges\/2\/arcade: the head's rise of 2\.\d+ is greater than the arcade's height of 2\.5 \(room\)$/,
+      ),
+    ]);
+    expect(arcaded(2)).toEqual([]);
+  });
+
   test("an opening runs beyond the end of its edge", () => {
     expect(
       bodyFindings(

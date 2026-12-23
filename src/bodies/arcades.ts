@@ -4,19 +4,24 @@
  * Each bay's opening spans between the faces of the two things that bound it: a support on a
  * division line, a respond against the wall the edge ends at, or that wall's face. A wall's face is
  * where the arcade's centreline leaves the wall's body, each body running to the node as the
- * junction rule has it. Where no wall meets an end, a support stands on the end line.
+ * junction rule has it. `arcade-ends.ts` settles the ends that no such wall bounds.
  *
  * All the openings spring from the springing of the widest. Where the arcade states no rise, the
  * widest opening's head fixes it, as a hole's head does: half the span for a round head, and 0.866
  * of it for a pointed one.
  */
 
-import { stationAt } from "../model/edges.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
 import type { Arcade, Id } from "../model/types.ts";
-import { cross, dot, type Point, scale } from "../model/vector.ts";
+import { thicknessOf } from "../walls/extensions.ts";
 import type { Plan } from "../walls/plan.ts";
-import type { ArcadeStanding, Walls } from "../walls/types.ts";
+import type { ArcadeStanding, Band, Walls } from "../walls/types.ts";
+import {
+  type Bounds,
+  endBounds,
+  endOfArcade,
+  type Row,
+} from "./arcade-ends.ts";
 import type { NodeSlice } from "./junctions.ts";
 import type { ArcadeBays, Bay, Body } from "./types.ts";
 
@@ -27,39 +32,20 @@ export interface Spanless {
   edge: number;
 }
 
-/** How far a wall's body reaches along a centreline leaving a node in direction `ray`. */
-function reachAlong(tangent: Point, half: number, ray: Point): number {
-  if (dot(tangent, ray) < -1e-9) return 0;
-  const across = Math.abs(cross(tangent, ray));
-  return across < 1e-9 ? 0 : half / across;
+/** An arcade whose head takes a greater rise from its span than the arcade has height for. */
+export interface TooTall {
+  space: Id;
+  edge: number;
+  rise: number;
+  height: number;
 }
 
 /**
- * How far from a node the walls that meet an arcade's edge there reach along it, through the
- * heights of its openings, or `undefined` where no wall meets it.
+ * The name of the arcade that a stretch belongs to. An arcade can run along several stretches, each
+ * with a name of its own.
  */
-function wallFace(
-  slices: NodeSlice[],
-  bodies: Body[],
-  own: Set<number>,
-  ray: Point,
-  low: number,
-  high: number,
-): number | undefined {
-  let face: number | undefined;
-  for (const slice of slices) {
-    if (Math.min(slice.top, high) - Math.max(slice.base, low) <= TOLERANCE) {
-      continue;
-    }
-    for (const reach of slice.reaches) {
-      const body = bodies[reach.body] as Body;
-      if (own.has(body.stretch)) continue;
-      if (body.is !== "wall") continue;
-      const along = reachAlong(reach.faces.tangent, reach.faces.half, ray);
-      face = Math.max(face ?? 0, along);
-    }
-  }
-  return face;
+export function arcadeName({ source }: ArcadeStanding): string {
+  return `${source.space}:${source.edge}`;
 }
 
 /** The width a support takes along its edge. */
@@ -77,13 +63,13 @@ function riseOf(arcade: Arcade, span: number): number {
   return 0;
 }
 
-/** The bays of every arcade, and the bays whose openings have no span. */
+/** The bays of every arcade, with the bays that have no span and the arcades with too tall a head. */
 export function arcadeBays(
   plan: Plan,
   walls: Walls,
   bodies: Body[],
   slices: NodeSlice[],
-): { arcades: ArcadeBays[]; spanless: Spanless[] } {
+): { arcades: ArcadeBays[]; spanless: Spanless[]; tooTall: TooTall[] } {
   const found = new Map<
     string,
     { standing: ArcadeStanding; stretches: Set<number> }
@@ -91,8 +77,7 @@ export function arcadeBays(
   for (const body of bodies) {
     const band = walls.stretches[body.stretch]?.bands[body.band];
     if (band?.stands.is !== "arcade") continue;
-    const { source } = band.stands;
-    const key = `${source.space}:${source.edge}`;
+    const key = arcadeName(band.stands);
     const entry = found.get(key) ?? {
       standing: band.stands,
       stretches: new Set(),
@@ -106,54 +91,60 @@ export function arcadeBays(
     list.push(slice);
     byNode.set(slice.node, list);
   }
-  const arcades: ArcadeBays[] = [];
   const spanless: Spanless[] = [];
-  for (const [name, { standing, stretches }] of found) {
+  const tooTall: TooTall[] = [];
+  const rows = [...found.values()].flatMap(({ standing, stretches }) => {
     const { space: spaceId, edge: edgeNumber } = standing.source;
     const space = plan.spaceById.get(spaceId);
     const edge = space?.outline[edgeNumber];
-    if (space === undefined || edge === undefined) continue;
-    const { arcade } = standing;
-    const nodes = edgeNodes(walls, spaceId, edgeNumber, edge.length);
-    const high = standing.springing ?? standing.crown;
-    const faceAt = (node: number | undefined, ray: Point) =>
-      node === undefined
-        ? undefined
-        : wallFace(
-            byNode.get(node) ?? [],
-            bodies,
-            stretches,
-            ray,
-            standing.sill,
-            high,
-          );
-    const startFace = faceAt(nodes.start, stationAt(edge, 0).tangent);
-    const endFace = faceAt(
-      nodes.end,
-      scale(stationAt(edge, edge.length).tangent, -1),
+    if (space === undefined || edge === undefined) return [];
+    const [first] = stretches;
+    const band = walls.stretches[first as number]?.bands.find(
+      ({ stands }) =>
+        stands.is === "arcade" && arcadeName(stands) === arcadeName(standing),
     );
+    return [
+      {
+        name: arcadeName(standing),
+        standing,
+        arcade: standing.arcade,
+        space: spaceId,
+        edgeNumber,
+        edges: space.outline.length,
+        edge,
+        thickness: thicknessOf(band as Band),
+        sill: standing.sill,
+        high: standing.springing ?? standing.crown,
+        stretches,
+        nodes: edgeNodes(walls, spaceId, edgeNumber, edge.length),
+      },
+    ];
+  });
+  const bounds = endBounds(rows, byNode, bodies);
+  const sprung = rows.map((row, i) => {
+    const { name, standing, arcade } = row;
+    const { start, end } = bounds[i] as Bounds;
     const half = supportWidth(arcade) / 2;
-    const projection = arcade.respond?.projection ?? 0;
-    const bound = (face: number | undefined) =>
-      face === undefined ? half : face + projection;
     const lines = arcade.division.lines;
     const spans: { number: number; from: number; to: number }[] = [];
     for (let k = 1; k < lines.length; k++) {
       const a = lines[k - 1];
       const b = lines[k];
       if (a === undefined || b === undefined) continue;
-      const from = k === 1 ? a.at + bound(startFace) : a.at + half;
-      const to = k === lines.length - 1 ? b.at - bound(endFace) : b.at - half;
+      const from = a.at + (k === 1 ? start.bound : half);
+      const to = b.at - (k === lines.length - 1 ? end.bound : half);
       spans.push({ number: a.number, from, to });
     }
     const widest = Math.max(0, ...spans.map((s) => s.to - s.from));
     const rise = riseOf(arcade, widest);
     const springing = standing.springing ?? standing.crown - rise;
+    const place = { space: row.space, edge: row.edgeNumber };
+    if (arcade.rise === undefined && springing < standing.sill - TOLERANCE)
+      tooTall.push({ ...place, rise, height: arcade.height });
     const bays: Bay[] = spans.map((s) => {
       const span = s.to - s.from;
       const bay = `${name}:bay-${s.number}`;
-      if (span <= TOLERANCE)
-        spanless.push({ bay, space: spaceId, edge: edgeNumber });
+      if (span <= TOLERANCE) spanless.push({ bay, ...place });
       return {
         number: s.number,
         name: bay,
@@ -163,17 +154,18 @@ export function arcadeBays(
           springing + (widest > 0 ? (rise * Math.max(0, span)) / widest : 0),
       };
     });
-    arcades.push({
-      name,
-      space: spaceId,
-      edge: edgeNumber,
-      freeStart: startFace === undefined,
-      freeEnd: endFace === undefined,
-      springing,
-      bays,
-    });
-  }
-  return { arcades, spanless };
+    return { name, ...place, springing, bays };
+  });
+  const springings = new Map<Row, number>(
+    rows.map((row, i) => [row, sprung[i]?.springing ?? row.high]),
+  );
+  const endAt = (free: Bounds["start"]["free"]) =>
+    endOfArcade(plan, free, (row) => springings.get(row) ?? row.high);
+  const arcades = sprung.map((row, i): ArcadeBays => {
+    const { start, end } = bounds[i] as Bounds;
+    return { ...row, start: endAt(start.free), end: endAt(end.free) };
+  });
+  return { arcades, spanless, tooTall };
 }
 
 /** The nodes at the start and the end of a space's edge. */
