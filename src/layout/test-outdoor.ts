@@ -7,7 +7,7 @@ import type { Model, Vec3 } from "../look.ts";
 import { resolve } from "../model/resolve.ts";
 import type { BuildingModel } from "../model/types.ts";
 import { heightOut, pointOut } from "../model/frames.ts";
-import type { Point } from "../model/vector.ts";
+import { distance, type Point } from "../model/vector.ts";
 import { boxesMeet } from "../walls/box.ts";
 import { cross, sub } from "../mesh/vec3.ts";
 import {
@@ -18,6 +18,14 @@ import {
   holdsAt,
 } from "./context.ts";
 import type { buildExteriors } from "./exterior.ts";
+import {
+  arrange,
+  inRing,
+  type Ring,
+  ringArea,
+  ringSegments,
+} from "./arrangement.ts";
+import { boxOfRing } from "./floors.ts";
 import { layOut } from "./index.ts";
 import { trianglesOf } from "./test-closure.ts";
 import { describeOverlaps, overlappingFaces } from "./test-overlaps.ts";
@@ -190,5 +198,43 @@ export function missingUndersides(full: Model, model: BuildingModel): string[] {
         }
       }
     return missing;
+  });
+}
+
+/**
+ * The holes that a drawing has when seen from straight above: the parts of the plot over which no face
+ * points up. A missing face with another below it does not show here, and a hole narrower than `least`,
+ * in metres, does not count.
+ */
+export function holesFromAbove(
+  drawing: Model,
+  plot: Ring,
+  least = 1e-4,
+): string[] {
+  const faces = trianglesOf(drawing.buffers, drawing.pieces)
+    .map(({ corners }) => corners.map(([x, y]): Point => [x, y]))
+    .filter((ring) => ringArea(ring) > 0)
+    .map((ring) => ({ ring, box: boxOfRing(ring) }));
+  const cells = arrange(ringSegments([plot, ...faces.map(({ ring }) => ring)]));
+  return cells.flatMap(({ sample, triangles }) => {
+    const [x, y] = sample;
+    const covered = faces.some(
+      ({ ring, box: [x0, y0, x1, y1] }) =>
+        x >= x0 && x <= x1 && y >= y0 && y <= y1 && inRing(sample, ring),
+    );
+    if (covered || !inRing(sample, plot)) return [];
+    const width = Math.max(
+      ...triangles.map((ring) => {
+        const sides = ring.map((p, i) =>
+          distance(p, ring[(i + 1) % 3] as Point),
+        );
+        return ringArea(ring) / Math.max(...sides);
+      }),
+    );
+    return width > least
+      ? [
+          `${drawing.lod}: a hole ${(width * 1000).toFixed(1)} mm wide at ${sample.map((v) => v.toFixed(3))}`,
+        ]
+      : [];
   });
 }

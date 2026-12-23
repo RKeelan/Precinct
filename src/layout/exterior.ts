@@ -24,10 +24,21 @@ import {
   turn,
 } from "../mesh/data.ts";
 import { createMeshBuffer } from "../mesh/buffer.ts";
-import { cross, dot, sub } from "../mesh/vec3.ts";
+import { cross, dot, newell, sub } from "../mesh/vec3.ts";
 import { planarIndices, vertex } from "../mesh/planar.ts";
-import { arrange, inRing, ringArea, ringSegments } from "./arrangement.ts";
-import { facetPlane, roofPointToPlot } from "./roof-geometry.ts";
+import {
+  arrange,
+  inRing,
+  ringArea,
+  ringSegments,
+  triangulate,
+} from "./arrangement.ts";
+import {
+  clearOfMasonry,
+  facetPlane,
+  type PlaneDistance,
+  roofPointToPlot,
+} from "./roof-geometry.ts";
 import { buildLayout, slice, formatMissingKind } from "./build.ts";
 import { exteriorLayout, UnbuiltError } from "./index.ts";
 import type { OpenAir } from "./open-air.ts";
@@ -115,6 +126,30 @@ function roofVolumes(layout: Layout, openAir: OpenAir) {
       ) && !openAir.faces(points, n)
     );
   }
+  // The space beneath each triangle of the roofs, as a convex cell.
+  const beneath = covers.flatMap(({ gradient: g, constant, outline }) => {
+    const indices = triangulate(outline);
+    return Array.from({ length: indices.length / 3 }, (_, i) => {
+      const ring = [0, 1, 2].map((k) => outline[indices[3 * i + k] as number]);
+      const sides = ring.map((a, k): PlaneDistance => {
+        const [[ax, ay], [bx, by]] = [a, ring[(k + 1) % 3]] as [Vec2, Vec2];
+        const length = Math.hypot(bx - ax, by - ay);
+        return ([x, y]) =>
+          ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / length;
+      });
+      const under: PlaneDistance = ([x, y, z]) =>
+        g[0] * x + g[1] * y + constant - z + 0.00001;
+      return [...sides, under];
+    });
+  });
+  // The top of a wall can stick out past the edge of a roof, so it is hidden only where roofs cover
+  // the whole of it.
+  function hiddenTop(points: Vec3[]) {
+    return (
+      clearOfMasonry(points, beneath).every(isThin) &&
+      !openAir.faces(points, [0, 0, 1])
+    );
+  }
   return {
     // A lid at the eaves can span a hidden loft but would cut an outdoor room in two.
     plates: plates.filter(
@@ -125,7 +160,15 @@ function roofVolumes(layout: Layout, openAir: OpenAir) {
         ),
     ),
     hidden,
+    hiddenTop,
   };
+}
+
+/** Whether a convex polygon is so thin that rounding can account for it. */
+function isThin(polygon: Vec3[]): boolean {
+  const start = polygon[0] as Vec3;
+  const reach = Math.max(...polygon.map((p) => Math.hypot(...sub(p, start))));
+  return Math.hypot(...newell(polygon)) <= 2e-5 * reach;
 }
 
 type RoofVolumes = ReturnType<typeof roofVolumes>;
@@ -443,12 +486,7 @@ function compact(source: Model, layout: Layout, openAir: OpenAir): Model {
       const kept: number[] = [];
       for (let i = 0; i < part.indices.length; i += 3) {
         const tri = Array.from(part.indices.slice(i, i + 3));
-        if (
-          !volumes.hidden(
-            tri.map((id) => vertex(part.positions, id)),
-            [0, 0, 1],
-          )
-        )
+        if (!volumes.hiddenTop(tri.map((id) => vertex(part.positions, id))))
           kept.push(...tri);
       }
       if (!kept.length) continue;
