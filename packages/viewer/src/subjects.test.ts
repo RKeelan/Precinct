@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
   type BuildingFile,
@@ -231,107 +231,110 @@ function assertPlanLayout(labels: ReturnType<typeof labelsFor>) {
 }
 for (const path of fixtures) {
   const file = (await Bun.file(path).json()) as BuildingFile;
-  test(`${file.id}: every finished floor has an interior label on its storey`, () => {
-    const model = modelOf(file);
+  describe(`${file.id}, laid out`, () => {
+    // A large building takes seconds to lay out, so the tests share the layouts.
+    let model: m.BuildingModel;
     const regions: FloorRegion[] = [];
-    try {
-      layOut(model, "full", (region) => regions.push(region));
-    } catch (error) {
-      if (error instanceof UnbuiltError) return;
-      throw error;
-    }
-    const { labels, layout } = layoutWithLabels(model);
-    const derived = walls.deriveWalls(model).walls;
-    const precinct = subjectOf(model, null, derived, undefined, labels);
-    const subjects = [
-      precinct,
-      ...[...model.buildings.keys()].map((id) =>
-        subjectOf(model, id, derived, layout.pieces, labels),
-      ),
-    ];
-    const inside = (point: [number, number], ring: [number, number][]) =>
-      m.placePoint(
-        point,
-        ring.map((p, i) =>
-          m.segment(p, ring[(i + 1) % ring.length] as [number, number]),
-        ),
-      ) === "inside";
-    const spaces = m
-      .allHolders(model)
-      .flatMap((holder) => [...holder.spaces.values()]);
-    expect(new Set(labels.map(({ id }) => id))).toEqual(
-      new Set(regions.map(({ space }) => space)),
-    );
-    for (const label of labels) {
-      const space = spaces.find(({ id }) => id === label.id);
-      if (space === undefined) throw new Error("Missing space");
-      expect(label.text).toBe(space.name ?? space.id);
-      const holder = m.holderById(model, space.holder);
-      if (holder === undefined) throw new Error("Missing space holder");
-      const outline = m.outlineToPlot(holder.frame, space.outline).edges;
-      for (const {
-        at: [x, y, height],
-        onGround,
-        feature,
-        clearance,
-      } of label.anchors) {
-        expect(m.placePoint([x, y], outline)).toBe("inside");
-        const region = regions.find(
-          (region) =>
-            region.space === space.id &&
-            region.height === height &&
-            region.onGround === onGround &&
-            region.feature === feature &&
-            inside([x, y], region.outer) &&
-            !region.holes.some((hole) => inside([x, y], hole)),
-        );
-        if (region === undefined)
-          throw new Error("Anchor has no supporting floor");
-        const available = clearFloor(region, height, layout.placements);
-        const freeDistance = Math.max(
-          ...available.map((patch) => floorClearance(patch)([x, y])),
-        );
-        const usesClearFloor = Math.abs(clearance - freeDistance) < 1e-8;
-        if (!usesClearFloor)
-          expect(floorClearance(region)([x, y])).toBeCloseTo(clearance, 8);
-        for (const patch of usesClearFloor ? available : [region]) {
-          const distance = floorClearance(patch);
-          const xs = patch.outer.map(([u]) => u);
-          const ys = patch.outer.map(([, v]) => v);
-          const left = Math.min(...xs);
-          const bottom = Math.min(...ys);
-          const tolerance = clearance + FLOOR_CENTRE_TOLERANCE + 1e-8;
-          // Independently bound the clearance throughout the patch with a quadtree.
-          // A cell's signed distance can increase by at most its half-diagonal.
-          const check = (x: number, y: number, w: number, h: number): void => {
-            const sampled = distance([x, y]);
-            expect(sampled).toBeLessThanOrEqual(tolerance);
-            if (sampled + Math.hypot(w, h) <= tolerance) return;
-            for (const dx of [-w / 2, w / 2])
-              for (const dy of [-h / 2, h / 2])
-                check(x + dx, y + dy, w / 2, h / 2);
-          };
-          const w = (Math.max(...xs) - left) / 2;
-          const h = (Math.max(...ys) - bottom) / 2;
-          check(left + w, bottom + h, w, h);
-        }
+    /** Undefined for a file with unsupported construction, which still takes part in the level checks. */
+    let laidOut: ReturnType<typeof layoutWithLabels> | undefined;
+    beforeAll(() => {
+      model = modelOf(file);
+    });
+    beforeAll(() => {
+      try {
+        laidOut = layoutWithLabels(model);
+      } catch (error) {
+        if (!(error instanceof UnbuiltError)) throw error;
       }
-      const single = spaceSubjectOf(model, space.id, derived, "", labels);
-      expect(
-        labelsFor(
-          {
-            view: "three-quarters",
-            level: null,
-            cut: null,
-            subject: single.id,
-          },
-          single,
-          (anchor) => !anchor.onGround,
-        ).map(({ id }) => id),
-      ).toEqual(
-        label.anchors.some((anchor) => !anchor.onGround) ? [space.id] : [],
+    });
+    beforeAll(() => {
+      if (laidOut) layOut(model, "full", (region) => regions.push(region));
+    });
+
+    test("every finished floor has an interior label on its storey", () => {
+      if (!laidOut) return;
+      const { labels, layout } = laidOut;
+      const derived = walls.deriveWalls(model).walls;
+      const precinct = subjectOf(model, null, derived, undefined, labels);
+      const subjects = [
+        precinct,
+        ...[...model.buildings.keys()].map((id) =>
+          subjectOf(model, id, derived, layout.pieces, labels),
+        ),
+      ];
+      const inside = (point: [number, number], ring: [number, number][]) =>
+        m.placePoint(
+          point,
+          ring.map((p, i) =>
+            m.segment(p, ring[(i + 1) % ring.length] as [number, number]),
+          ),
+        ) === "inside";
+      const spaces = m
+        .allHolders(model)
+        .flatMap((holder) => [...holder.spaces.values()]);
+      expect(new Set(labels.map(({ id }) => id))).toEqual(
+        new Set(regions.map(({ space }) => space)),
       );
-      for (const anchor of label.anchors) {
+      for (const label of labels) {
+        const space = spaces.find(({ id }) => id === label.id);
+        if (space === undefined) throw new Error("Missing space");
+        expect(label.text).toBe(space.name ?? space.id);
+        const holder = m.holderById(model, space.holder);
+        if (holder === undefined) throw new Error("Missing space holder");
+        const outline = m.outlineToPlot(holder.frame, space.outline).edges;
+        for (const {
+          at: [x, y, height],
+          onGround,
+          feature,
+          clearance,
+        } of label.anchors) {
+          expect(m.placePoint([x, y], outline)).toBe("inside");
+          const region = regions.find(
+            (region) =>
+              region.space === space.id &&
+              region.height === height &&
+              region.onGround === onGround &&
+              region.feature === feature &&
+              inside([x, y], region.outer) &&
+              !region.holes.some((hole) => inside([x, y], hole)),
+          );
+          if (region === undefined)
+            throw new Error("Anchor has no supporting floor");
+          const available = clearFloor(region, height, layout.placements);
+          const freeDistance = Math.max(
+            ...available.map((patch) => floorClearance(patch)([x, y])),
+          );
+          const usesClearFloor = Math.abs(clearance - freeDistance) < 1e-8;
+          if (!usesClearFloor)
+            expect(floorClearance(region)([x, y])).toBeCloseTo(clearance, 8);
+          for (const patch of usesClearFloor ? available : [region]) {
+            const distance = floorClearance(patch);
+            const xs = patch.outer.map(([u]) => u);
+            const ys = patch.outer.map(([, v]) => v);
+            const left = Math.min(...xs);
+            const bottom = Math.min(...ys);
+            const tolerance = clearance + FLOOR_CENTRE_TOLERANCE + 1e-8;
+            // Independently bound the clearance throughout the patch with a quadtree.
+            // A cell's signed distance can increase by at most its half-diagonal.
+            const check = (
+              x: number,
+              y: number,
+              w: number,
+              h: number,
+            ): void => {
+              const sampled = distance([x, y]);
+              expect(sampled).toBeLessThanOrEqual(tolerance);
+              if (sampled + Math.hypot(w, h) <= tolerance) return;
+              for (const dx of [-w / 2, w / 2])
+                for (const dy of [-h / 2, h / 2])
+                  check(x + dx, y + dy, w / 2, h / 2);
+            };
+            const w = (Math.max(...xs) - left) / 2;
+            const h = (Math.max(...ys) - bottom) / 2;
+            check(left + w, bottom + h, w, h);
+          }
+        }
+        const single = spaceSubjectOf(model, space.id, derived, "", labels);
         expect(
           labelsFor(
             {
@@ -341,217 +344,228 @@ for (const path of fixtures) {
               subject: single.id,
             },
             single,
-            (candidate) => candidate === anchor,
-          ),
-        ).toEqual([
-          {
-            id: label.id,
-            text: label.text,
-            at: anchor.at,
-            area: label.area,
-            clearance: anchor.clearance,
-          },
-        ]);
+            (anchor) => !anchor.onGround,
+          ).map(({ id }) => id),
+        ).toEqual(
+          label.anchors.some((anchor) => !anchor.onGround) ? [space.id] : [],
+        );
+        for (const anchor of label.anchors) {
+          expect(
+            labelsFor(
+              {
+                view: "three-quarters",
+                level: null,
+                cut: null,
+                subject: single.id,
+              },
+              single,
+              (candidate) => candidate === anchor,
+            ),
+          ).toEqual([
+            {
+              id: label.id,
+              text: label.text,
+              at: anchor.at,
+              area: label.area,
+              clearance: anchor.clearance,
+            },
+          ]);
+        }
       }
-    }
-    for (const subject of subjects) {
-      for (const level of subject.levels) {
-        for (const view of ["floor-plan", "three-quarters"] as const) {
-          for (const cut of [null, 0, 0.0015, 100] as const) {
-            const choice = {
-              view,
-              subject: subject.id,
-              level: levelKey(level),
-              cut,
-            };
-            const plane = cutsOf(choice, subject);
-            const expected = new Set<string>();
-            for (const space of spaces) {
-              const owner = ownerOf(model, space.id);
-              if (subject.id !== null && subject.id !== owner) continue;
-              const holder = m.holderById(model, space.levelHolder);
-              const declared = holder?.levels.get(space.level);
-              if (holder === undefined || declared === undefined) continue;
-              const height = m.heightToPlot(holder, declared.height);
-              const local = subject.precinct?.levels.flatMap((entry) =>
-                entry.heights
-                  .filter((h) => h.owner === owner)
-                  .map((h) => ({ name: entry.name, height: h.height })),
-              );
-              const base =
-                local === undefined
-                  ? level.height
-                  : (local.find((entry) => entry.name === level.name)?.height ??
-                    (local.some((entry) => entry.height <= level.height)
-                      ? Math.max(
-                          ...local
-                            .filter((entry) => entry.height <= level.height)
-                            .map((entry) => entry.height),
-                        )
-                      : owner === null
-                        ? undefined
-                        : Math.min(...local.map((entry) => entry.height))));
-              if (base === undefined) continue;
-              if (Math.abs(height - base) > 0.001) continue;
-              if (
-                regions.some(
-                  (region) =>
-                    region.space === space.id &&
-                    !(region.onGround && subject.owners !== undefined) &&
-                    region.height <
-                      (plane(region.onGround ? null : owner) ?? Infinity) -
-                        0.002,
+      for (const subject of subjects) {
+        for (const level of subject.levels) {
+          for (const view of ["floor-plan", "three-quarters"] as const) {
+            for (const cut of [null, 0, 0.0015, 100] as const) {
+              const choice = {
+                view,
+                subject: subject.id,
+                level: levelKey(level),
+                cut,
+              };
+              const plane = cutsOf(choice, subject);
+              const expected = new Set<string>();
+              for (const space of spaces) {
+                const owner = ownerOf(model, space.id);
+                if (subject.id !== null && subject.id !== owner) continue;
+                const holder = m.holderById(model, space.levelHolder);
+                const declared = holder?.levels.get(space.level);
+                if (holder === undefined || declared === undefined) continue;
+                const height = m.heightToPlot(holder, declared.height);
+                const local = subject.precinct?.levels.flatMap((entry) =>
+                  entry.heights
+                    .filter((h) => h.owner === owner)
+                    .map((h) => ({ name: entry.name, height: h.height })),
+                );
+                const base =
+                  local === undefined
+                    ? level.height
+                    : (local.find((entry) => entry.name === level.name)
+                        ?.height ??
+                      (local.some((entry) => entry.height <= level.height)
+                        ? Math.max(
+                            ...local
+                              .filter((entry) => entry.height <= level.height)
+                              .map((entry) => entry.height),
+                          )
+                        : owner === null
+                          ? undefined
+                          : Math.min(...local.map((entry) => entry.height))));
+                if (base === undefined) continue;
+                if (Math.abs(height - base) > 0.001) continue;
+                if (
+                  regions.some(
+                    (region) =>
+                      region.space === space.id &&
+                      !(region.onGround && subject.owners !== undefined) &&
+                      region.height <
+                        (plane(region.onGround ? null : owner) ?? Infinity) -
+                          0.002,
+                  )
                 )
-              )
-                expected.add(space.id);
+                  expected.add(space.id);
+              }
+              const shown = labelsFor(choice, subject, (anchor) => {
+                if (anchor.onGround && subject.owners !== undefined)
+                  return false;
+                const height = plane(
+                  anchor.onGround ? null : ownerOf(model, anchor.feature),
+                );
+                return anchor.at[2] < (height ?? Infinity) - CUT_CLEARANCE;
+              });
+              expect(new Set(shown.map(({ id }) => id))).toEqual(expected);
+              expect(shown).toHaveLength(expected.size);
+              if (view === "floor-plan") assertPlanLayout(shown);
             }
-            const shown = labelsFor(choice, subject, (anchor) => {
-              if (anchor.onGround && subject.owners !== undefined) return false;
-              const height = plane(
-                anchor.onGround ? null : ownerOf(model, anchor.feature),
-              );
-              return anchor.at[2] < (height ?? Infinity) - CUT_CLEARANCE;
-            });
-            expect(new Set(shown.map(({ id }) => id))).toEqual(expected);
-            expect(shown).toHaveLength(expected.size);
-            if (view === "floor-plan") assertPlanLayout(shown);
+          }
+        }
+        for (const view of [
+          "walk",
+          "free",
+          "saved-whole",
+          "saved-free",
+          "three-quarters",
+        ] as const) {
+          expect(
+            labelsFor(
+              { view, subject: subject.id, level: null, cut: null },
+              subject,
+              () => true,
+            ),
+          ).toEqual([]);
+        }
+      }
+    });
+
+    test("exported pieces and their back faces use their owner's plane", async () => {
+      if (!laidOut) return;
+      const { labels } = laidOut;
+      const built = build(model, plainLook, "full");
+      const subject = subjectOf(
+        model,
+        null,
+        walls.deriveWalls(model).walls,
+        built.pieces,
+      );
+      // Parse the real export without textures so GLTFLoader needs no browser image APIs.
+      const materials = Object.fromEntries(
+        Object.entries(built.materials).map(
+          ([name, { texture: _, ...material }]) => [name, material],
+        ),
+      );
+      const glb = await writeGltf({ ...built, materials });
+      const { scene } = await new GLTFLoader().parseAsync(
+        Uint8Array.from(glb).buffer,
+        "",
+      );
+      const loaded = new LoadedModel(
+        scene,
+        (feature) => subject.precinct?.owners[feature] ?? null,
+      );
+      const supportsAll = loaded.show(() => true);
+      scene.updateMatrixWorld(true);
+      for (const { anchors } of labels) {
+        for (const anchor of anchors) {
+          expect(supportsAll(anchor)).toBe(true);
+          for (const plan of [true, false]) {
+            const drawn = spaceNamePosition(anchor.at, plan);
+            expect([drawn.x, -drawn.z]).toEqual(anchor.at.slice(0, 2));
+            const ray = new Raycaster(
+              drawn.add(new Vector3(0, 0.001, 0)),
+              new Vector3(0, -1, 0),
+              0,
+              0.004,
+            );
+            expect(
+              ray.intersectObjects(loaded.meshes, false).length,
+            ).toBeGreaterThan(0);
           }
         }
       }
-      for (const view of [
-        "walk",
-        "free",
-        "saved-whole",
-        "saved-free",
-        "three-quarters",
-      ] as const) {
-        expect(
-          labelsFor(
-            { view, subject: subject.id, level: null, cut: null },
-            subject,
-            () => true,
-          ),
-        ).toEqual([]);
-      }
-    }
-  });
-
-  test(`${file.id}: exported pieces and their back faces use their owner's plane`, async () => {
-    const model = modelOf(file);
-    let built: ReturnType<typeof build>;
-    try {
-      built = build(model, plainLook, "full");
-    } catch (error) {
-      // Files with unsupported construction still take part in the level checks.
-      if (error instanceof UnbuiltError) return;
-      throw error;
-    }
-    const subject = subjectOf(
-      model,
-      null,
-      walls.deriveWalls(model).walls,
-      built.pieces,
-    );
-    // Parse the real export without textures so GLTFLoader needs no browser image APIs.
-    const materials = Object.fromEntries(
-      Object.entries(built.materials).map(
-        ([name, { texture: _, ...material }]) => [name, material],
-      ),
-    );
-    const glb = await writeGltf({ ...built, materials });
-    const { scene } = await new GLTFLoader().parseAsync(
-      Uint8Array.from(glb).buffer,
-      "",
-    );
-    const loaded = new LoadedModel(
-      scene,
-      (feature) => subject.precinct?.owners[feature] ?? null,
-    );
-    const { labels } = layoutWithLabels(model);
-    const supportsAll = loaded.show(() => true);
-    scene.updateMatrixWorld(true);
-    for (const { anchors } of labels) {
-      for (const anchor of anchors) {
-        expect(supportsAll(anchor)).toBe(true);
-        for (const plan of [true, false]) {
-          const drawn = spaceNamePosition(anchor.at, plan);
-          expect([drawn.x, -drawn.z]).toEqual(anchor.at.slice(0, 2));
-          const ray = new Raycaster(
-            drawn.add(new Vector3(0, 0.001, 0)),
-            new Vector3(0, -1, 0),
-            0,
-            0.004,
-          );
-          expect(
-            ray.intersectObjects(loaded.meshes, false).length,
-          ).toBeGreaterThan(0);
-        }
-      }
-    }
-    const cut = new Cut(loaded);
-    const heightOf = (owner: string | null) => (owner === null ? 0 : 5);
-    cut.set(heightOf, false);
-    const counts = (
-      pieces: readonly { feature: string; part: string; count: number }[],
-      owner: (index: number) => string | null,
-    ) => {
-      const sums = new Map<string, number>();
-      pieces.forEach(({ feature, part, count }, index) => {
-        const key = JSON.stringify([feature, part, owner(index)]);
-        sums.set(key, (sums.get(key) ?? 0) + count);
-      });
-      return sums;
-    };
-    expect(
-      counts(loaded.pieces, (i) => loaded.pieces[i]?.owner ?? null),
-    ).toEqual(
-      counts(built.pieces, (i) => {
-        const piece = built.pieces[i];
-        if (piece === undefined) throw new Error("Missing exported piece");
-        return ownerOf(model, piece.facingSpace ?? piece.feature);
-      }),
-    );
-    for (const piece of loaded.pieces) {
-      const plane = (piece.mesh.material as Material).clippingPlanes?.[0];
-      expect(plane?.constant).toBeCloseTo(heightOf(piece.owner));
-      const remnant = loaded.remnants.get(piece.mesh);
-      if (remnant === undefined) throw new Error("Missing remnant");
-      for (const surface of [piece.mesh, remnant]) {
-        const material = surface.material as Material;
-        expect(material.clippingPlanes?.[0]).toBe(plane);
-        if (!material.transparent) {
-          const back = surface.children[0] as Mesh;
-          expect((back.material as Material).clippingPlanes?.[0]).toBe(plane);
-        }
-      }
-    }
-    const ground = labels.flatMap(({ anchors }) =>
-      anchors.filter((anchor) => anchor.onGround),
-    );
-    const keep = (piece: (typeof loaded.pieces)[number]) =>
-      piece.part === "ground" || (piece.part === "floor" && piece.top < 0);
-    for (const direction of [
-      [0, 0, 1],
-      [1, 0, 1],
-      [-1, 0, 1],
-      [0, 1, 1],
-      [0, -1, 1],
-    ] as const) {
-      const supports = loaded.show(keep, [], undefined, direction);
-      scene.updateMatrixWorld(true);
-      const drawn = [...loaded.meshes, ...loaded.remnants.values()].filter(
-        (mesh) => mesh.visible,
+      const cut = new Cut(loaded);
+      const heightOf = (owner: string | null) => (owner === null ? 0 : 5);
+      cut.set(heightOf, false);
+      const counts = (
+        pieces: readonly { feature: string; part: string; count: number }[],
+        owner: (index: number) => string | null,
+      ) => {
+        const sums = new Map<string, number>();
+        pieces.forEach(({ feature, part, count }, index) => {
+          const key = JSON.stringify([feature, part, owner(index)]);
+          sums.set(key, (sums.get(key) ?? 0) + count);
+        });
+        return sums;
+      };
+      expect(
+        counts(loaded.pieces, (i) => loaded.pieces[i]?.owner ?? null),
+      ).toEqual(
+        counts(built.pieces, (i) => {
+          const piece = built.pieces[i];
+          if (piece === undefined) throw new Error("Missing exported piece");
+          return ownerOf(model, piece.facingSpace ?? piece.feature);
+        }),
       );
-      for (const anchor of ground) {
-        const above = toWorld(...anchor.at).add(new Vector3(0, 0.001, 0));
-        const ray = new Raycaster(above, new Vector3(0, -1, 0), 0, 0.002);
-        expect(supports(anchor)).toBe(
-          ray.intersectObjects(drawn, false).length > 0,
-        );
+      for (const piece of loaded.pieces) {
+        const plane = (piece.mesh.material as Material).clippingPlanes?.[0];
+        expect(plane?.constant).toBeCloseTo(heightOf(piece.owner));
+        const remnant = loaded.remnants.get(piece.mesh);
+        if (remnant === undefined) throw new Error("Missing remnant");
+        for (const surface of [piece.mesh, remnant]) {
+          const material = surface.material as Material;
+          expect(material.clippingPlanes?.[0]).toBe(plane);
+          if (!material.transparent) {
+            const back = surface.children[0] as Mesh;
+            expect((back.material as Material).clippingPlanes?.[0]).toBe(plane);
+          }
+        }
       }
-    }
-    cut.dispose();
-    loaded.dispose();
+      const ground = labels.flatMap(({ anchors }) =>
+        anchors.filter((anchor) => anchor.onGround),
+      );
+      const keep = (piece: (typeof loaded.pieces)[number]) =>
+        piece.part === "ground" || (piece.part === "floor" && piece.top < 0);
+      for (const direction of [
+        [0, 0, 1],
+        [1, 0, 1],
+        [-1, 0, 1],
+        [0, 1, 1],
+        [0, -1, 1],
+      ] as const) {
+        const supports = loaded.show(keep, [], undefined, direction);
+        scene.updateMatrixWorld(true);
+        const drawn = [...loaded.meshes, ...loaded.remnants.values()].filter(
+          (mesh) => mesh.visible,
+        );
+        for (const anchor of ground) {
+          const above = toWorld(...anchor.at).add(new Vector3(0, 0.001, 0));
+          const ray = new Raycaster(above, new Vector3(0, -1, 0), 0, 0.002);
+          expect(supports(anchor)).toBe(
+            ray.intersectObjects(drawn, false).length > 0,
+          );
+        }
+      }
+      cut.dispose();
+      loaded.dispose();
+    });
   });
 
   test(`${file.id}: precinct names and planes follow all local heights`, () => {
