@@ -4,8 +4,9 @@
  *
  * An end that meets a wall as high as the openings stops at the wall's face. At any other, the
  * opening stops at the side of the support on the end line, or at the face of whatever else stands
- * there where that is farther in: a lower wall, or another arcade. Arcades that meet share one
- * support.
+ * there where that is farther in: a lower wall, or another arcade. Whatever meets the arcade at a
+ * slant reaches farther along one of the arcade's faces than along the other, and the opening is
+ * clear of it at both. Arcades that meet share one support.
  *
  * A pier has flat sides, which must not lie in the plane of a wall's face. A pier stands alone
  * where the arcade's wall can be cut away round it: where nothing else reaches the end, and at a
@@ -17,7 +18,15 @@ import { type Edge, stationAt } from "../model/edges.ts";
 import { placePoint } from "../model/region.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
 import type { Arcade } from "../model/types.ts";
-import { add, cross, dot, type Point, right, scale } from "../model/vector.ts";
+import {
+  add,
+  cross,
+  dot,
+  type Point,
+  right,
+  scale,
+  sub,
+} from "../model/vector.ts";
 import type { Plan } from "../walls/plan.ts";
 import type { NodeSlice } from "./junctions.ts";
 import type { ArcadeEnd, Body, EndSupport } from "./types.ts";
@@ -73,34 +82,57 @@ export interface Bounds {
   end: { bound: number; free?: FreeEnd };
 }
 
-/** How far a wall's body reaches along a centreline leaving a node in direction `ray`. */
-function reachAlong(tangent: Point, half: number, ray: Point): number {
-  if (dot(tangent, ray) < -1e-9) return 0;
-  const across = Math.abs(cross(tangent, ray));
-  return across < 1e-9 ? 0 : half / across;
+/**
+ * How far from a node the junction there takes up an arcade's own body, through the heights of its
+ * openings: to where the farther of its faces leaves the junction.
+ */
+function junctionReach(
+  row: Row,
+  ray: Point,
+  slices: NodeSlice[],
+  bodies: Body[],
+): number {
+  const reaches = slices
+    .filter((slice) => meetsOpenings(row, slice))
+    .flatMap(({ reaches, ends }) =>
+      reaches.flatMap(({ body, faces }, k) => {
+        const cut = ends[k];
+        if (
+          cut === undefined ||
+          !row.stretches.has((bodies[body] as Body).stretch)
+        )
+          return [];
+        const along = (p: Point) => dot(sub(p, faces.node), ray);
+        return [
+          ...[
+            [faces.left, cut.left] as const,
+            [faces.right, cut.right] as const,
+          ].map(([face, { corner, face: shows }]) =>
+            along(stationAt(face, Math.max(corner, shows)).point),
+          ),
+          ...(cut.via ?? []).map(along),
+        ];
+      }),
+    );
+  // Rounded to the picometre, which is about as finely as the points of a plan are held, so that at a
+  // square corner it is half the other wall's thickness, however the building is turned.
+  return Math.round(Math.max(0, ...reaches) * 1e12) / 1e12;
 }
 
-/**
- * How far from a node a body reaches along the nearer face of another, `half` thick to each side of
- * the centreline that leaves the node in direction `ray`.
- */
-function reachBeside({ tangent, half }: Neighbour, own: number, ray: Point) {
-  const across = Math.abs(cross(tangent, ray));
-  if (across < 1e-9) return 0;
-  const along = dot(tangent, ray);
-  const reach = Math.max(0, (half + own * along) / across);
-  return along < 0 ? Math.min(reach, half) : reach;
+/** Whether a junction holds at any of the heights of an arcade's openings. */
+function meetsOpenings(row: Row, { base, top }: NodeSlice): boolean {
+  return Math.min(top, row.high) - Math.max(base, row.sill) > TOLERANCE;
 }
 
 function neighboursAt(row: Row, slices: NodeSlice[], bodies: Body[]) {
-  return slices.flatMap(({ base, top, reaches }): Neighbour[] =>
-    Math.min(top, row.high) - Math.max(base, row.sill) <= TOLERANCE
+  return slices.flatMap((slice): Neighbour[] =>
+    !meetsOpenings(row, slice)
       ? []
-      : reaches.flatMap(({ body: index, faces }) => {
+      : slice.reaches.flatMap(({ body: index, faces }) => {
           const body = bodies[index] as Body;
           if (row.stretches.has(body.stretch)) return [];
           const { tangent, half } = faces;
-          return [{ body, tangent, half, base, top }];
+          return [{ body, tangent, half, base: slice.base, top: slice.top }];
         }),
   );
 }
@@ -161,20 +193,18 @@ export function endBounds(
       const station = stationAt(row.edge, at === "start" ? 0 : row.edge.length);
       const ray = at === "start" ? station.tangent : scale(station.tangent, -1);
       const node = row.nodes[at];
-      const neighbours =
-        node === undefined
-          ? []
-          : neighboursAt(row, byNode.get(node) ?? [], bodies);
+      const slices = node === undefined ? [] : (byNode.get(node) ?? []);
+      const neighbours = neighboursAt(row, slices, bodies);
+      const reach = junctionReach(row, ray, slices, bodies);
       const walls = neighbours.filter(({ body }) => body.is === "wall");
       if (walls.some(({ top }) => top > row.high - TOLERANCE)) {
-        const reaches = walls.map((w) => reachAlong(w.tangent, w.half, ray));
         const projection = row.arcade.respond?.projection ?? 0;
-        found[at] = { bound: Math.max(...reaches) + projection };
+        found[at] = { bound: reach + projection };
       } else {
         const { point } = station;
         free.push({
           node,
-          end: { row, at, point, ray, neighbours, bound: 0 },
+          end: { row, at, point, ray, neighbours, bound: reach },
         });
       }
     }
@@ -196,12 +226,8 @@ export function endBounds(
       if (meets(free[i] as typeof first)) free.splice(i, 1);
     Object.assign(group, { ends, ...groupOf(ends) });
     for (const end of ends) {
-      const { row, ray, neighbours } = end;
-      end.bound = Math.max(
-        halfAlong(end),
-        ...neighbours.map((n) => reachBeside(n, row.thickness / 2, ray)),
-      );
-      const own = bounds[rows.indexOf(row)] as Partial<Bounds>;
+      end.bound = Math.max(halfAlong(end), end.bound);
+      const own = bounds[rows.indexOf(end.row)] as Partial<Bounds>;
       own[end.at] = { bound: end.bound, free: end };
     }
   }

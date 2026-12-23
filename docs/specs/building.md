@@ -541,7 +541,7 @@ An arcade or colonnade is an edge on which a row of supports carries arches or a
 - `head`, `rise`: the shape of each opening's head, as for an [opening](#the-hole). The default is `round` for an arcade and `flat` for a colonnade.
 - `wall`: the type of the wall that stands on the arcade. Without it nothing stands on the arcade, which carries the roof or floor above directly.
 
-Each bay holds an opening with no filling. It spans between the faces of the two things that bound it: a support, a respond, or the face of a wall or another arcade at the end of the edge. Every opening has a span greater than zero.
+Each bay holds an opening with no filling. It spans between the faces of the two things that bound it: a support, a respond, or the face of a wall or another arcade at the end of the edge. Where that wall or arcade meets the edge at a slant, the opening stops where both faces of this arcade are clear of it. Every opening has a span greater than zero.
 
 All the openings spring from one height, the springing of the widest. A narrower opening has a head of the same shape with its rise in proportion to its span, so its crown is lower. The supports and responds are kinds, which the look makes from `sill` to that springing.
 
