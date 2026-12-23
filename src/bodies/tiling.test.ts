@@ -1267,15 +1267,18 @@ function chords(file: BuildingFile): string[] {
 
 /**
  * A round room about the origin with walls of the thickness given, its seam on the +x side, and
- * any free-standing walls given, with an entrance through a wall of the plot's away from it.
+ * any free-standing walls given, with an entrance through a wall of the plot's away from it. The
+ * building stands where `placed` says.
  */
 function roundRoom(
   radius: number,
   thickness: number,
   walls: Record<string, FreeWall> = {},
+  placed: { origin?: Point; rotation?: number } = {},
 ): BuildingFile {
   const file = fileWith(
     {
+      ...placed,
       spaces: {
         room: {
           level: "ground",
@@ -1358,6 +1361,47 @@ describe("the seam of a tight, thick circle", () => {
     test(`${name} keeps its curved faces arcs up to their corners`, () => {
       expect(chords(file)).toEqual([]);
     });
+  }
+});
+
+describe("the seam of a round room at any rotation", () => {
+  /** How far each curved face of the room's wall turns, to a millionth of a radian. */
+  function turns(file: BuildingFile): number[] {
+    const { walls, bodies } = bodiesFrom(file);
+    const room = bodies.bodies.find(({ right }) => right.shape === "arc");
+    if (room === undefined) throw new Error("no body for the round wall");
+    return bodyPieces(walls, room).flatMap(({ outline }) =>
+      outline.flatMap((e) =>
+        e.shape === "arc" ? [Math.round(Math.abs(e.sweep) * 1e6) / 1e6] : [],
+      ),
+    );
+  }
+
+  const whole = 6.283185;
+  for (const radius of [0.3, 0.7, 1, 1.5, 3]) {
+    const beside = along(
+      [
+        [radius, 0],
+        [radius + 3, 0],
+      ],
+      0.2,
+    );
+    const at = (rotation: number, walls = {}) =>
+      turns(roundRoom(radius, 0.4, walls, { origin: [8, 9], rotation }));
+    // A wall that meets the seam covers part of the outer face.
+    const met = at(0, { beside });
+
+    test(`a circle of radius ${radius} m keeps both of its faces`, () => {
+      expect(met).toHaveLength(2);
+      expect(Math.min(...met)).toBeGreaterThan(whole / 2);
+      for (let rotation = 1; rotation < 90; rotation += 2) {
+        expect([rotation, ...at(rotation)]).toEqual([rotation, whole, whole]);
+        expect([rotation, ...at(rotation, { beside })]).toEqual([
+          rotation,
+          ...met,
+        ]);
+      }
+    }, 20_000);
   }
 });
 
