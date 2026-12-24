@@ -116,7 +116,7 @@ function midway(edge: Edge, p: Point, q: Point): Point {
  * lie within the tolerance of each other midway between them. `undefined` where they share no
  * length.
  */
-function sharedLength(a: Edge, b: Edge): [Point, Point] | undefined {
+export function sharedLength(a: Edge, b: Edge): [Point, Point] | undefined {
   const on = [
     ...[a.start, a.end].filter((p) => distanceToEdge(p, b) <= TOLERANCE),
     ...[b.start, b.end].filter((p) => distanceToEdge(p, a) <= TOLERANCE),
