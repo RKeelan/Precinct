@@ -97,7 +97,8 @@ import {
   holeFaces,
   ledgesAcross,
   type Reveal,
-  liningsOf,
+  recessFaces,
+  revealsOf,
   liningTriangles,
 } from "./holes.ts";
 import type { Mapping, Owner, Shell } from "./shell.ts";
@@ -2374,15 +2375,6 @@ function makeReveals(context: Context, shell: Shell, frame: HoleFrame): void {
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;
       if (open(from[i] as Point, from[j] as Point)) continue;
-      // Towards the hole's axis: to the left of the profile's edge, seen from the front.
-      const p = from[i] as Point;
-      const q = from[j] as Point;
-      const inward: Vec3 = [
-        -frame.x[0] * (q[1] - p[1]),
-        -frame.x[1] * (q[1] - p[1]),
-        q[0] - p[0],
-      ];
-      // Each triangle takes its own normal, which leans with the splay of the hole.
       const wallPart: WallPart =
         placed.opening.head === "circle"
           ? "head"
@@ -2398,36 +2390,43 @@ function makeReveals(context: Context, shell: Shell, frame: HoleFrame): void {
         const own = newell(triangle);
         const length = Math.hypot(own[0], own[1], own[2]);
         if (!(length > 1e-12)) continue;
-        const sign =
-          own[0] * inward[0] + own[1] * inward[1] + own[2] * inward[2] < 0
-            ? -1
-            : 1;
+        // The profile runs anticlockwise seen from the front, so the lining is wound towards the
+        // hole's axis. Each triangle has its own normal, which leans with the splay of the hole.
         const normal: Vec3 = [
-          (sign * own[0]) / length,
-          (sign * own[1]) / length,
-          (sign * own[2]) / length,
+          own[0] / length,
+          own[1] / length,
+          own[2] / length,
         ];
         writeLining(triangle, normal, side, wallPart);
       }
     }
   };
-  const { front, depth } = frame;
-  const [near, far] = liningsOf(frame);
+  const [near, far] = revealsOf(frame);
   if (!frame.through) {
     lining(near, frame.frontMark);
-    const indices = triangulate(front);
-    const points = front.map((p) => holePoint(frame, p, depth));
-    const triangles: [Vec3, Vec3, Vec3][] = [];
-    for (let i = 0; i + 2 < indices.length; i += 3) {
-      triangles.push([
-        points[indices[i] as number] as Vec3,
-        points[indices[i + 1] as number] as Vec3,
-        points[indices[i + 2] as number] as Vec3,
-      ]);
+    for (const face of recessFaces(frame)) {
+      if (face.length < 3) continue;
+      const indices = triangulate(face.map(([x, , z]): Point => [x, z]));
+      const points = face.map(([x, y, z]) => holePoint(frame, [x, z], y));
+      const [lo, hi] = [
+        face.reduce((a, b) => (b[0] < a[0] ? b : a)),
+        face.reduce((a, b) => (b[0] > a[0] ? b : a)),
+      ];
+      const slope = (hi[1] - lo[1]) / (hi[0] - lo[0]);
+      const towards = normalise(sub(scale(frame.x, slope), frame.y));
+      const normal: Vec3 = [towards[0], towards[1], 0];
+      for (let i = 0; i + 2 < indices.length; i += 3)
+        writeLining(
+          [0, 1, 2].map((k) => points[indices[i + k] as number]) as [
+            Vec3,
+            Vec3,
+            Vec3,
+          ],
+          normal,
+          frame.frontMark,
+          "recess-back",
+        );
     }
-    const normal: Vec3 = [-frame.y[0], -frame.y[1], 0];
-    for (const triangle of triangles)
-      writeLining(triangle, normal, frame.frontMark, "recess-back");
     return;
   }
   const filled = placed.opening.kind !== undefined;

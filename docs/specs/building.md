@@ -655,7 +655,7 @@ The whole of what an opening cuts, from face to face or to its depth, lies withi
 
 A hole may reach the top of a free-standing wall. It is then open above, as a gate in a yard wall is.
 
-A hole in a curved wall is cut square to the chord of the arc at the hole's centre: the chord between the two points of the arc either side of the centre, each half the hole's `width` from it, measured along the chord. The filling is flat, and without `front` or `back` the jambs are parallel. The jambs meet both faces of the wall. The back of a recess is flat as well, and lies `depth` behind the farthest point of the face across the hole, or as far behind it as the wall has room for.
+A hole in a curved wall is cut square to the chord of the arc at the hole's centre: the chord between the two points of the arc either side of the centre, each half the hole's `width` from it, measured along the chord. The filling is flat, and without `front` or `back` the jambs are parallel. The jambs meet both faces of the wall. The back of a recess is flat as well, and lies `depth` behind the farthest point of the face across the hole, or as far behind it as the wall has room for. Where the facets that a very thin wall is drawn with leave no room for a flat back, the back follows them.
 
 ```json
 {
