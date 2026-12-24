@@ -881,7 +881,7 @@ The builder checks that:
 
 ### The two methods
 
-`poly` appends a convex, planar polygon as a fan of triangles with one flat normal. The normal is the one from which `points` run anticlockwise. `facing` is a direction in the placement's frame, of any length. When it is given and the normal points away from it, the polygon is turned over. `uvs` is one value for each point, or a function of the point and the normal. `colour` is one colour, one for each point, or a function of the point.
+`poly` appends a convex, planar polygon as triangles with one flat normal. They are a fan from the first point, or another division of the same points where a triangle of the fan would be under 0.05 mm high. Rounding to single precision can turn over a triangle this low. No division avoids one where two corners are closer together than that, or where the whole polygon is narrower, so a look should merge such corners and leave out such a polygon. The normal is the one from which `points` run anticlockwise. `facing` is a direction in the placement's frame, of any length. When it is given and the normal points away from it, the polygon is turned over. `uvs` is one value for each point, or a function of the point and the normal. `colour` is one colour, one for each point, or a function of the point.
 
 `grid` appends the patch between four corners as `nu` by `nv` quadrilaterals with one flat normal. `a` runs from 0 at `c00` to 1 at `c10`, and `t` from 0 at `c00` to 1 at `c01`. The normal is that of the polygon `c00`, `c10`, `c11`, `c01`, found by Newell's method, so the corners need not lie in one plane, and `facing` turns the patch over as it does a polygon. `uv` and `colour` are functions of `a` and `t`.
 

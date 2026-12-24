@@ -473,7 +473,10 @@ export interface MeshBuffer {
   colours: number[];
   indices: number[];
 
-  /** Appends a convex, planar polygon as a fan of triangles with one flat normal. */
+  /**
+   * Appends a convex, planar polygon as triangles with one flat normal: a fan from its first point,
+   * or another division where a triangle of the fan would be a sliver.
+   */
   poly(
     points: Vec3[],
     uvs: Vec2[] | ((point: Vec3, normal: Vec3) => Vec2),
