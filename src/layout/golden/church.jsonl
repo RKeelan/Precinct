@@ -155,7 +155,7 @@
 {"feature":"ringing-chamber:2","material":"masonry","part":"wall","side":"inside","occurrence":1,"triangles":35,"digest":"c395641dfafa7069c258d261fda1b27285dc95d20c4bea90de3ba9de766abc19"}
 {"feature":"ringing-chamber:2","material":"masonry","part":"wall","side":"outside","occurrence":1,"triangles":16,"digest":"c4b05dac39ebd442a347741a66c1b20431ee7ac70807a6c402ae7fae7087d1df"}
 {"feature":"ringing-chamber:3:stretch-0","material":"masonry","part":"wall","side":"inside","occurrence":1,"triangles":31,"digest":"a7843596af222eb899f0a732671ddb9b7b8095178d1cb9c660631e32973ddad8"}
-{"feature":"ringing-chamber:3:stretch-0","material":"masonry","part":"wall","side":"outside","occurrence":1,"triangles":58,"digest":"043ad938f6ca0584ea3f4939d41a2a70f88915fc25ca65e458db5d72813dd909"}
+{"feature":"ringing-chamber:3:stretch-0","material":"masonry","part":"wall","side":"outside","occurrence":1,"triangles":51,"digest":"40555604f3ce4468f770783e099c0c72ebe639d7008065a4cee67ea46dd310d2"}
 {"feature":"ringing-chamber:3:stretch-1","material":"masonry","part":"wall","side":"inside","occurrence":1,"triangles":9,"digest":"3ce074e85ff1d0f8684420ac75ec5afce68165c8ac1ad201589ce03da5298da9"}
 {"feature":"ringing-chamber:3:stretch-1","material":"masonry","part":"wall","side":"outside","occurrence":1,"triangles":14,"digest":"32c4d95b4d8ce82b952577615109fa3007790097eb648165c65f5c17bdfdeba3"}
 {"feature":"ringing-light-east","material":"masonry","part":"reveal","side":"inside","occurrence":1,"triangles":30,"digest":"fb0f57df931f51070e40e28c8dca527937b34ab1bc5f63e863980860a9e5a5cd"}

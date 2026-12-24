@@ -1261,63 +1261,38 @@ describe("construction bands", () => {
   });
 
   test("a sloping wall foot uses each foot override over its share of the slope", () => {
-    const file = fileWith({
-      spaces: {
-        hall: {
-          level: "ground",
-          outline: { rect: [0, 0, 6, 4] },
-          ceiling: "roof",
-          edges: [
-            null,
-            {
-              wall: "stone",
+    const { built } = checked(
+      modelOf(
+        fileWith({
+          walls: {
+            raised: {
+              path: [
+                [8, 0],
+                [8, 4],
+              ],
+              construction: "masonry",
+              thickness: 0.5,
+              base: [1, 5],
+              top: 6,
               bands: [{ from: 3, construction: "timber-frame" }],
             },
-            null,
-            null,
-          ],
-        },
-        lean: {
-          level: "ground",
-          outline: { rect: [6, 0, 2, 4] },
-          ceiling: "roof",
-        },
-      },
-      roofs: {
-        main: { kind: "flat", over: "hall", eaves: 6 },
-        slope: {
-          kind: "pitched",
-          over: "lean",
-          eaves: 1,
-          slopes: [45, null, null, null],
+          },
+        }),
+      ),
+      {
+        ...materials,
+        constructions: {
+          ...materials.constructions,
+          masonry: { material: "masonry", parts: { foot: "ashlar" } },
+          "timber-frame": { material: "oak", parts: { foot: "tile" } },
         },
       },
-      openings: {
-        entry: {
-          on: "hall",
-          edge: 0,
-          at: 3,
-          kind: "door",
-          width: 1,
-          height: 2,
-          entrance: true,
-        },
-      },
-    });
-    const { layout } = layOutAsFarAsBuilt(modelOf(file), "full");
-    const built = buildLayout(layout, {
-      ...materials,
-      constructions: {
-        ...materials.constructions,
-        masonry: { material: "masonry", parts: { foot: "ashlar" } },
-        "timber-frame": { material: "oak", parts: { foot: "tile" } },
-      },
-    });
+    );
     const foot = (material: string, base: number, top: number) =>
       faces(
         built,
         (p) =>
-          p.feature === "hall:1" &&
+          p.feature === "raised" &&
           p.part === "wall" &&
           p.material === material,
       ).filter(
@@ -1326,8 +1301,8 @@ describe("construction bands", () => {
           normal[1] > 0.5 &&
           corners.every(([, , z]) => z >= base - 1e-5 && z <= top + 1e-5),
       );
-    // Each half spans 2 m along the wall. The end mitre takes a triangle off the foot.
-    const half = (2 * 0.5 - 0.25 ** 2 / 2) * Math.SQRT2;
+    // Each half spans 2 m along the wall.
+    const half = 2 * 0.5 * Math.SQRT2;
     expect(total(foot("ashlar", 1, 3))).toBeCloseTo(half, 5);
     expect(total(foot("tile", 3, 5))).toBeCloseTo(half, 5);
   });

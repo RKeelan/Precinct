@@ -425,10 +425,23 @@ interface FarRange {
   top: number;
 }
 
+/** A part of a wall's sloping top or foot, over which its height is linear along the stretch. */
+interface SlopingFace {
+  stretch: Segment;
+  ring: Ring;
+  /** The heights of the whole top or foot, and the range along the stretch that the part covers. */
+  profile: Profile;
+  from: number;
+  to: number;
+  up: boolean;
+  maker: Maker;
+}
+
 /** The faces gathered for the walls before they are divided and written. */
 class Gathered {
   readonly planes = new Planes();
   readonly levels = new Map<number, Level>();
+  readonly slopes: SlopingFace[] = [];
   /** The far faces of party walls and the corners at their ends. */
   readonly party: FarRange[] = [];
 
@@ -662,13 +675,10 @@ function standing(
 }
 
 /**
- * The top or the foot of a body's piece: flat at the piece's bound where the body's profile lies
- * beyond it, and following the profile elsewhere. A flat part is gathered at its height; a sloping
- * part is written at once.
+ * Gathers the top or the foot of a body's piece: flat at the piece's bound where the body's profile
+ * lies beyond it, and following the profile elsewhere.
  */
 function cap(
-  context: Context,
-  shell: Shell,
   gathered: Gathered,
   stretch: Segment,
   ring: Ring,
@@ -722,47 +732,115 @@ function cap(
       flat(part, bound);
       continue;
     }
+    gathered.slopes.push({
+      stretch,
+      ring: part,
+      profile,
+      from: lo,
+      to: hi,
+      up,
+      maker,
+    });
+  }
+}
+
+/** Whether two faces along one stretch lie in one plane where they pass each other. */
+function inOnePlane(a: SlopingFace, b: SlopingFace): boolean {
+  const from = Math.max(a.from, b.from);
+  const to = Math.min(a.to, b.to);
+  return (
+    to - from > 1e-9 &&
+    [from, to].every(
+      (at) =>
+        Math.abs(heightAt(a.profile, at) - heightAt(b.profile, at)) <= 1e-6,
+    )
+  );
+}
+
+/**
+ * Writes the sloping tops and feet of walls. Where a wall stands on another's sloping top, as where
+ * one of two houses that share a wall is the taller, neither the top nor the foot on it shows.
+ */
+function writeSlopes(
+  context: Context,
+  shell: Shell,
+  slopes: readonly SlopingFace[],
+): void {
+  const along = new Map<Segment, SlopingFace[]>();
+  for (const face of slopes) {
+    const faces = along.get(face.stretch);
+    if (faces === undefined) along.set(face.stretch, [face]);
+    else faces.push(face);
+  }
+  for (const face of slopes) {
+    const { stretch, ring, profile, from, to, up, maker } = face;
+    const against = (along.get(stretch) ?? []).filter(
+      (other) => other.up !== up && inOnePlane(face, other),
+    );
+    // The parts that show, each with a point inside it, away from its edges.
+    const parts =
+      against.length === 0
+        ? [{ triangles: trianglesIn(ring), sample: undefined }]
+        : arrange(
+            ringSegments([ring, ...against.map((other) => other.ring)]),
+          ).filter(
+            ({ sample }) =>
+              inRing(sample, ring) &&
+              !against.some((other) => inRing(sample, other.ring)),
+          );
+    const axis = normalise(sub(stretch.end, stretch.start));
+    const origin = dot(stretch.start, axis);
     const z = (p: Point) =>
       heightAt(
         profile,
         Math.max(0, Math.min(stretch.length, dot(p, axis) - origin)),
       );
-    const points: Vec3[] = part.map((p) => [p[0], p[1], z(p)]);
     const slope =
-      (heightAt(profile, hi) - heightAt(profile, lo)) / Math.max(hi - lo, 1e-9);
+      (heightAt(profile, to) - heightAt(profile, from)) /
+      Math.max(to - from, 1e-9);
     const normal: Vec3 = up
       ? [-slope * axis[0], -slope * axis[1], 1]
       : [slope * axis[0], slope * axis[1], -1];
-    const indices = triangulate(part);
-    const triangles: [Vec3, Vec3, Vec3][] = [];
-    for (let i = 0; i + 2 < indices.length; i += 3) {
-      triangles.push([
-        points[indices[i] as number] as Vec3,
-        points[indices[i + 1] as number] as Vec3,
-        points[indices[i + 2] as number] as Vec3,
-      ]);
-    }
-    let side: Side = "outside";
-    if (!up) {
-      // A point inside the first triangle, away from the part's edges.
-      const [t0, t1, t2] = triangles[0] ?? [];
-      if (t0 !== undefined && t1 !== undefined && t2 !== undefined) {
-        const p: Point = [
-          (t0[0] + t1[0] + t2[0]) / 3,
-          (t0[1] + t1[1] + t2[1]) / 3,
-        ];
+    for (const { triangles, sample } of parts) {
+      const [first] = triangles;
+      if (first === undefined) continue;
+      let side: Side = "outside";
+      if (!up) {
+        const p = sample ?? middleOf(first);
         side = markBeyondVertical(context, p, z(p), -1) ?? "outside";
       }
+      writeConstruction(
+        shell,
+        solidOwner(maker, side, up ? "top" : "foot"),
+        maker.bands,
+        triangles.map(
+          (triangle) =>
+            triangle.map((p) => [p[0], p[1], z(p)]) as [Vec3, Vec3, Vec3],
+        ),
+        normal,
+        up,
+      );
     }
-    writeConstruction(
-      shell,
-      solidOwner(maker, side, up ? "top" : "foot"),
-      maker.bands,
-      triangles,
-      normal,
-      up,
-    );
   }
+}
+
+/** The middle of a triangle. */
+function middleOf([a, b, c]: [Point, Point, Point]): Point {
+  return [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3];
+}
+
+/** The triangles a ring divides into. */
+function trianglesIn(ring: Ring): [Point, Point, Point][] {
+  const indices = triangulate(ring);
+  return Array.from(
+    { length: Math.floor(indices.length / 3) },
+    (_, k) =>
+      [0, 1, 2].map((i) => ring[indices[3 * k + i] as number]) as [
+        Point,
+        Point,
+        Point,
+      ],
+  );
 }
 
 /** The bodies whose shell can be made at this detail. */
@@ -921,8 +999,6 @@ export function makeWalls(
         for (const part of standing(stretch.edge, ring, profiles, piece)) {
           for (const up of [true, false]) {
             cap(
-              context,
-              shell,
               gathered,
               stretch.edge,
               part,
@@ -941,6 +1017,7 @@ export function makeWalls(
       }
     }
   }
+  writeSlopes(context, shell, gathered.slopes);
   for (const fill of bodies.fills) {
     if (fill.top === undefined) continue;
     const ring = outlinePoints(fill.outline, context.lod);
