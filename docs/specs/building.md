@@ -818,7 +818,7 @@ A shaft is an opening through floors: a stairwell, a hatch, a smoke hole. It is 
 
 The builder cuts the shaft from every floor whose height is above `from` and no higher than `to`, with its slab and the flat ceiling under it. It cuts a roof or the ground likewise, by the height of the surface. The floor at `from` is left whole, so a shaft from a cellar's floor to the ground floor opens the ground floor only. A shaft does not pass through a vault.
 
-A barrier is made at every floor the shaft cuts. A floor here is what it is for a [stair](#stairs), so the ground and a walkable roof are included. The barrier runs along each part of the shaft's outline that the floor meets, clear of the face of every wall, and that no stair arrives at. It stands on the floor, beside the shaft, with one face on the outline, and rises by `height`. Where two lengths of it meet at a corner they join as walls do. A barrier is not a wall: it makes no stretch, and no opening is placed on it.
+A barrier is made at every floor the shaft cuts. A floor here is what it is for a [stair](#stairs), so the ground and a walkable roof are included. The barrier runs along each part of the shaft's outline that the floor meets, clear of the face of every wall, and that no stair arrives at. For a barrier, a newel arrives at its lowest and highest heights only over the half of its exit that has treads, since its treads start or end at the middle of the exit, with the open shaft beyond. It stands on the floor, beside the shaft, with one face on the outline, and rises by `height`. Where two lengths of it meet at a corner they join as walls do. A barrier is not a wall: it makes no stretch, and no opening is placed on it.
 
 ```json
 {

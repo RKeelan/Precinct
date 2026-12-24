@@ -2125,7 +2125,7 @@ const HALF_EXIT = Math.PI / 6;
 
 /**
  * Where stairs arrive at a height, in the plot's frame: the line across the end of each flight or
- * ladder, square to its path there, and the part of the rim that is each newel's exit.
+ * ladder, square to its path there, and the part of each newel's exit that its treads reach.
  */
 function stairEnds(context: Context, z: number): Edge[] {
   return allHolders(context.model).flatMap((holder) =>
@@ -2139,14 +2139,22 @@ function stairEnds(context: Context, z: number): Edge[] {
   );
 }
 
-/** Where a stair arrives at the height it serves at `index`, in its holder's frame. */
+/**
+ * Where a stair arrives at the height it serves at `index`, in its holder's frame. A newel's treads
+ * start at the middle of its lowest exit and end at the middle of its highest, with the open well
+ * beyond, so at each of those it arrives only over the half of the exit that has treads.
+ */
 function stairEnd(stair: Stair, index: number): Edge[] {
   if ("exits" in stair) {
     const exit = stair.exits[index];
     if (exit === undefined) return [];
     const rim = circleEdge(stair.position, stair.diameter / 2);
-    const startAngle = (exit * Math.PI) / 180 - HALF_EXIT;
-    return [partBetween({ ...rim, startAngle }, 0, 2 * HALF_EXIT * rim.radius)];
+    const middle = (exit * Math.PI) / 180;
+    const below = index === 0 ? 0 : HALF_EXIT;
+    const above = index === stair.exits.length - 1 ? 0 : HALF_EXIT;
+    const startAngle = middle - (stair.clockwise ? above : below);
+    const length = (below + above) * rim.radius;
+    return [partBetween({ ...rim, startAngle }, 0, length)];
   }
   const { edges } = stair.centreline;
   const edge = index === 0 ? edges[0] : edges[edges.length - 1];
