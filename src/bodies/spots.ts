@@ -139,7 +139,10 @@ export function masonryFace(
  * The ranges of heights through which masonry stands at a point: the bodies of walls and the
  * masses whose outlines hold it.
  */
-export function masonryAt(layout: Layout, p: Point): [number, number][] {
+export function masonryAt(
+  layout: Pick<Layout, "pieces" | "plan">,
+  p: Point,
+): [number, number][] {
   const ranges: [number, number][] = [];
   for (const pieces of layout.pieces) {
     for (const piece of pieces) {

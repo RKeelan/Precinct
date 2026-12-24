@@ -2,7 +2,9 @@
  * What stands at each end of an arcade, and where its end openings stop (building.md, Arcades and
  * colonnades).
  *
- * An end that meets a wall as high as the openings stops at the wall's face. At any other, the
+ * An end that meets a wall as high as the openings stops at the wall's face. Where the walls there
+ * stand behind only part of the arcade's thickness, as where a thinner wall runs on, a short length of
+ * the arcade's own wall comes first, for its arch to rest on. At any other end, the
  * opening stops at the side of the support on the end line, or at the face of whatever else stands
  * there where that is farther in: a lower wall, or another arcade. Whatever meets the arcade at a
  * slant reaches farther along one of the arcade's faces than along the other, and the opening is
@@ -29,6 +31,7 @@ import {
 } from "../model/vector.ts";
 import type { Plan } from "../walls/plan.ts";
 import type { NodeSlice } from "./junctions.ts";
+import { covers } from "./spots.ts";
 import type { ArcadeEnd, Body, EndSupport } from "./types.ts";
 
 /** An arcade, as far as its ends depend on it. */
@@ -180,11 +183,36 @@ function halfAlong({ row, ray, group }: FreeEnd): number {
   return (turned ? size.depth : size.width) / 2;
 }
 
+/** The ranges of heights through which masonry stands at a point in plan. */
+export type MasonryAt = (p: Point) => [number, number][];
+
+/** How far behind the side of an opening to look for the masonry there, in metres. */
+const BEHIND = 0.002;
+
+/**
+ * Whether masonry stands behind the whole side of an end opening that stops at a distance from the
+ * end line.
+ */
+function isBacked(
+  row: Row,
+  { point, ray }: Pick<FreeEnd, "point" | "ray">,
+  distance: number,
+  masonryAt: MasonryAt,
+): boolean {
+  if (row.edge.shape !== "segment") return true;
+  const middle = add(point, scale(ray, distance - BEHIND));
+  const across = scale(right(ray), row.thickness / 2 - TOLERANCE);
+  return [-1, -0.5, 0, 0.5, 1].every((k) =>
+    covers(masonryAt(add(middle, scale(across, k))), row.sill, row.high),
+  );
+}
+
 /** Where the end openings of each arcade stop. */
 export function endBounds(
   rows: readonly Row[],
   byNode: ReadonlyMap<number, NodeSlice[]>,
   bodies: Body[],
+  masonryAt: MasonryAt,
 ): Bounds[] {
   const free: { node: number | undefined; end: Omit<FreeEnd, "group"> }[] = [];
   const bounds = rows.map((row): Partial<Bounds> => {
@@ -197,11 +225,14 @@ export function endBounds(
       const neighbours = neighboursAt(row, slices, bodies);
       const reach = junctionReach(row, ray, slices, bodies);
       const walls = neighbours.filter(({ body }) => body.is === "wall");
+      const { point } = station;
       if (walls.some(({ top }) => top > row.high - TOLERANCE)) {
         const projection = row.arcade.respond?.projection ?? 0;
-        found[at] = { bound: reach + projection };
+        const length = isBacked(row, { point, ray }, reach, masonryAt)
+          ? 0
+          : widthOf(row.arcade) / 2;
+        found[at] = { bound: reach + length + projection };
       } else {
-        const { point } = station;
         free.push({
           node,
           end: { row, at, point, ray, neighbours, bound: reach },

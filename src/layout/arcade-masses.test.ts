@@ -12,7 +12,12 @@ import { layOut } from "./index.ts";
 import { trianglesOf } from "./test-closure.ts";
 import { randomOf } from "./test-coverage.ts";
 import { buriedFaces, modelOf, overlaps } from "./test-outdoor.ts";
-import { hollowMasses, misjudged, testRange } from "./test-range-checks.ts";
+import {
+  hollowMasses,
+  misjudged,
+  misplacedReveals,
+  testRange,
+} from "./test-range-checks.ts";
 import { randomRange, range } from "./test-ranges.ts";
 import { describeProblems, sightlineProblems } from "./test-sightlines.ts";
 
@@ -76,6 +81,7 @@ function faults(model: Built): string[] {
   return [
     ...buriedFaces(build(model, plain, "full"), model),
     ...hollowMasses(model),
+    ...misplacedReveals(model),
     ...[pair.near, pair.mid].flatMap((drawing) =>
       describeProblems(sightlineProblems(model, drawing, { rays: 40 })),
     ),
@@ -235,7 +241,7 @@ describe("a mass that fills the opening of an arcade", () => {
 });
 
 describe("random masses in an arcade's bays", () => {
-  test.each([1, 2, 3, 4])("have masonry behind every face (%i)", (seed) => {
+  test.each([1, 2, 3, 4])("have faces only where they show (%i)", (seed) => {
     const random = randomOf(seed);
     let valid = 0;
     for (let i = 0; i < 18; i++) {
@@ -243,7 +249,9 @@ describe("random masses in an arcade's bays", () => {
       if (checkBuilding(JSON.stringify(file)).length > 0) continue;
       valid++;
       const { masses } = file.buildings.range as unknown as { masses: object };
-      expect(hollowMasses(modelOf(file)), JSON.stringify(masses)).toEqual([]);
+      const model = modelOf(file);
+      const found = [...hollowMasses(model), ...misplacedReveals(model)];
+      expect(found, JSON.stringify(masses)).toEqual([]);
     }
     expect(valid).toBeGreaterThan(12);
   });

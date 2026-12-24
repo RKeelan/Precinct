@@ -57,7 +57,7 @@ import {
   pointBeside,
   ringArea,
 } from "./arrangement.ts";
-import { type OpenBay, openHeights } from "./bays.ts";
+import { inBay, type OpenBay, openHeights } from "./bays.ts";
 import { type Detail, type Lod, outlinePoints, uniform } from "./facet.ts";
 import { leastGap, type Openness, opennessOf } from "./openness.ts";
 import { exteriorDetail } from "./plot-curves.ts";
@@ -708,6 +708,13 @@ function classifyRegion(
     const found = inSpace(space);
     if (found !== undefined) return found;
   }
+  // The bay of a sunken arcade is open below the ground through the whole of its wall.
+  const bay =
+    z < 0 ? context.bays?.find((each) => inBay([each], p, z)) : undefined;
+  if (bay !== undefined)
+    return bay.space === undefined
+      ? { is: "air" }
+      : { is: "space", space: bay.space, side: markOf(context, bay.space.id) };
   if (open !== undefined) {
     // An area sunk below the ground stops where a building takes the ground's place.
     return z < floorAt(context, open, p) ||

@@ -10,6 +10,7 @@ import { shellGaps, trianglesOf } from "../layout/test-closure.ts";
 import { randomOf } from "../layout/test-coverage.ts";
 import { overlaps } from "../layout/test-outdoor.ts";
 import { randomPlot } from "../layout/test-plots.ts";
+import { misplacedReveals } from "../layout/test-range-checks.ts";
 import { range } from "../layout/test-ranges.ts";
 import { at, caster } from "../layout/test-rays.ts";
 import type { Model, Vec3 } from "../look.ts";
@@ -118,6 +119,8 @@ function plotOf(
     buildings: { ...file.buildings, ...buildings },
   } as unknown as BuildingFile;
 }
+
+const square = (size: number) => ({ width: size, depth: size });
 
 /** An arcade or a colonnade along one edge of a room. */
 const bays = (kind: string) => ({
@@ -796,6 +799,56 @@ test("a face at the end of a colonnade on the edge of a yard is made once", () =
   });
   const file = plotOf(yardOf([22, 4, 7, 8]), { buildings: { house } });
   expect(overlaps(buildExteriors(modelOf(file), plain))).toEqual([[], []]);
+});
+
+describe("a sunken arcade beside a pool, between a low wall and a thinner one", () => {
+  const { arcade } = bays("arcade");
+  const { house } = pair([
+    {
+      floor: -0.5,
+      edges: [
+        { arcade: { ...arcade, support: { kind: "pier", ...square(0.3) } } },
+        "open",
+        null,
+        low,
+      ],
+    },
+    {
+      floor: -0.5,
+      edges: [
+        { wall: { construction: "masonry", thickness: 0.2 } },
+        null,
+        null,
+        null,
+      ],
+    },
+  ]);
+  // The mass hides the middle of the arcade's side at the low wall.
+  const { pier: stub } = pier({ rect: [0, -0.1, 0.5, 0.2] }, -0.5, 0.4).masses;
+  const masses = { stub: { ...stub, mode: "additive" } };
+  const besidePool = (spaces: object) =>
+    modelOf(
+      plotOf(yardOf([21, 1, 8, 8], { pool: area([21, 5, 8, 4], -0.7) }), {
+        spaces,
+        buildings: { house: { ...house, masses } },
+      }),
+    );
+  const hidden = (model: BuildingModel) =>
+    misplacedReveals(model).filter((found) => found.includes("hidden"));
+
+  test("is closed, with each face made once where it shows", () => {
+    const model = besidePool({});
+    expect(openings(model)).toEqual([]);
+    expect(misplacedReveals(model)).toEqual([]);
+    expect(overlaps(buildExteriors(model, plain))).toEqual([[], []]);
+  });
+
+  test("has a side less both the wall's face in its plane and a mass that hides it", () => {
+    // The face of the low wall shows in the arcade where a yard ends on the arcade's line.
+    const model = besidePool({ court: yardOf([21, 9, 8, 8]) });
+    expect(hidden(model)).toEqual([]);
+    expect(overlaps(buildExteriors(model, plain))).toEqual([[], []]);
+  });
 });
 
 test("a pool sunk through a raised deck is in the coverage, and the ground is not over it", () => {
