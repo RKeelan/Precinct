@@ -92,6 +92,8 @@ const BEYOND = 0.05;
 const OPEN = 0.3;
 /** The spacing of the points of a floor whose distance from daylight is measured. */
 const SPACING = 0.5;
+/** The most steps between those points along either axis. Over 200 m, the points are further apart. */
+const MOST_STEPS = 400;
 /** Where an opening is looked through: shares of its width from its centre, and of its height. */
 const ACROSS = [-0.4, -0.2, 0, 0.2, 0.4];
 const UP = [0.15, 0.4, 0.65];
@@ -560,7 +562,13 @@ function farthest(layout: Layout, room: PlanSpace, lights: Edge[]): number {
     sliceAt(interior, room.floor + TOLERANCE)?.outline ?? room.outline;
   const { min, max } = boxOf(outline);
   const steps = [0, 1].map((k) =>
-    Math.max(1, Math.ceil(((max[k] as number) - (min[k] as number)) / SPACING)),
+    Math.min(
+      MOST_STEPS,
+      Math.max(
+        1,
+        Math.ceil(((max[k] as number) - (min[k] as number)) / SPACING),
+      ),
+    ),
   ) as [number, number];
   let most = 0;
   const measure = (p: Point) => {

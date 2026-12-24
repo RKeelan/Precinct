@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import house from "../../examples/house.building.json";
 import church from "../../examples/parish-church.building.json";
+import buildingSchema from "../../schema/building-v1.json";
 import type { Finding } from "../findings.ts";
 import { parseBuilding, parseLandmark, parseScene } from "./parse.ts";
 
@@ -211,6 +212,82 @@ describe("parseBuilding", () => {
         path: "/plot/outline/rect/2",
       },
     ]);
+  });
+
+  test.each<[string, Parameters<typeof changedHouse>[0], string]>([
+    [
+      "/plot/outline/rect/2",
+      (f) => {
+        f.plot.outline = { rect: [0, 0, 10_000.001, 16] };
+      },
+      "must be at most 10000",
+    ],
+    [
+      "/plot/outline/circle/0",
+      (f) => {
+        f.plot.outline = { circle: [-10_000.001, 0, 5] };
+      },
+      "must be at least -10000",
+    ],
+    [
+      "/buildings/house/spaces/hall/floor",
+      (f) => {
+        f.buildings.house.spaces.hall.floor = 1000.001;
+      },
+      "must be at most 1000",
+    ],
+    [
+      "/buildings/house/divisions/bays/pattern/0/count",
+      (f) => {
+        f.buildings.house.divisions = {
+          bays: { from: [0, 0], to: [6, 0], pattern: [{ count: 501 }] },
+        };
+      },
+      "must be at most 500",
+    ],
+  ])("reports a number at %s beyond its limit", (path, change, message) => {
+    expect(findingsOf(changedHouse(change))).toEqual([
+      expect.objectContaining({ category: "schema", message, path }),
+    ]);
+  });
+
+  test("accepts a plot of several kilometres", () => {
+    const file = changedHouse((f) => {
+      f.plot.outline = { rect: [-10_000, -10_000, 10_000, 10_000] };
+    });
+    expect(parseBuilding(file).ok).toBe(true);
+  });
+
+  test("the schema limits every length, coordinate, height and count of things to build", () => {
+    // Angles turn, the numbers of edges, bays and lines are looked up, and a ceiling's span is
+    // compared with the bays there are, so none of them sets how much there is to do.
+    const free = new Set([
+      "north",
+      "facing",
+      "rotation",
+      "axis",
+      "exits",
+      "index",
+      "span",
+    ]);
+    const limitless: string[] = [];
+    const visit = (node: unknown, path: string[]) => {
+      if (typeof node !== "object" || node === null) return;
+      const { type, maximum, exclusiveMaximum } = node as Record<
+        string,
+        unknown
+      >;
+      if (
+        (type === "number" || type === "integer") &&
+        (maximum ?? exclusiveMaximum) === undefined &&
+        !path.some((key) => free.has(key))
+      )
+        limitless.push(path.join("/"));
+      for (const [key, value] of Object.entries(node))
+        visit(value, [...path, key]);
+    };
+    visit(buildingSchema, []);
+    expect(limitless).toEqual([]);
   });
 
   test("reports a height of the wrong type once", () => {

@@ -88,6 +88,7 @@ A member the schema does not define is a schema error.
 ### Units and resolution
 
 - Lengths, coordinates and heights are in metres, and each is a whole number of millimetres. There is no grid.
+- A length or a coordinate in plan is at most 10,000 m, and a coordinate at least −10,000 m. A height, or a length measured upward, is at most 1,000 m, and a height at least −1,000 m. A model holds positions in single precision, which rounds a coordinate by up to 0.03 mm within 1 km of the plot's origin and by up to 0.5 mm at 10 km, so fine detail is best kept within 1 km.
 - Angles are in degrees, to a thousandth of a degree. An angle in plan is measured anticlockwise from the +x axis, seen from above.
 - Positions are compared in plot coordinates. Two points coincide when they lie within 1 mm of each other.
 - Two straight segments coincide along the length between two of their four end points when each of those two points lies within 1 mm of the other segment. Two arcs coincide likewise, when their centres and their radii also agree within 1 mm. Segments that only cross, at whatever angle, meet at one point. Where two centrelines coincide, the one that belongs to the feature whose identifier sorts first is the centreline of both.
@@ -584,7 +585,7 @@ Each entry of `pattern` is one of:
 - `{ "count": n, "length": l }`: _n_ bays of length _l_ each;
 - `{ "count": n }`: _n_ equal bays that share whatever length the other entries leave.
 
-Without an entry that shares, the lengths add up to the length of the axis. With more than one, every shared bay is the same length. Every bay is longer than zero.
+Without an entry that shares, the lengths add up to the length of the axis. With more than one, every shared bay is the same length. Every bay is longer than zero. A `count` is at most 500.
 
 A division of _n_ bays has _n_ + 1 division lines. Bays are numbered from 0 at `from`, and lines likewise, so bay _i_ lies between line _i_ and line _i_ + 1. A division line runs square to the axis, without limit, so a division on a nave's axis also divides the aisle walls, the clerestory and the vault. Piers and buttresses stand on lines, and windows and vault compartments fill bays.
 
@@ -999,7 +1000,7 @@ An opening kind fills a hole. It takes its size from the hole, and its bounds ar
 
 - `door`: a door. `leaves` is 1 or 2, and defaults to 1. `wicket` is the `width` and `height` of a small door set in one leaf.
 - `gate`: a gate of bars or open framing. `leaves` and `wicket` as for a door.
-- `window`: a window. `lights` is the number of lights side by side under the head, and defaults to 1. Variants name the filling: `window.glazed`, `window.shuttered`, `window.traceried`.
+- `window`: a window. `lights` is the number of lights side by side under the head, at most 100, and defaults to 1. Variants name the filling: `window.glazed`, `window.shuttered`, `window.traceried`.
 - `louvre`: fixed slats, as in a belfry opening.
 - `grille`: fixed bars.
 - `loop`: an arrow loop.

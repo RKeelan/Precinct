@@ -31,7 +31,26 @@
     "length": {
       "description": "A length in metres, greater than zero.",
       "type": "number",
-      "exclusiveMinimum": 0
+      "exclusiveMinimum": 0,
+      "maximum": 10000
+    },
+    "upright": {
+      "description": "A length measured upward in metres, greater than zero.",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1000
+    },
+    "coordinate": {
+      "description": "A coordinate in plan, or a distance along an edge to either side, in metres.",
+      "type": "number",
+      "minimum": -10000,
+      "maximum": 10000
+    },
+    "elevation": {
+      "description": "A height above or below zero, or above or below another height, in metres.",
+      "type": "number",
+      "minimum": -1000,
+      "maximum": 1000
     },
     "index": { "type": "integer", "minimum": 0 },
     "indexRange": {
@@ -43,14 +62,14 @@
     "point": {
       "description": "A plan position, [x, y].",
       "type": "array",
-      "items": { "type": "number" },
+      "items": { "$ref": "#/$defs/coordinate" },
       "minItems": 2,
       "maxItems": 2
     },
     "pathPoint": {
       "description": "A plan position, [x, y], or [x, y, bulge] where the edge that starts at the point is an arc.",
       "type": "array",
-      "items": { "type": "number" },
+      "items": { "$ref": "#/$defs/coordinate" },
       "minItems": 2,
       "maxItems": 3
     },
@@ -64,7 +83,7 @@
     "height": {
       "description": "A height: a number, a level's name, or a level and an offset.",
       "oneOf": [
-        { "type": "number" },
+        { "$ref": "#/$defs/elevation" },
         { "$ref": "#/$defs/id" },
         {
           "type": "object",
@@ -72,7 +91,7 @@
           "additionalProperties": false,
           "properties": {
             "level": { "$ref": "#/$defs/id" },
-            "offset": { "type": "number" }
+            "offset": { "$ref": "#/$defs/elevation" }
           }
         }
       ]
@@ -99,8 +118,8 @@
             "rect": {
               "type": "array",
               "prefixItems": [
-                { "type": "number" },
-                { "type": "number" },
+                { "$ref": "#/$defs/coordinate" },
+                { "$ref": "#/$defs/coordinate" },
                 { "$ref": "#/$defs/length" },
                 { "$ref": "#/$defs/length" }
               ],
@@ -117,8 +136,8 @@
             "circle": {
               "type": "array",
               "prefixItems": [
-                { "type": "number" },
-                { "type": "number" },
+                { "$ref": "#/$defs/coordinate" },
+                { "$ref": "#/$defs/coordinate" },
                 { "$ref": "#/$defs/length" }
               ],
               "items": false,
@@ -265,7 +284,7 @@
         "wall": { "$ref": "#/$defs/wallType" },
         "partition": { "$ref": "#/$defs/wallType" },
         "surface": { "$ref": "#/$defs/surfaceKind" },
-        "floor": { "$ref": "#/$defs/length" }
+        "floor": { "$ref": "#/$defs/upright" }
       }
     },
     "features": {
@@ -361,7 +380,7 @@
         "name": { "type": "string" },
         "origin": { "$ref": "#/$defs/point" },
         "rotation": { "$ref": "#/$defs/rotation" },
-        "datum": { "type": "number" },
+        "datum": { "$ref": "#/$defs/elevation" },
         "facing": { "type": "number" },
         "defaults": { "$ref": "#/$defs/defaults" },
         "wings": {
@@ -384,7 +403,7 @@
     },
     "level": {
       "oneOf": [
-        { "type": "number" },
+        { "$ref": "#/$defs/elevation" },
         {
           "type": "object",
           "required": ["height"],
@@ -392,7 +411,7 @@
           "properties": {
             "name": { "type": "string" },
             "as": { "$ref": "#/$defs/id" },
-            "height": { "type": "number" },
+            "height": { "$ref": "#/$defs/elevation" },
             "solid": { "type": "boolean" },
             "from": { "$ref": "#/$defs/height" },
             "construction": { "$ref": "#/$defs/constructionKind" }
@@ -422,7 +441,7 @@
             "required": ["count"],
             "additionalProperties": false,
             "properties": {
-              "count": { "type": "integer", "minimum": 1 },
+              "count": { "type": "integer", "minimum": 1, "maximum": 500 },
               "length": { "$ref": "#/$defs/length" }
             }
           }
@@ -433,7 +452,7 @@
       "description": "The members that place a thing along an edge.",
       "type": "object",
       "properties": {
-        "at": { "type": "number", "minimum": 0 },
+        "at": { "type": "number", "minimum": 0, "maximum": 10000 },
         "bay": {
           "oneOf": [
             { "$ref": "#/$defs/index" },
@@ -445,7 +464,7 @@
         "lines": { "$ref": "#/$defs/indexRange" },
         "vertex": { "const": true },
         "division": { "$ref": "#/$defs/id" },
-        "offset": { "type": "number" }
+        "offset": { "$ref": "#/$defs/coordinate" }
       }
     },
     "space": {
@@ -518,9 +537,9 @@
         "support": { "$ref": "#/$defs/arcadeSupport" },
         "respond": { "$ref": "#/$defs/arcadeRespond" },
         "sill": { "$ref": "#/$defs/height" },
-        "height": { "$ref": "#/$defs/length" },
+        "height": { "$ref": "#/$defs/upright" },
         "head": { "enum": ["flat", "round", "segmental", "pointed"] },
-        "rise": { "$ref": "#/$defs/length" },
+        "rise": { "$ref": "#/$defs/upright" },
         "wall": { "$ref": "#/$defs/wallType" }
       }
     },
@@ -630,7 +649,7 @@
       "properties": {
         "name": { "type": "string" },
         "outline": { "$ref": "#/$defs/outline" },
-        "rise": { "type": "number" },
+        "rise": { "$ref": "#/$defs/elevation" },
         "surface": { "$ref": "#/$defs/surfaceKind" }
       }
     },
@@ -659,7 +678,7 @@
           "additionalProperties": false,
           "properties": {
             "kind": { "$ref": "#/$defs/parapetKind" },
-            "height": { "$ref": "#/$defs/length" },
+            "height": { "$ref": "#/$defs/upright" },
             "side": { "enum": ["left", "right", "both"] },
             "thickness": { "$ref": "#/$defs/length" }
           }
@@ -698,8 +717,8 @@
       "additionalProperties": false,
       "properties": {
         "width": { "$ref": "#/$defs/length" },
-        "height": { "$ref": "#/$defs/length" },
-        "drop": { "type": "number", "minimum": 0 }
+        "height": { "$ref": "#/$defs/upright" },
+        "drop": { "type": "number", "minimum": 0, "maximum": 1000 }
       }
     },
     "hole": {
@@ -707,12 +726,12 @@
       "type": "object",
       "properties": {
         "width": { "$ref": "#/$defs/length" },
-        "height": { "$ref": "#/$defs/length" },
+        "height": { "$ref": "#/$defs/upright" },
         "head": { "$ref": "#/$defs/head" },
-        "rise": { "$ref": "#/$defs/length" },
+        "rise": { "$ref": "#/$defs/upright" },
         "front": { "$ref": "#/$defs/faceSize" },
         "back": { "$ref": "#/$defs/faceSize" },
-        "inset": { "type": "number", "minimum": 0 },
+        "inset": { "type": "number", "minimum": 0, "maximum": 10000 },
         "depth": { "$ref": "#/$defs/length" },
         "kind": { "$ref": "#/$defs/openingKind" },
         "leaves": { "enum": [1, 2] },
@@ -722,10 +741,10 @@
           "additionalProperties": false,
           "properties": {
             "width": { "$ref": "#/$defs/length" },
-            "height": { "$ref": "#/$defs/length" }
+            "height": { "$ref": "#/$defs/upright" }
           }
         },
-        "lights": { "type": "integer", "minimum": 1 },
+        "lights": { "type": "integer", "minimum": 1, "maximum": 100 },
         "length": { "$ref": "#/$defs/length" }
       },
       "allOf": [
@@ -949,7 +968,7 @@
         "depth": { "$ref": "#/$defs/length" },
         "projection": { "$ref": "#/$defs/length" },
         "span": { "$ref": "#/$defs/length" },
-        "height": { "$ref": "#/$defs/length" }
+        "height": { "$ref": "#/$defs/upright" }
       }
     },
     "roof": {
@@ -989,10 +1008,10 @@
             ]
           }
         },
-        "rise": { "$ref": "#/$defs/length" },
+        "rise": { "$ref": "#/$defs/upright" },
         "apex": { "$ref": "#/$defs/point" },
         "oculus": { "$ref": "#/$defs/length" },
-        "overhang": { "type": "number", "minimum": 0 },
+        "overhang": { "type": "number", "minimum": 0, "maximum": 10000 },
         "walkable": { "type": "boolean" },
         "parapet": {
           "type": "object",
@@ -1000,7 +1019,7 @@
           "additionalProperties": false,
           "properties": {
             "kind": { "$ref": "#/$defs/parapetKind" },
-            "height": { "$ref": "#/$defs/length" },
+            "height": { "$ref": "#/$defs/upright" },
             "thickness": { "$ref": "#/$defs/length" },
             "edges": {
               "type": "array",
@@ -1114,7 +1133,7 @@
         "edge": { "$ref": "#/$defs/index" },
         "sill": { "$ref": "#/$defs/height" },
         "width": { "$ref": "#/$defs/length" },
-        "height": { "$ref": "#/$defs/length" },
+        "height": { "$ref": "#/$defs/upright" },
         "line": false,
         "lines": false,
         "vertex": false
@@ -1136,7 +1155,7 @@
           "additionalProperties": false,
           "properties": {
             "construction": { "$ref": "#/$defs/constructionKind" },
-            "height": { "$ref": "#/$defs/length" },
+            "height": { "$ref": "#/$defs/upright" },
             "thickness": { "$ref": "#/$defs/length" }
           }
         }
@@ -1208,7 +1227,7 @@
         "width": { "$ref": "#/$defs/length" },
         "depth": { "$ref": "#/$defs/length" },
         "diameter": { "$ref": "#/$defs/length" },
-        "height": { "$ref": "#/$defs/length" },
+        "height": { "$ref": "#/$defs/upright" },
         "light": { "type": "boolean" }
       },
       "allOf": [
@@ -1322,7 +1341,7 @@
         "width": { "$ref": "#/$defs/length" },
         "depth": { "$ref": "#/$defs/length" },
         "diameter": { "$ref": "#/$defs/length" },
-        "height": { "$ref": "#/$defs/length" },
+        "height": { "$ref": "#/$defs/upright" },
         "light": { "type": "boolean" },
         "vertex": false
       }

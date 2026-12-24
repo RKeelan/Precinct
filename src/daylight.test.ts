@@ -149,6 +149,27 @@ describe("the daylight report", () => {
     expect(store?.farthest).toBeGreaterThan(6);
   });
 
+  test("measures a vast room about as fast as a large one", () => {
+    const size = 4000;
+    const [report] = reportOf(
+      fileWith(
+        {
+          spaces: {
+            room: {
+              level: "ground",
+              outline: { rect: [0, 0, size, size] },
+              ceiling: flat,
+            },
+          },
+          openings: { window },
+        },
+        { outline: { rect: [-10, -10, size + 20, size + 20] } },
+      ),
+    ).rooms;
+    expect(report?.daylight).toBe("direct");
+    expect(report?.farthest).toBeGreaterThan(size);
+  }, 2000);
+
   test("an edge open to the air gives daylight", () => {
     const file = room({
       spaces: {
