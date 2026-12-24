@@ -4,6 +4,7 @@
  */
 
 import type * as File from "../format/building.ts";
+import { coincide } from "./tolerance.ts";
 import {
   add,
   cross,
@@ -261,4 +262,26 @@ export function partBetween(edge: Edge, from: number, to: number): Edge {
     sweep,
     length: edge.radius * Math.abs(sweep),
   };
+}
+
+/**
+ * A point on an edge, or the corner given for it where the two coincide, so that edges worked out
+ * apart share their corners. A point that differs from the corner only by rounding is kept.
+ */
+export function cornerAt(on: Point, corner: Point | undefined): Point {
+  return corner !== undefined &&
+    coincide(on, corner) &&
+    distance(on, corner) > 1e-9
+    ? corner
+    : on;
+}
+
+/** An edge that ends at the corners given for its ends, where they coincide. */
+export function endingAt(edge: Edge, start?: Point, end?: Point): Edge {
+  const from = cornerAt(edge.start, start);
+  const to = cornerAt(edge.end, end);
+  if (from === edge.start && to === edge.end) return edge;
+  return edge.shape === "segment"
+    ? segment(from, to)
+    : { ...edge, start: from, end: to };
 }

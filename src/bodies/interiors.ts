@@ -11,6 +11,7 @@
 
 import {
   type Edge,
+  endingAt,
   offsetEdge,
   partBetween,
   reversed,
@@ -21,7 +22,14 @@ import { overlap, placePoint } from "../model/region.ts";
 import { centroid } from "../model/shape.ts";
 import { coincide, TOLERANCE } from "../model/tolerance.ts";
 import type { Id } from "../model/types.ts";
-import { cross, dot, type Point, scale, sub } from "../model/vector.ts";
+import {
+  cross,
+  distance,
+  dot,
+  type Point,
+  scale,
+  sub,
+} from "../model/vector.ts";
 import { holds } from "../walls/box.ts";
 import {
   cutsMass,
@@ -229,6 +237,8 @@ function insetRuns(lengths: Length[], halves: number[]): Edge[] {
   const n = lengths.length;
   const starts = faces.map(() => 0);
   const ends = faces.map((f) => f.length);
+  /** The corners at the start and the end of each face, where its junctions give them. */
+  const corners: [Point?, Point?][] = faces.map(() => []);
   const paths: Edge[][] = [];
   for (let k = 0; k < n; k++) {
     const next = (k + 1) % n;
@@ -247,7 +257,7 @@ function insetRuns(lengths: Length[], halves: number[]): Edge[] {
     };
     const back = reversed(before.edge);
     const b: EndFaces = {
-      node: out.point,
+      node: distance(out.point, inward.point) > 1e-9 ? inward.point : out.point,
       tangent: scale(inward.tangent, -1),
       half: hBefore,
       left: offsetEdge(back, hBefore),
@@ -256,6 +266,8 @@ function insetRuns(lengths: Length[], halves: number[]): Edge[] {
     const j = join(a, b);
     starts[next] = j.i.face;
     ends[k] = (faces[k] as Edge).length - j.j.face;
+    (corners[next] as [Point?, Point?])[0] = j.i.point;
+    (corners[k] as [Point?, Point?])[1] = j.j.point;
     paths.push(j.path.map(reversed).reverse());
   }
   const outline: Edge[] = [];
@@ -263,7 +275,10 @@ function insetRuns(lengths: Length[], halves: number[]): Edge[] {
     const face = faces[k] as Edge;
     const from = starts[k] ?? 0;
     const to = ends[k] ?? face.length;
-    if (to - from > TOLERANCE) outline.push(partBetween(face, from, to));
+    if (to - from > TOLERANCE)
+      outline.push(
+        endingAt(partBetween(face, from, to), ...(corners[k] ?? [])),
+      );
     outline.push(...(paths[k] ?? []));
   }
   return tidied(outline);

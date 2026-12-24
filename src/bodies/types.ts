@@ -127,9 +127,9 @@ export interface BodyEnd {
   right: FaceEnd;
   /**
    * The points the end passes through from its left corner to its right, in the direction away
-   * from the node, where the end takes in ground beyond its own square end, as where a thicker
-   * wall's square end reaches past this wall's far face. Absent, the end runs from each corner
-   * straight to the node.
+   * from the node, among them the node. There are more where the end takes in ground beyond its
+   * own square end, as where a thicker wall's square end reaches past this wall's far face.
+   * Absent, the end runs from each corner straight to the node.
    */
   via?: Point[];
 }

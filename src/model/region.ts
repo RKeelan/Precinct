@@ -73,10 +73,12 @@ function turning(edge: Edge, p: Point): number {
   }
   const seen = angleSeen(p, edge.start, edge.end);
   if (!withinCircle) return seen;
+  // Which side of the chord the point is on comes from the angle itself, so that the two agree for
+  // a point on the chord, where rounding decides both.
+  const pointSide = seen >= 0 ? 1 : -1;
   const chord = sub(edge.end, edge.start);
   const middle = stationAt(edge, edge.length / 2).point;
   const arcSide = cross(chord, sub(middle, edge.start));
-  const pointSide = cross(chord, sub(p, edge.start));
   return seen + (arcSide * pointSide > 0 ? whole : 0);
 }
 

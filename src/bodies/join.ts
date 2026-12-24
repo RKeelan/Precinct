@@ -22,7 +22,8 @@
  *   where the other face crosses that wall's end, so that past the end the other wall keeps its
  *   strip.
  * - Where the walls leave in opposite directions, the faces are parallel: nothing is filled, and
- *   the faces step. The divider is square to the walls.
+ *   the faces step. The divider is the thicker wall's square end, and the thinner wall runs
+ *   to it. Walls less than the tolerance out of line count as in line.
  * - Walls that leave in one direction close on each other where a curved face meets the other, or
  *   where one of them ends first. Where they are the only walls at the point, nothing is filled
  *   behind their square ends.
@@ -45,6 +46,7 @@ import {
   cross,
   distance,
   dot,
+  left,
   length,
   type Point,
   scale,
@@ -83,8 +85,8 @@ export interface Join {
   /**
    * Whether the faces close on each other, open away from each other, or are parallel. A gap
    * whose faces close has one divider, from the point to `meet`; a gap whose faces open is a
-   * sector of its own, between the square ends of its walls; between parallel faces the divider
-   * is square to the walls.
+   * sector of its own, between the square ends of its walls; between parallel faces, those of
+   * walls of one thickness in line, the divider is square to the walls.
    */
   kind: "closing" | "opening" | "parallel";
   /**
@@ -92,6 +94,11 @@ export interface Join {
    * the ground one wall runs back into is cut off, where the cut meets the other wall's face.
    */
   meet?: Point;
+  /**
+   * One wall's own end at the point, the thicker one's where they differ, where walls run on in
+   * line and the faces step along that end. The divider is square to that wall, and `meet` is on it.
+   */
+  step?: Point;
   /**
    * The ground the wall on one side runs back into, past its square end, where the faces close
    * and cross behind it: `[node, meet, cut, corner]`, where `cut` is where the cut-off meets the
@@ -331,6 +338,64 @@ function alongside(i: EndFaces, j: EndFaces): Join {
   );
 }
 
+/**
+ * Whether two walls leave the point in opposite directions, so nearly that their square ends lie
+ * within the tolerance of each other. Coordinates in whole millimetres put two arcs of one circle
+ * a little out of line, and faces so nearly parallel can cross far from the point.
+ */
+function inLine(i: EndFaces, j: EndFaces): boolean {
+  const turn = Math.abs(cross(i.tangent, j.tangent));
+  return (
+    dot(i.tangent, j.tangent) < 0 &&
+    turn * Math.max(Math.abs(i.half), Math.abs(j.half)) <= TOLERANCE
+  );
+}
+
+/**
+ * Whether the faces of walls in line step along `i`'s own end: that of the thicker wall, and
+ * between walls of one thickness, whose ends then lie apart, the one that comes first in plan.
+ */
+function stepsAlongFirst(i: EndFaces, j: EndFaces): boolean {
+  if (i.half !== j.half) return i.half > j.half;
+  const [[ix, iy], [jx, jy]] = [i.node, j.node];
+  return ix === jx ? iy < jy : ix < jx;
+}
+
+/** The step between the faces of two walls in line, along the square end of one of them. */
+function stepped(i: EndFaces, j: EndFaces): Join {
+  const first = stepsAlongFirst(i, j);
+  const [thick, thin] = first ? [i.left, j.right] : [j.right, i.left];
+  const [{ node, tangent: along }, { tangent }] = first ? [i, j] : [j, i];
+  // Where the other wall's face, continued along its tangent, crosses the line of the end. The end
+  // of an edge with no wall is only a point, so the line is square to the edge instead.
+  const across = left(along);
+  const from = sub(thin.start, node);
+  const meet = add(
+    node,
+    scale(across, cross(from, tangent) / cross(across, tangent)),
+  );
+  const reach = distance(meet, node);
+  const ahead = dot(sub(meet, thin.start), tangent) >= 0;
+  const cut = toDivider(thin, ahead, meet, reach);
+  const square = { corner: 0, point: thick.start, face: 0, covered: reach };
+  const step: [Point, Point] = first
+    ? [thick.start, meet]
+    : [meet, thick.start];
+  const result: Join = {
+    kind: "closing",
+    meet,
+    step: node,
+    i: first ? square : cut,
+    j: first ? cut : square,
+    path: distance(meet, thick.start) > 0 ? [segment(...step)] : [],
+  };
+  if (!ahead) {
+    const wall = first ? "j" : "i";
+    result.runBack = { wall, points: [node, meet, meet, thin.start] };
+  }
+  return result;
+}
+
 /** Applies the junction rule to the gap between `i`'s left face and `j`'s right face. */
 export function join(i: EndFaces, j: EndFaces): Join {
   const pi = i.left.start;
@@ -338,23 +403,30 @@ export function join(i: EndFaces, j: EndFaces): Join {
   const di = i.tangent;
   const dj = j.tangent;
   const turn = cross(di, dj);
+  const gap = sub(pj, pi);
   if (Math.abs(turn) < 1e-9) {
     if (dot(di, dj) > 0) return alongside(i, j);
-    const covered = Math.min(i.half, j.half);
-    return {
-      kind: "parallel",
-      i: { corner: 0, face: 0, covered },
-      j: { corner: 0, face: 0, covered },
-      path: polyline([pi, pj]),
-    };
+    if (Math.abs(cross(di, gap)) > 1e-9) return stepped(i, j);
+    const cut = { corner: 0, point: pi, face: 0, covered: i.half };
+    return { kind: "parallel", i: { ...cut }, j: { ...cut }, path: [] };
   }
-  const gap = sub(pj, pi);
   const s = cross(gap, dj) / turn;
   const u = cross(gap, di) / turn;
   const x = add(pi, scale(di, s));
+  // The faces of walls in line meet at one corner only where they cross at both square ends.
+  const straight = inLine(i, j);
+  if (straight && !(coincide(x, pi) && coincide(x, pj))) return stepped(i, j);
   const iAhead = s >= -TOLERANCE;
   const jAhead = u >= -TOLERANCE;
-  if (turn < 0) return opening(i, j, x, iAhead, jAhead);
+  if (turn < 0) {
+    const open = opening(i, j, x, iAhead, jAhead);
+    // The square ends of walls in line all but meet, so both walls take one corner.
+    if (straight) {
+      open.i.point = x;
+      open.j.point = x;
+    }
+    return open;
+  }
 
   // Where a curved face reaches the crossing, the divider ends where it really meets the other.
   let meet = x;
@@ -366,6 +438,8 @@ export function join(i: EndFaces, j: EndFaces): Join {
   if (iAhead && jAhead && i.left.shape === "arc" && j.right.shape === "arc") {
     meet = nearestMeeting(i.left, j.right, x) ?? meet;
   }
+  // The curves of walls in line can cross again far along them.
+  if (straight && !coincide(meet, x)) meet = x;
   return closing(i, j, meet, iAhead, jAhead);
 }
 

@@ -8,7 +8,10 @@ import {
   segment,
   stationAt,
 } from "../model/edges.ts";
+import { layOut } from "../layout/index.ts";
+import { shellGaps } from "../layout/test-closure.ts";
 import { distanceAlong, distanceTo, placePoint } from "../model/region.ts";
+import { resolved } from "../model/test-file.ts";
 import { meetings } from "../model/shape.ts";
 import {
   add,
@@ -24,7 +27,7 @@ import { type Box, boxOf, inBox } from "../walls/box.ts";
 import { fileWith } from "../walls/test-walls.ts";
 import type { Stretch } from "../walls/types.ts";
 import { bodyHeights, bodyPieces } from "./outlines.ts";
-import { bodiesFrom, wallsFile } from "./test-bodies.ts";
+import { bodiesFrom, bodyFindings, wallsFile } from "./test-bodies.ts";
 
 /** A length rounded to the millimetre. */
 function mm(x: number): number {
@@ -701,6 +704,24 @@ describe("bodies of unequal thickness tile their junctions", () => {
 
   test("an arc meeting a straight wall where their faces close", () => {
     expectJunctions(wallsAt({ a: spoke(0, 0.5), b: spoke(70, 0.2, 0.4) }));
+  });
+
+  // The corner of the thicker wall's square end reaches through the thinner wall's far face.
+  test.each<[number, FreeWall]>([
+    [0.1, spoke(120, 0.5)],
+    [0.2, spoke(135, 0.4, undefined, 2.828)],
+  ])("a thicker wall behind an arc %d m thick", (thickness, b) => {
+    const c = along(
+      [
+        [0, 0, -0.3],
+        [0, 3],
+      ],
+      thickness,
+    );
+    const file = wallsAt({ b, c });
+    expect(bodyFindings(file)).toEqual([]);
+    const layout = layOut(resolved(file).building, "full");
+    expect(shellGaps(layout)).toEqual([]);
   });
 
   test("an arc leaving a point in the direction a straight wall does", () => {

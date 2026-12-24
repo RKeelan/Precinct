@@ -487,7 +487,7 @@ Where stretches meet at a point, the walls join by one rule:
 
 * Each wall's body runs to the point.
 * Taking the stretches in order round the point, the gap between one wall's face and the next wall's facing face is filled out to where the two faces cross. On a curved wall, the face is continued along its tangent at the point.
-* Where the two faces are parallel, as when walls of different thickness run on in one line, nothing is filled, and the change of thickness is a step in each face.
+* Where the two faces are parallel, as when walls of different thickness run on in one line, nothing is filled, and the change of thickness is a step in each face, along the thicker wall's square end. Walls that leave the point in opposite directions run on in one line when their square ends lie within 1 mm of each other, as those of two arcs of one circle do.
 * Where the faces either side of a gap close and cross ahead of both walls' square ends, the walls are mitred: each runs to the divider from the point to where the faces cross, and a wall whose square end reaches past that line is cut back to it.
 * Where they cross behind one wall's square end, that wall runs back along its face continued behind it, taking in the ground between the faces as far as the crossing. That ground is the gap's fill, cut off like any other, and reaches no further than the end of the other wall's run.
 * A fill is cut off square to the line through the faces' crossing that bisects its corner, where that line is twice the greater thickness from the point, or, where that line comes no nearer the point than that, at the point.
