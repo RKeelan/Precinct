@@ -16,14 +16,16 @@ import type {
 import type { RoofBaseKind } from "../../format/building.ts";
 import { newell } from "../../mesh/vec3.ts";
 import {
+  clearOfCuts,
+  clearOfWalls,
   clipFace,
-  clearOfMasonry,
   eavesOf,
   facetPlane,
   overhangEdge,
   type PlaneDistance,
   ROOF_COVER_HEIGHT,
   roofMasonry,
+  type WallCuts,
   wallCutsOf,
 } from "../../layout/roof-geometry.ts";
 import {
@@ -66,28 +68,6 @@ const thickness = 0.08;
 const flashingWidth = 0.15;
 /** Separation from the masonry and the covering, measured normal to each face. */
 const flashingClearance = 0.005;
-type WallCuts = ReturnType<typeof wallCutsOf>;
-
-/** Keeps the parts of a face outside the space removed by each wall cut. */
-function clearOfCuts(polygon: Vec3[], cuts: WallCuts): Vec3[][] {
-  return cuts.reduce<Vec3[][]>(
-    (faces, { distance, limits }) =>
-      faces.flatMap((face) => {
-        let middle = face;
-        const kept: Vec3[][] = [];
-        for (const { signed: limit } of limits) {
-          if (middle.every((p) => limit(plan(p)) <= tiny))
-            return [...kept, middle].filter((points) => points.length >= 3);
-          if (middle.some((p) => limit(plan(p)) < -tiny))
-            kept.push(clipFace(middle, (p) => -limit(plan(p))));
-          middle = clipFace(middle, (p) => limit(plan(p)));
-        }
-        kept.push(clipFace(middle, (p) => distance(plan(p)) + 1e-9));
-        return kept.filter((points) => points.length >= 3);
-      }),
-    [polygon],
-  );
-}
 
 /** The outward normal in plan of the edge from `a` to `b` of a polygon that runs anticlockwise. */
 function outward(a: Vec2, b: Vec2): Vec2 {
@@ -129,8 +109,8 @@ function cover(
   const clipped =
     (sink: Sink): Sink =>
     (polygon, facing) => {
-      for (const face of clearOfCuts(polygon, cuts))
-        for (const clear of clearOfMasonry(face, cells)) sink(clear, facing);
+      for (const clear of clearOfWalls(polygon, cuts, cells))
+        sink(clear, facing);
     };
   const outside = clipped(into(material(context.outside, name)));
   const soffit = clipped(into(material(context.outside, "timber")));
