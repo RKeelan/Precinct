@@ -14,9 +14,10 @@
  * corners on its faces, among them each point where a divider meets a face.
  */
 
-import { type Edge, stationAt } from "../model/edges.ts";
+import { cornerAt, type Edge, stationAt } from "../model/edges.ts";
 import { distanceAlong } from "../model/region.ts";
 import { meetings } from "../model/shape.ts";
+import { TOLERANCE } from "../model/tolerance.ts";
 import {
   add,
   cross,
@@ -34,7 +35,7 @@ export interface EndCut {
   right: FaceCut;
   /**
    * The points the end passes through from its left corner to its right, outward from the point.
-   * Absent, the end runs from each corner straight to the point.
+   * Absent, the wall ends square at its own end.
    */
   via?: Point[];
   /**
@@ -340,10 +341,12 @@ const SLIVER = 1e-9;
  * sector. The walls either side of it are then next to each other, and are divided where their own
  * faces cross.
  */
-function sectorsOf(faces: EndFaces[], joins: Join[]): (Sector | undefined)[] {
+function sectorsOf(
+  faces: EndFaces[],
+  joins: Join[],
+  node: Point,
+): (Sector | undefined)[] {
   const n = faces.length;
-  // The walls' own ends at the point can lie up to the tolerance apart, so one stands for all.
-  const { node } = faces[0] as EndFaces;
   const quarter = Math.PI / 2;
   const directions = faces.map(({ tangent }) =>
     Math.atan2(tangent[1], tangent[0]),
@@ -460,6 +463,27 @@ function isOf(run: Run | undefined, owner: number, kind: Kind): boolean {
   return run?.tag?.owner === owner && run.tag.kind === kind;
 }
 
+/**
+ * Whether runs of other walls' ground barely go past a curved face, so that the face runs on past
+ * them. A room's clear interior may overlap a wall by a corner up to twice the tolerance deep, as
+ * the middles of the corner's edges are then within the tolerance of the face (`placePieces`).
+ */
+function hugs(face: Edge, own: number, runs: Run[]): boolean {
+  const near = (p: Point) =>
+    distance(p, stationAt(face, alongFace(face, p)).point) <= 2 * TOLERANCE;
+  return (
+    face.shape === "arc" &&
+    runs.every(
+      ({ start, end, tag }) =>
+        tag !== undefined &&
+        tag.owner >= 0 &&
+        tag.owner !== own &&
+        near(start) &&
+        near(end),
+    )
+  );
+}
+
 /** The cut of a face at a corner, which lies on the face or on its line behind the point. */
 function cutAt(face: Edge, tangent: Point, p: Point, covered: number): FaceCut {
   if (dot(sub(p, face.start), tangent) < -EPSILON) {
@@ -493,7 +517,9 @@ function tidied(points: Point[], keep: Point): Point[] {
  */
 export function sectorEnds(faces: EndFaces[], joins: Join[]): EndCut[] {
   const n = faces.length;
-  const node = (faces[0] as EndFaces).node;
+  // The walls' own ends at the point can lie up to the tolerance apart, so one stands for all: the
+  // end the faces step along, where they do, since the divider there is square to it.
+  const node = joins.find((j) => j.step)?.step ?? (faces[0] as EndFaces).node;
   const meets = joins.map((j) => j.meet);
   const size = Math.max(
     ...faces.map((f) => 2 * f.half),
@@ -506,6 +532,13 @@ export function sectorEnds(faces: EndFaces[], joins: Join[]): EndCut[] {
       (m): m is Point => m !== undefined,
     );
     pieces.push(...stripPieces(f, k, reach, marks));
+    // The ground between the point and a wall whose own end lies off it counts as the wall's.
+    if (distance(f.node, node) > EPSILON) {
+      const inner: Tag = { owner: k, kind: "inner" };
+      pieces.push(
+        piece([node, f.right.start, f.left.start], [inner, inner, inner]),
+      );
+    }
   }
   for (const [k, j] of joins.entries()) {
     if (j.runBack === undefined) continue;
@@ -520,13 +553,13 @@ export function sectorEnds(faces: EndFaces[], joins: Join[]): EndCut[] {
   }
   const events = eventAngles(pieces, node);
   const seen = pieces.map((p) => seenFrom(node, p));
-  const sectors = sectorsOf(faces, joins);
+  const sectors = sectorsOf(faces, joins, node);
   const outlines = sectors.map((s) =>
     s === undefined ? undefined : runs(seen, node, events, s),
   );
   const reachOf = (p: Point | undefined) =>
     p === undefined ? Number.POSITIVE_INFINITY : distance(p, node);
-  return faces.map((f, k) => {
+  const ends = faces.map((f, k): EndCut => {
     const list = outlines[k];
     const sector = sectors[k];
     if (list === undefined || sector === undefined) {
@@ -545,11 +578,21 @@ export function sectorEnds(faces: EndFaces[], joins: Join[]): EndCut[] {
     let middle = list.findIndex((r) => isOf(r, k, "far"));
     if (middle < 0) middle = list.findIndex((r) => isOf(r, k, "left"));
     if (middle < 0) middle = list.length - 1;
-    let right = middle;
-    while (right > 0 && isOf(list[right - 1], k, "right")) right--;
     let left = middle;
     while (left < list.length - 1 && isOf(list[left + 1], k, "far")) left++;
-    while (left < list.length - 1 && isOf(list[left + 1], k, "left")) left++;
+    /** The last run on a face from one of the runs, past corners that barely reach through it. */
+    const alongRuns = (from: number, step: 1 | -1, kind: "left" | "right") => {
+      let at = from;
+      for (let m = at + step; m >= 0 && m < list.length; m += step) {
+        if (!isOf(list[m], k, kind)) continue;
+        const between = list.slice(Math.min(at, m) + 1, Math.max(at, m));
+        if (between.length > 0 && !hugs(f[kind], k, between)) break;
+        at = m;
+      }
+      return at;
+    };
+    const right = alongRuns(middle, -1, "right");
+    left = alongRuns(left, 1, "left");
     const leftCorner = (list[left] as Run).end;
     const rightCorner = (list[right] as Run).start;
     const leftReach = distance((list[list.length - 1] as Run).end, node);
@@ -571,16 +614,26 @@ export function sectorEnds(faces: EndFaces[], joins: Join[]): EndCut[] {
       ...list.slice(0, right).flatMap((r) => [r.start, r.end]),
       rightCorner,
     ];
-    const cut: EndCut = {
+    return {
       left: cutAt(f.left, f.tangent, leftCorner, leftCovered),
       right: cutAt(f.right, f.tangent, rightCorner, rightCovered),
+      via: tidied(between, node).slice(1, -1),
       sector: [
         [Math.cos(from), Math.sin(from)],
         [Math.cos(from + width), Math.sin(from + width)],
       ],
     };
-    const via = tidied(between, node).slice(1, -1);
-    if (!(via.length === 1 && via[0] === node)) cut.via = via;
-    return cut;
   });
+  // The walls either side of a gap take the corners its join gives, so that they and the rooms
+  // beside them, which are bounded by the same joins, agree exactly.
+  for (const [k, { i, j }] of joins.entries()) {
+    const { left } = ends[k] as EndCut;
+    const { right } = ends[(k + 1) % n] as EndCut;
+    for (const [end, { point }] of [
+      [left, i],
+      [right, j],
+    ] as const)
+      if (end.point) end.point = cornerAt(end.point, point);
+  }
+  return ends;
 }

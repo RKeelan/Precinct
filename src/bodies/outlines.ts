@@ -6,6 +6,8 @@
 
 import {
   type Edge,
+  cornerAt,
+  endingAt,
   partBetween,
   reversed,
   segment,
@@ -80,12 +82,16 @@ function faceBetween(
   }
   const lo = Math.max(0, from.corner);
   const hi = Math.min(length, to.corner);
-  const start = from.corner < 0 ? from.point : stationAt(face, lo).point;
-  const end = to.corner > length ? to.point : stationAt(face, hi).point;
+  const at = (distance: number, { point }: FaceEnd) =>
+    cornerAt(stationAt(face, distance).point, point);
+  const start = from.corner < 0 ? from.point : at(lo, from);
+  const end = to.corner > length ? to.point : at(hi, to);
   return {
     edges: [
       ...(from.corner < 0 ? join(from.point, face.start) : []),
-      ...(hi - lo > TOLERANCE ? [partBetween(face, lo, hi)] : []),
+      ...(hi - lo > TOLERANCE
+        ? [endingAt(partBetween(face, lo, hi), from.point, to.point)]
+        : []),
       ...(to.corner > length ? join(face.end, to.point) : []),
     ],
     start,

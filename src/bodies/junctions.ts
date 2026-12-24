@@ -461,7 +461,9 @@ function handOver(slice: NodeSlice, bodies: Body[]): void {
   for (const [k, reach] of slice.reaches.entries()) {
     const cut = slice.ends[k];
     const { node, tangent, left, right, half } = reach.faces;
-    if (cut?.via === undefined || left.shape !== "segment") continue;
+    // An end that runs from its corners straight to the point keeps to its own strip.
+    if (cut?.via === undefined || cut.via.length < 2) continue;
+    if (left.shape !== "segment") continue;
     const pointOf = (face: Edge, c: FaceCut) =>
       c.point ?? stationAt(face, c.corner).point;
     const along = (p: Point) => dot(sub(p, node), tangent);
