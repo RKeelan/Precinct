@@ -22,7 +22,7 @@ import {
   eavesOf,
   facetPlane,
   overhangEdge,
-  type PlaneDistance,
+  type Masonry,
   ROOF_COVER_HEIGHT,
   roofMasonry,
   type WallCuts,
@@ -92,7 +92,7 @@ function cover(
   context: Context,
   cuts: WallCuts,
   flashingLift: number,
-  cells: PlaneDistance[][],
+  masonry: Masonry,
   penetrations: NonNullable<RoofPlacement["penetrations"]>,
 ): void {
   const points = facet.points;
@@ -109,7 +109,7 @@ function cover(
   const clipped =
     (sink: Sink): Sink =>
     (polygon, facing) => {
-      for (const clear of clearOfWalls(polygon, cuts, cells))
+      for (const clear of clearOfWalls(polygon, cuts, masonry))
         sink(clear, facing);
     };
   const outside = clipped(into(material(context.outside, name)));
@@ -330,7 +330,7 @@ function covering(p: RoofPlacement, context: Context): void {
   const eaves = eavesOf(p.facets);
   const cuts = wallCutsOf(p);
   const penetrations = p.penetrations ?? [];
-  const cells = roofMasonry(p);
+  const masonry = roofMasonry(p);
   // A common vertical lift keeps neighbouring facets joined while clearing the steepest face.
   const flashingLift =
     cuts.length === 0 && penetrations.length === 0
@@ -374,7 +374,7 @@ function covering(p: RoofPlacement, context: Context): void {
       context,
       cuts,
       flashingLift,
-      cells,
+      masonry,
       penetrations,
     );
   }

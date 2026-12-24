@@ -25,6 +25,25 @@ describe("profiles", () => {
     expect(heightAt([], 1)).toBeNaN();
   });
 
+  test("find a height without reading every knot of a long profile", () => {
+    let reads = 0;
+    const p = Array.from({ length: 1000 }, (_, i) => ({
+      get at() {
+        reads++;
+        return i;
+      },
+      z: i % 7,
+    }));
+    for (const at of [0, 0.5, 499, 700.5, 999, 2000]) {
+      reads = 0;
+      const [below, above] = [Math.floor(at), Math.ceil(at)].map(
+        (i) => Math.min(i, 999) % 7,
+      ) as [number, number];
+      expect(heightAt(p, at)).toBe((below + above) / 2);
+      expect(reads).toBeLessThan(20);
+    }
+  });
+
   test("the lower and the higher of two that cross gain a knot where they cross", () => {
     const rising = linear(4, 0, 4);
     const flat = level(4, 2);

@@ -39,12 +39,15 @@ import {
   clearOfWalls,
   clipFace,
   facetPlane,
+  Masonry,
   type PlaneDistance,
+  planBox,
   plotPointToRoof,
   roofMasonry,
   roofPointToPlot,
   wallCutsOf,
 } from "./roof-geometry.ts";
+import { BoxIndex } from "./box-index.ts";
 import { buildLayout, slice, formatMissingKind } from "./build.ts";
 import { exteriorLayout, UnbuiltError } from "./index.ts";
 import type { OpenAir } from "./open-air.ts";
@@ -145,15 +148,15 @@ function roofVolumes(layout: Layout, openAir: OpenAir, rounding: number) {
   }
   // The space beneath each part of the roofs that is drawn, and the masonry that stands through the
   // roofs, as convex cells. A roof is not drawn over that masonry, however little it stands above.
-  const beneath = layout.placements.flatMap((p) => {
+  const covered = layout.placements.flatMap((p) => {
     if (p.group !== "roof" || !("facets" in p)) return [];
     const plot = roofPointToPlot(p);
     const cuts = wallCutsOf(p);
-    const cells = roofMasonry(p);
+    const masonry = roofMasonry(p);
     const toRoof = plotPointToRoof(p);
     // Masonry hides what is inside it, but not its own top, so its head is the one side of it that
     // rounding must never put a point beneath.
-    const inside = cells.map((planes) =>
+    const inside = masonry.cells.map((planes) =>
       planes.map((signed) =>
         allowing((point) => signed(toRoof(point)), rounding, "under"),
       ),
@@ -168,7 +171,7 @@ function roofVolumes(layout: Layout, openAir: OpenAir, rounding: number) {
       return Array.from({ length: indices.length / 3 }, (_, i) =>
         [0, 1, 2].map((k) => points[indices[3 * i + k] as number] as Vec3),
       )
-        .flatMap((triangle) => clearOfWalls(triangle, cuts, cells))
+        .flatMap((triangle) => clearOfWalls(triangle, cuts, masonry))
         .map((part) => part.map(plot))
         .filter((part) => !isThin(part))
         .map((part) =>
@@ -179,6 +182,7 @@ function roofVolumes(layout: Layout, openAir: OpenAir, rounding: number) {
     });
     return [...drawn, ...inside];
   });
+  const beneath = new Masonry(covered);
   // The top of a wall can stick out past the edge of a roof, and the head of a gable can stand
   // through it, so a top is hidden only where drawn roofs or masonry cover the whole of it.
   function hiddenTop(points: Vec3[], n: Vec3) {
@@ -427,6 +431,36 @@ function coveringsOf(
   }));
 }
 
+/** The coverings of a drawing, found by where they lie in plan. */
+class Coverings {
+  readonly #first: readonly Covering[];
+  readonly #index: BoxIndex;
+  readonly #added: Covering[] = [];
+
+  constructor(first: readonly Covering[]) {
+    this.#first = first;
+    this.#index = new BoxIndex(first.map(({ corners }) => planBox(corners)));
+  }
+
+  add(more: readonly Covering[]): void {
+    for (const covering of more) this.#added.push(covering);
+  }
+
+  /** The coverings that can lie on a part with these positions, in the order they were given. */
+  over(positions: ArrayLike<number>): Covering[] {
+    const points = Array.from({ length: positions.length / 3 }, (_, i) =>
+      vertex(positions, i),
+    );
+    return [
+      ...Array.from(
+        this.#index.meeting(planBox(points)),
+        (at) => this.#first[at] as Covering,
+      ),
+      ...this.#added,
+    ];
+  }
+}
+
 /** Two faces nearer than this, in metres, flicker where they overlap. */
 const coplanar = 0.001;
 
@@ -439,7 +473,7 @@ const coverings = new Set(["roof", "floor", "cap"]);
  * wall beneath it. Both faces point the same way, so a renderer would show a mixture of the two. The
  * result is the part of the panel that is bare.
  */
-function barePart(part: GrowableMesh, covering: readonly Covering[]) {
+function barePart(part: GrowableMesh, covering: Coverings) {
   const origin = vertex(part.positions, 0);
   const normal = vertex(part.normals, 0);
   // Work in the two directions that the panel faces least.
@@ -467,7 +501,7 @@ function barePart(part: GrowableMesh, covering: readonly Covering[]) {
     triangles.push({ ids, ring });
   }
   const box = boxOfRing(triangles.flatMap(({ ring }) => ring));
-  const covers = covering.flatMap((face) => {
+  const covers = covering.over(part.positions).flatMap((face) => {
     if (
       dot(normal, face.normal) < 0.9999 ||
       !boxesOverlap(boxOfRing(face.corners.map(toPlane)), box)
@@ -548,10 +582,12 @@ function compact(source: Model, layout: Layout, openAir: OpenAir): Model {
     openings.filter((p) => p.kind !== "door").map((p) => p.feature),
   );
   const groups = [...panels(source, backs, volumes)];
-  const covering = groups.flatMap(({ piece, indices }) =>
-    coverings.has(piece.part)
-      ? coveringsOf(source.buffers[piece.material] as MeshData, indices)
-      : [],
+  const covering = new Coverings(
+    groups.flatMap(({ piece, indices }) =>
+      coverings.has(piece.part)
+        ? coveringsOf(source.buffers[piece.material] as MeshData, indices)
+        : [],
+    ),
   );
   for (const { piece, indices, planar } of groups) {
     const data = source.buffers[piece.material] as MeshData;
@@ -598,7 +634,7 @@ function compact(source: Model, layout: Layout, openAir: OpenAir): Model {
       part = bare;
       // Wall tops of different materials can each be given the lid of the same loft.
       if (layout.lod === "reduced" && part.normals[2] === 1)
-        covering.push(...coveringsOf(part, part.indices));
+        covering.add(coveringsOf(part, part.indices));
     }
     const span = appendMesh(buffer(material), part);
     pieces.push({ ...piece, material, side: "outside", ...span });
