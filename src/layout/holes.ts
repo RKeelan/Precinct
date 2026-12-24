@@ -5,7 +5,11 @@
  */
 
 import type { Side, Vec2, Vec3 } from "../look.ts";
-import { openingFace, type Placed } from "../bodies/opening-checks.ts";
+import {
+  MOST_OF_ROOM,
+  openingFace,
+  type Placed,
+} from "../bodies/opening-checks.ts";
 import { topOf } from "../bodies/layout.ts";
 import type { Edge } from "../model/edges.ts";
 import { across, opposite, masonryReach } from "../bodies/spots.ts";
@@ -20,6 +24,7 @@ import {
 } from "../model/vector.ts";
 import { type Context, markBeyondBoundary } from "./context.ts";
 import { alongFace, type Lod, outlinePoints } from "./facet.ts";
+import { clipFace } from "./roof-geometry.ts";
 
 export interface HoleShape {
   placed: Placed;
@@ -180,7 +185,9 @@ export function holeShape(placed: Placed, lod: Lod): HoleShape {
   const y = scale(outward, -1);
   const x: Point = [y[1], -y[0]];
   const recess = opening.depth !== undefined;
-  const { front, depth, inset } = holeDepths(placed);
+  const depths = holeDepths(placed);
+  const { front } = depths;
+  let { depth, inset } = depths;
   const direction = placed.front === "left" ? 1 : -1;
   const { edge } = stretch;
   const face = add(centre, scale(outward, direction * front));
@@ -190,7 +197,13 @@ export function holeShape(placed: Placed, lod: Lod): HoleShape {
     const radius = edge.radius - inward * front;
     const half = (opening.front?.width ?? opening.width) / 2;
     const sag = radius - Math.sqrt(Math.max(0, radius * radius - half * half));
-    origin = add(face, scale(outward, direction * inward * sag));
+    const rise = direction * inward * sag;
+    origin = add(face, scale(outward, rise));
+    // A face that curves away from the hole lies behind the chord between the jambs.
+    if (recess && rise > 0) {
+      depth += rise;
+      inset = depth;
+    }
   }
   const shape: HoleShape = {
     placed,
@@ -405,7 +418,7 @@ export function ledgesAcross(shape: HoleShape): { z: number; ring: Point[] }[] {
   const inner = through ? inset : depth;
   return [
     { mouth: mouths.front, profile: front },
-    { mouth: mouths.back ?? [], profile: back },
+    { mouth: (through && mouths.back) || [], profile: back },
   ].flatMap(({ mouth, profile }) =>
     mouth.slice(1).flatMap(({ base }) => {
       const xs = profile.flatMap((p, i) => {
@@ -472,22 +485,71 @@ function depthsOf(mouth: Mouth[], profile: Vec2[]): number[] {
 }
 
 /**
- * The depth of a recess's back in a reduced curved wall. A reduced facet can lie farther back than
- * the whole depth of a shallow recess, so the depth is measured from the farthest point of the
- * facets, and the back stays at least as far from the wall's other face as from there.
+ * The depth of a recess's flat back from the frame's origin. A face that curves away from the hole
+ * lies farther back in its middle than at the jambs, so the depth is measured from the farthest point
+ * of the facets. Facets can also leave less room before the wall's other face than its curve does,
+ * and the back stays clear of that face: by half of the room in a reduced wall, whose facets are
+ * coarse.
+ *
+ * The facets of a thin wall can leave no room at all for a flat back that its curve has room for. The
+ * back is then `bent`, a facet behind each facet of the front, and the depth is that of its middle or
+ * of its jambs, whichever is farther back.
  */
-function reducedRecess(
+function recessBack(
   context: Context,
   shape: HoleShape,
   front: Mouth[],
-): number {
+): { depth: number; bent?: Mouth[] } {
   const farthest = Math.max(0, ...depthsOf(front, shape.front));
   const beyond = mouthOf(context, shape, false);
-  const room =
+  const nearest =
     beyond === undefined
       ? Number.POSITIVE_INFINITY
-      : (Math.min(...depthsOf(beyond, shape.front)) - farthest) / 2;
-  return farthest + Math.max(0, Math.min(shape.depth, room));
+      : Math.min(...depthsOf(beyond, shape.front));
+  const room = nearest - farthest;
+  const asked = shape.placed.opening.depth ?? 0;
+  const most = context.lod.level === "reduced" ? 0.5 : MOST_OF_ROOM;
+  if (room > 0 || beyond === undefined)
+    return { depth: farthest + Math.min(asked, most * room) };
+  const half = Math.max(...shape.front.map(([x]) => x));
+  const between = [front, beyond]
+    .flatMap((mouth) => mouth.flatMap(({ facets }) => facets.map((f) => f.hi)))
+    .filter((x) => x < half)
+    .concat(-half, half)
+    .map((x) => facetAt(beyond, x, 0).depth(x) - facetAt(front, x, 0).depth(x));
+  const by = Math.min(asked, most * Math.min(...between));
+  return {
+    depth: Math.max(0, facetAt(front, 0, 0).depth(0)) + by,
+    bent: moved(front, by),
+  };
+}
+
+/** The mouth of a hole, moved back through the wall. */
+function moved(mouth: Mouth[], by: number): Mouth[] {
+  return mouth.map((m) => ({
+    ...m,
+    facets: m.facets.map((f) => ({ ...f, depth: (x) => f.depth(x) + by })),
+  }));
+}
+
+/**
+ * Move a hole's frame and its mouths from the curve of its wall's front to the facets that the wall
+ * is drawn with, which on a gentle curve can lie more than the wall's thickness from it. The filling
+ * then stands within the wall as it is drawn. A gap of up to a tenth of the wall's thickness is left
+ * as it is, so the holes of tighter curves lie where a plan of the building draws them.
+ */
+function settle(
+  shape: HoleShape,
+  front: Mouth[],
+  back?: Mouth[],
+): { front: Mouth[]; back?: Mouth[] } {
+  const { face, origin, placed, y } = shape;
+  const curve = dot(sub(face, [origin[0], origin[1]]), y);
+  const gap = facetAt(front, 0, 0).depth(0) - curve;
+  const by =
+    Math.sign(gap) * Math.max(0, Math.abs(gap) - placed.thickness / 10);
+  shape.origin = [origin[0] + by * y[0], origin[1] + by * y[1], origin[2]];
+  return { front: moved(front, -by), back: back && moved(back, -by) };
 }
 
 /** The hole and the marks of the spaces beyond its wall. */
@@ -503,21 +565,35 @@ export function holeFrame(context: Context, placed: Placed): HoleFrame {
   if (!onStraight(placed)) {
     const front = mouthOf(context, shape, true);
     const back = shape.through ? mouthOf(context, shape, false) : undefined;
-    if (front && (!shape.through || back)) {
-      shape.mouths = { front, back };
-      if (!shape.through && context.lod.level === "reduced") {
-        const depth = reducedRecess(context, shape, front);
-        shape.inset = depth;
-        shape.depth = depth;
-      }
-      const zero: Point = [shape.origin[0], shape.origin[1]];
-      start = facePoint(shape);
-      if (back) end = add(zero, scale(inward, facetAt(back, 0, 0).depth(0)));
-    } else
+    if (front === undefined || (shape.through && back === undefined))
       context.unbuilt(
         opening.id,
         "a curved opening without a continuous wall face",
       );
+    else {
+      const sag = Math.hypot(...sub(face, [shape.origin[0], shape.origin[1]]));
+      const mouths = settle(shape, front, back);
+      shape.mouths = mouths;
+      start = facePoint(shape);
+      const zero: Point = [shape.origin[0], shape.origin[1]];
+      if (mouths.back) {
+        const beyond = faceDepth(shape, false, [0, 0]);
+        end = add(zero, scale(inward, beyond));
+        // The faces of a gentle curve are drawn far enough from it to pass the filling. In a tighter
+        // curve the filling lies where a plan of the building draws it.
+        const least = Math.max(...depthsOf(mouths.front, shape.filling));
+        const most = Math.min(...depthsOf(mouths.back, shape.filling));
+        if (sag <= thickness / 10 && least <= most)
+          shape.inset = Math.min(Math.max(shape.inset, least), most);
+        if (shape.inset > shape.depth + 1e-9) shape.depth = beyond;
+        else if (shape.inset > shape.depth - 1e-9) shape.inset = shape.depth;
+      } else {
+        const { depth, bent } = recessBack(context, shape, mouths.front);
+        shape.depth = depth;
+        shape.inset = depth;
+        if (bent) shape.mouths = { ...mouths, back: bent };
+      }
+    }
   }
   return {
     ...shape,
@@ -595,6 +671,25 @@ export interface Reveal {
   toY: number;
 }
 
+/** The back of a recess, in the hole's frame: one flat face, or one for each facet of a bent one. */
+export function recessFaces({ mouths, front, depth }: HoleShape): Vec3[][] {
+  const back = mouths?.back;
+  if (back === undefined) return [front.map(([x, z]) => [x, depth, z])];
+  const face = front.map(([x, z]): Vec3 => [x, 0, z]);
+  return back.flatMap(({ base, top, facets }, i) =>
+    facets.map(({ lo, hi, depth }) =>
+      [
+        (p: Vec3) => p[0] - lo,
+        (p: Vec3) => hi - p[0],
+        (p: Vec3) => (i === 0 ? 1 : p[2] - base),
+        (p: Vec3) => (i === back.length - 1 ? 1 : top - p[2]),
+      ]
+        .reduce((part, signed) => clipFace(part, signed), face)
+        .map(([x, , z]): Vec3 => [x, depth(x), z]),
+    ),
+  );
+}
+
 /** The successive profile pairs that bound the sides of the cut. */
 export function revealsOf({
   front,
@@ -609,30 +704,6 @@ export function revealsOf({
         { from: front, to: filling, fromY: 0, toY: inset },
         { from: filling, to: back, fromY: inset, toY: depth },
       ];
-}
-
-/**
- * The successive linings of a cut. Where a facet of a curved wall crosses the plane of the filling,
- * a cut of one size, with the same mark on both sides, has one lining from face to face.
- */
-export function liningsOf(frame: HoleFrame): [Reveal, Reveal?] {
-  const { front, filling, back, inset, depth, mouths } = frame;
-  const alike = (profile: Vec2[]) =>
-    profile.length === filling.length &&
-    profile.every(
-      ([x, z], i) => x === filling[i]?.[0] && z === filling[i]?.[1],
-    );
-  if (
-    mouths?.back === undefined ||
-    back === undefined ||
-    frame.frontMark !== frame.backMark ||
-    !alike(front) ||
-    !alike(back) ||
-    (Math.max(...depthsOf(mouths.front, front)) < inset &&
-      Math.min(...depthsOf(mouths.back, back)) > inset)
-  )
-    return revealsOf(frame);
-  return [{ from: front, to: back, fromY: 0, toY: depth }];
 }
 
 /** The two triangles of one corresponding pair of profile edges, in the hole's frame. */
@@ -655,40 +726,74 @@ export function revealTriangles(
   ];
 }
 
+/** Whether a hole has one size from face to face. */
+function isEven({ front, filling, back = filling }: HoleShape): boolean {
+  return [front, back].every((profile) =>
+    profile.every(
+      ([x, z], i) => x === filling[i]?.[0] && z === filling[i]?.[1],
+    ),
+  );
+}
+
 /**
  * Divide a reveal wherever either rim crosses an edge of a facet or a height at which the facets
- * change. The filling stays flat.
+ * change. The filling stays flat. Where a face of a tight curve crosses the filling's plane, the
+ * wall lies wholly to one side of the plane, and the lining stops at that face.
  */
 export function liningTriangles(
   frame: HoleFrame,
   reveal: Reveal,
   i: number,
 ): [Vec3, Vec3, Vec3][] {
-  if (!frame.mouths) return revealTriangles(reveal, i);
+  const { mouths, inset, depth } = frame;
+  if (!mouths) return revealTriangles(reveal, i);
   const { from, to, fromY, toY } = reveal;
   const j = (i + 1) % from.length;
   const steps = new Set([0, 1]);
-  /** A point of the rim, on the facet that holds the middle of its strip. */
-  const rim = (points: Vec2[], y: number, mouth?: Mouth[]) => {
-    const a = points[i] as Point,
-      b = points[j] as Point;
+  const [a, b] = [from[i] as Point, from[j] as Point];
+  const [c, d] = [to[i] as Point, to[j] as Point];
+  const divide = (mouth: Mouth[], [p, q]: [Point, Point], plane?: number) => {
     const cut = (axis: 0 | 1, at: number) => {
-      const t = (at - a[axis]) / (b[axis] - a[axis]);
+      const t = (at - p[axis]) / (q[axis] - p[axis]);
       if (t > 1e-8 && t < 1 - 1e-8) steps.add(t);
     };
-    for (const { base, facets } of mouth ?? []) {
-      if (Math.abs(b[0] - a[0]) > 1e-9) for (const f of facets) cut(0, f.hi);
-      if (Math.abs(b[1] - a[1]) > 1e-9) cut(1, base);
+    for (const { base, facets } of mouth) {
+      if (Math.abs(q[1] - p[1]) > 1e-9) cut(1, base);
+      if (Math.abs(q[0] - p[0]) <= 1e-9) continue;
+      for (const f of facets) {
+        cut(0, f.hi);
+        const slope = f.depth(1) - f.depth(0);
+        if (plane === undefined || Math.abs(slope) < 1e-9) continue;
+        const x = (plane - f.depth(0)) / slope;
+        if (x > f.lo && x < f.hi) cut(0, x);
+      }
     }
-    const point = (t: number) => add(a, scale(sub(b, a), t));
+  };
+  const { front, back } = mouths;
+  if (fromY === 0) divide(front, [a, b]);
+  if (back && toY === depth) divide(back, [c, d]);
+  const crosses =
+    back !== undefined &&
+    frame.through &&
+    isEven(frame) &&
+    (Math.max(...depthsOf(front, frame.front)) > inset ||
+      Math.min(...depthsOf(back, frame.front)) < inset);
+  if (crosses) for (const mouth of [front, back]) divide(mouth, [a, b], inset);
+  /** A point of the rim, on the facet that holds the middle of its strip. */
+  const rim = (p: Point, q: Point, y: number) => {
+    const point = (t: number) => add(p, scale(sub(q, p), t));
     return (t: number, middle: number): Vec3 => {
       const [x, z] = point(t);
       const [u, v] = point(middle);
-      return [x, mouth ? facetAt(mouth, u, v).depth(x) : y, z];
+      const at = (mouth: Mouth[]) => facetAt(mouth, u, v).depth(x);
+      if (y === 0) return [x, at(front), z];
+      if (back && y === depth) return [x, at(back), z];
+      if (!crosses) return [x, y, z];
+      return [x, Math.min(Math.max(y, at(front)), at(back)), z];
     };
   };
-  const near = rim(from, fromY, fromY === 0 ? frame.mouths.front : undefined);
-  const far = rim(to, toY, toY === frame.depth ? frame.mouths.back : undefined);
+  const near = rim(a, b, fromY);
+  const far = rim(c, d, toY);
   const cuts = [...steps].sort((a, b) => a - b);
   const triangles: [Vec3, Vec3, Vec3][] = [];
   for (let k = 1; k < cuts.length; k++) {

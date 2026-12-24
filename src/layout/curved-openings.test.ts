@@ -123,7 +123,7 @@ function blockages(
         const from = Math.min(...depths(frame.mouths?.front, x, 0)) - 0.02;
         const to = frame.through
           ? Math.max(...depths(frame.mouths?.back, x, frame.depth)) + 0.02
-          : frame.depth - 0.01;
+          : Math.min(...depths(frame.mouths?.back, x, frame.depth)) - 0.01;
         const p = holePoint(frame, [x, v * opening.height], from);
         const hit = cast(p, direction);
         if (hit === undefined || hit.distance > to - from) return [];
@@ -159,6 +159,37 @@ function repeats(model: BuildingModel, lod: Lod): string[] {
     return new Set(faces).size < faces.length
       ? [`${lod}: ${placed.opening.id} is cut twice from one face`]
       : [];
+  });
+}
+
+/**
+ * The openings whose flat plane, at the back of a recess or, where `filled`, at the filling, does not
+ * lie more than `least` within the wall across the whole of the hole.
+ */
+function shallows(
+  model: BuildingModel,
+  lod: Lod,
+  { filled = false, least = 0.01 } = {},
+): string[] {
+  const context = contextOf(model, lod);
+  return context.placed.flatMap((placed) => {
+    const { filling, back, inset, through, mouths } = holeFrame(
+      context,
+      placed,
+    );
+    if (mouths === undefined || (through && !filled)) return [];
+    const half = Math.max(...filling.map(([x]) => x));
+    const depths = (mouth: Mouth[] = []) =>
+      mouth.flatMap(({ facets }) =>
+        facets.flatMap((f) =>
+          [Math.max(f.lo, -half), Math.min(f.hi, half)].map(f.depth),
+        ),
+      );
+    const outer = Math.max(...depths(mouths.front));
+    const inner = Math.min(...(back ? depths(mouths.back) : [Infinity]));
+    return inset - outer > least && inner - inset > least
+      ? []
+      : [`${lod}: ${placed.opening.id} is ${(inset - outer).toFixed(3)} deep`];
   });
 }
 
@@ -573,4 +604,161 @@ describe("an opening that does not fit in its curved wall is refused", () => {
       "the opening is not clear of the end of its wall",
     ]);
   });
+});
+describe("an opening in a round room", () => {
+  const randomRotunda = (random: () => number) => {
+    const between = (a: number, b: number) => rounded(a + (b - a) * random());
+    const pick = <T>(...of: T[]) => of[Math.floor(random() * of.length)] as T;
+    const radius = between(1, 4);
+    const width = between(0.3, Math.min(3, 1.9 * radius));
+    const kind = pick<Record<string, unknown>>(
+      {},
+      { kind: "window", sill: 0.7 },
+      {
+        sill: 0.7,
+        depth: pick(0.05, 0.1, 0.2),
+        face: pick("outside", "inside"),
+      },
+    );
+    const at = rounded(between(0.5, 2.5) * radius);
+    const head = pick("flat", "flat", "round");
+    const opening = { at, width, height: 1.6, head, ...kind };
+    // Only a recess can be cut into a mass from the room, since a hole would not reach daylight.
+    const ground = kind.face === "inside" ? pick("wall", "mass") : "wall";
+    return { radius, thickness: between(0.2, 0.6), ground, opening } as const;
+  };
+
+  test.each([1, 2, 3, 4])("is cut whole, in random rooms (%i)", (seed) => {
+    const random = randomOf(seed * 2221);
+    let valid = 0;
+    for (let i = 0; i < 8; i++) {
+      const room = randomRotunda(random);
+      const file = rotunda(
+        room.radius,
+        room.thickness,
+        room.ground,
+        room.opening,
+      );
+      if (checkBuilding(JSON.stringify(file)).length > 0) continue;
+      valid++;
+      const model = modelOf(file);
+      const layout = layOut(model, "full");
+      const found = [
+        ...blockages(model, layout, "full"),
+        ...slots(model, layout, "full"),
+        ...shallows(model, "full"),
+      ];
+      expect(found, JSON.stringify(room)).toEqual([]);
+    }
+    expect(valid).toBeGreaterThan(4);
+  });
+
+  test.each(["flat", "segmental", "round"])(
+    "is cut whole where it has a %s head and is splayed towards both faces",
+    (head) => {
+      const size = { width: 3.2, height: 2.2, drop: 0.1 };
+      const opening = {
+        at: 5,
+        width: 2,
+        height: 2,
+        sill: 0.5,
+        head,
+        ...(head === "segmental" ? { rise: 0.4 } : {}),
+        front: size,
+        back: size,
+      };
+      const file = rotunda(3.4, 0.5, "wall", opening);
+      expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+      const model = modelOf(file);
+      expect(slots(model, layOut(model, "full"), "full")).toEqual([]);
+    },
+  );
+
+  test("is cut whole from the flat side of a mass, askew", () => {
+    const opening = { at: 3.9, width: 0.8, height: 1.5, sill: 0.7, depth: 0.1 };
+    const model = modelOf(rotunda(3.4, 0.4, "mass", opening));
+    const layout = layOut(model, "full");
+    expect(slots(model, layout, "full")).toEqual([]);
+    expect(shallows(model, "full")).toEqual([]);
+  });
+});
+
+describe("an opening in a gentle curve", () => {
+  test.each(["outside", "inside"])(
+    "is cut whole where a wide recess in its %s face leaves no room for one flat back",
+    (face) => {
+      for (const [at, width, own] of [
+        [2, 3.2, 0.1],
+        [4.4, 3.2, 0.1],
+        [6, 4.6, 0.15],
+        [7.3, 3.2, 0.1],
+      ] as const) {
+        const opening = { at, width, height: 1.4, sill: 0.7, depth: 0.05 };
+        const thickness: Curve["thickness"] = [own, 0.3, 0.3];
+        const file = court({
+          ...shallow,
+          thickness,
+          opening: { ...opening, face },
+        });
+        expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+        expect(faults(file), `at ${at}`).toEqual([]);
+      }
+    },
+  );
+
+  test.each(["front", "back"])(
+    "is filled within the wall where only its %s is splayed",
+    (splayed) => {
+      const size = { width: 2.4, height: 1.6, drop: 0.1 };
+      const proud = [0.6, -0.6, 0.3, -0.3].flatMap((bulge) =>
+        [2, 3.3, 4.6, 6].flatMap((at) => {
+          const opening = { at, width: 1.6, height: 1.3, sill: 0.8 };
+          const curve = { ...shallow, bulge, thickness: [0.3, 0.3, 0.3] };
+          const file = court({
+            ...(curve as Curve),
+            opening: { ...opening, [splayed]: size },
+          });
+          expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+          const model = modelOf(file);
+          return [
+            ...shallows(model, "full", { filled: true, least: -1e-6 }),
+            ...slots(model, layOut(model, "full"), "full"),
+          ];
+        }),
+      );
+      expect(proud).toEqual([]);
+    },
+  );
+
+  test.each([1, 2])(
+    "is filled within the wall as it is drawn, in random courts (%i)",
+    (seed) => {
+      const random = randomOf(seed * 7477);
+      let valid = 0;
+      for (let i = 0; i < 10; i++) {
+        const curve = randomCurve(random);
+        // The radius is from 60 m to 360 m.
+        const bulge = rounded(
+          Math.sign(curve.bulge) * (0.05 + 0.25 * random()),
+        );
+        const at = rounded(1.5 + 9 * random());
+        const gentle: Curve = {
+          ...curve,
+          bulge,
+          thickness: [0.16, 0.3, 0.3],
+          opening: { ...curve.opening, at },
+        };
+        const file = court(gentle);
+        if (checkBuilding(JSON.stringify(file)).length > 0) continue;
+        valid++;
+        const model = modelOf(file);
+        const found = [
+          ...faults(file),
+          ...shallows(model, "full", { filled: true }),
+        ];
+        expect(found, JSON.stringify(gentle)).toEqual([]);
+      }
+      expect(valid).toBeGreaterThan(6);
+    },
+  );
 });

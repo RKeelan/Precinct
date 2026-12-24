@@ -510,7 +510,7 @@ The origin is on the wall's front face, at the middle of the hole's sill. The wa
 - `hole.front`, `hole.filling`, `hole.back`: the hole's profile, as a polygon in x and z, at the front face, at the filling and at the back face. They have the same vertex count and order. Vertices at the same index correspond, so the profile between two planes is their pointwise interpolation. A face with no splay uses the filling's profile. A recess has no `hole.back`.
 - `hole.head`: the shape of the head.
 - `hole.inset`: the distance from the front face to the filling's reference plane. The filling closes the hole at this plane and may extend in depth to either side as the hole allows. It need not be centred on the plane. For a recess the plane is at its back. For a through hole with no inset written, it is at the unsplayed face when just one face is splayed, and halfway through the wall otherwise.
-- `hole.depth`: the wall's thickness at the hole, or the depth of a recess.
+- `hole.depth`: the wall's thickness at the hole, or the distance from the plane y = 0 to the back of a recess. That distance is the recess's own depth, except in a wall that curves away from the hole, whose face lies farther back in the middle of the recess than at its jambs. The back is behind the whole of that face, so the distance is greater by as much as the face curves, or by less where the wall has no room for that.
 - `hole.through`: `false` for a recess.
 - `wicket`: the `width` and `height` of a wicket.
 
