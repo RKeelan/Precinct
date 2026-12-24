@@ -39,7 +39,15 @@ import {
   spotOf,
   thicknessAt,
 } from "../bodies/spots.ts";
-import { type Edge, pathEdges, stationAt } from "../model/edges.ts";
+import {
+  circleEdge,
+  type Edge,
+  partBetween,
+  pathEdges,
+  segment,
+  stationAt,
+  withinSweep,
+} from "../model/edges.ts";
 import {
   edgeToPlot,
   frameFrom,
@@ -51,8 +59,9 @@ import {
 } from "../model/frames.ts";
 import { baseKind } from "../model/holders.ts";
 import { allHolders } from "../model/queries.ts";
-import { distanceTo, within } from "../model/region.ts";
-import { TOLERANCE } from "../model/tolerance.ts";
+import { distanceAlong, distanceTo, within } from "../model/region.ts";
+import { sharedLength } from "../model/shape.ts";
+import { near, TOLERANCE } from "../model/tolerance.ts";
 import type {
   Ceiling,
   Course,
@@ -61,12 +70,14 @@ import type {
   Id,
   Roof,
   Space,
+  Stair,
   Support,
 } from "../model/types.ts";
 import {
   add,
   cross,
   degreesOf,
+  distance,
   dot,
   left,
   normalise,
@@ -1977,7 +1988,7 @@ function barrierRuns(
   const floor = outlinePoints(slice.outline, context.lod);
   const ring =
     ringArea(shaft.ring) > 0 ? shaft.ring : [...shaft.ring].reverse();
-  const arrivals = stairEnds(context, space.floor);
+  const ends = stairEnds(context, space.floor);
   const n = ring.length;
   // Each edge of the shaft's outline, as the ranges along it where the barrier stands.
   const kept: [number, number][][] = ring.map((a, i) => {
@@ -1985,6 +1996,7 @@ function barrierRuns(
     const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
     const dir: Point = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
     const outward: Point = [dir[1], -dir[0]];
+    const arrivals = ends.flatMap((end) => arrivalOn(end, a, b) ?? []);
     const meetsAt = (t: number) => {
       const on = add(a, scale(dir, t));
       // The barrier stands where the floor is under the whole of its thickness, so that it keeps
@@ -1995,7 +2007,7 @@ function barrierRuns(
           (at) => at > SNAP && at <= thickness,
         ) &&
         distanceToRing(on, floor) > 1e-6 &&
-        !arrivals.some(([s, e]) => onSegmentNear(on, s, e))
+        !arrivals.some((isAcross) => isAcross(on))
       );
     };
     // Where the barrier starts or stops between two samples, found by halving the interval.
@@ -2076,6 +2088,12 @@ function barrierRuns(
     ) {
       points.push(pointAt(part.i, part.to));
     }
+    // Two stairs that arrive side by side can leave a sliver between them, by rounding.
+    const length = points.reduce(
+      (sum, p, i) => sum + distance(p, points[i - 1] ?? p),
+      0,
+    );
+    if (length <= TOLERANCE) continue;
     // Offset outward, then reversed so that the shaft is on the right.
     runs.push(offsetPath(points, half, false).reverse());
   }
@@ -2102,53 +2120,67 @@ function offsetPath(points: Point[], d: number, closed: boolean): Point[] {
   });
 }
 
-/** The lines across the ends of flights that arrive at a height, in the plot's frame. */
-function stairEnds(context: Context, z: number): [Point, Point][] {
-  const ends: [Point, Point][] = [];
-  for (const holder of allHolders(context.model)) {
-    for (const stair of holder.stairs.values()) {
-      if (!("centreline" in stair)) continue;
-      const points = pathPoints(
-        holder.frame,
-        stair.centreline.edges,
-        context.lod,
-      ).map((p) => pointOut(holder.frame, p));
-      const heights = stair.serves.map((h) => heightOut(holder.frame, h));
-      const at = (p: Point, q: Point) => {
-        const dir = normalise(sub(q, p));
-        const across: Point = scale(left(dir), stair.width / 2);
-        ends.push([sub(p, across), add(p, across)]);
-      };
-      if (
-        Math.abs((heights[0] ?? Number.NaN) - z) <= 1e-6 &&
-        points.length > 1
-      ) {
-        at(points[0] as Point, points[1] as Point);
-      }
-      if (
-        Math.abs((heights[1] ?? Number.NaN) - z) <= 1e-6 &&
-        points.length > 1
-      ) {
-        at(
-          points[points.length - 1] as Point,
-          points[points.length - 2] as Point,
-        );
-      }
-    }
-  }
-  return ends;
+/** Half the angle of a newel's exit, in radians (building.md, Stairs). */
+const HALF_EXIT = Math.PI / 6;
+
+/**
+ * Where stairs arrive at a height, in the plot's frame: the line across the end of each flight or
+ * ladder, square to its path there, and the part of the rim that is each newel's exit.
+ */
+function stairEnds(context: Context, z: number): Edge[] {
+  return allHolders(context.model).flatMap((holder) =>
+    [...holder.stairs.values()].flatMap((stair) =>
+      stair.serves.flatMap((height, i) =>
+        near(heightOut(holder.frame, height), z)
+          ? stairEnd(stair, i).map((edge) => edgeToPlot(holder.frame, edge))
+          : [],
+      ),
+    ),
+  );
 }
 
-function onSegmentNear(p: Point, a: Point, b: Point): boolean {
-  return (
-    distanceTo(
-      {
-        shape: "segment",
-        start: a,
-        end: b,
-        length: Math.hypot(b[0] - a[0], b[1] - a[1]),
-      },
-      p,
-    ) <= 1e-6
-  );
+/** Where a stair arrives at the height it serves at `index`, in its holder's frame. */
+function stairEnd(stair: Stair, index: number): Edge[] {
+  if ("exits" in stair) {
+    const exit = stair.exits[index];
+    if (exit === undefined) return [];
+    const rim = circleEdge(stair.position, stair.diameter / 2);
+    const startAngle = (exit * Math.PI) / 180 - HALF_EXIT;
+    return [partBetween({ ...rim, startAngle }, 0, 2 * HALF_EXIT * rim.radius)];
+  }
+  const { edges } = stair.centreline;
+  const edge = index === 0 ? edges[0] : edges[edges.length - 1];
+  if (edge === undefined) return [];
+  const { point, tangent } = stationAt(edge, index === 0 ? 0 : edge.length);
+  const across = scale(left(tangent), stair.width / 2);
+  return [segment(sub(point, across), add(point, across))];
+}
+
+/**
+ * The limits of a stair's end on a shaft's edge from `a` to `b`, as whether a point on the edge lies
+ * between them: the length that the two share, or, where the end is an arc and the edge a chord of
+ * its circle, the arc's sweep. `undefined` where the end doesn't lie along the edge.
+ */
+function arrivalOn(
+  end: Edge,
+  a: Point,
+  b: Point,
+): ((p: Point) => boolean) | undefined {
+  if (end.shape === "arc") {
+    if (![a, b].every((p) => near(distance(p, end.centre), end.radius)))
+      return undefined;
+    return (p) => {
+      const [x, y] = sub(p, end.centre);
+      return withinSweep(end, Math.atan2(y, x));
+    };
+  }
+  const edge = segment(a, b);
+  const shared = sharedLength(end, edge)?.map((p) => distanceAlong(edge, p));
+  if (shared === undefined) return undefined;
+  const from = Math.min(...shared) - 1e-6;
+  const to = Math.max(...shared) + 1e-6;
+  return (p) => {
+    const at = distanceAlong(edge, p);
+    return at >= from && at <= to;
+  };
 }

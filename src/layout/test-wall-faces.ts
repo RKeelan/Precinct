@@ -15,6 +15,7 @@ import { checkReliefIntersections, faceFrame } from "./test-intersections.ts";
 import { baselineUpdateHint, shellDigest } from "./test-shell-baselines.ts";
 import { rectangle } from "./wall-faces.ts";
 import { checkMassIsolation, checkRoofMasonry } from "./test-masonry.ts";
+import { checkStairEnds } from "./test-stair-ends.ts";
 
 const tolerance = 2e-5;
 /** The checks that each model's layouts have passed, by level of detail and name. */
@@ -41,6 +42,8 @@ const layoutChecks: Record<
   "keeps each storey apart from a mass on another": (model, lod) => {
     if (lod === "full") checkMassIsolation(model);
   },
+  "leaves the way on and off its stairs clear": (model, _, { layout }) =>
+    checkStairEnds(model, layout),
   "is the same in any order": (model, lod, result) =>
     checkOrder(model, lod, result),
   "can be dressed": (model, _, { layout }) =>
