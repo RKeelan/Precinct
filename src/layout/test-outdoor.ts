@@ -32,9 +32,9 @@ import {
 } from "./arrangement.ts";
 import { boxOfRing } from "./floors.ts";
 import { outlinePoints } from "./facet.ts";
-import { layOut } from "./index.ts";
 import { cavityPlanOf } from "./placements.ts";
 import { trianglesOf } from "./test-closure.ts";
+import { fullLayoutOf } from "./test-exteriors.ts";
 import { describeOverlaps, overlappingFaces } from "./test-overlaps.ts";
 
 export function modelOf(file: unknown) {
@@ -88,7 +88,7 @@ export function buriedFaces(full: Model, model: BuildingModel): string[] {
         : [];
     },
   );
-  const vaults = layOut(model, "full").placements.flatMap((p) => {
+  const vaults = fullLayoutOf(model).placements.flatMap((p) => {
     if (p.group !== "ceiling" || p.kind === "flat" || !("open" in p)) return [];
     const { frame } = holderFor(context, p.feature);
     return p.open.flatMap(({ edge }) => {

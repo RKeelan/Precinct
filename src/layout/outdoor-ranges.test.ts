@@ -1,10 +1,7 @@
-import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { checkBuilding } from "../check.ts";
-import { checkRange, misjudged, type Range } from "./test-range-checks.ts";
+import { misjudged, type Range, testRange } from "./test-range-checks.ts";
 import { randomRange } from "./test-ranges.ts";
-
-// Building both drawings and following the sightlines can take several seconds on a busy machine.
-setDefaultTimeout(60_000);
 
 /** The first seeds in a series that give valid buildings. */
 function validSeeds(first: number, step: number, count: number): number[] {
@@ -59,7 +56,5 @@ describe("random ranges look right from outdoors", () => {
     7,
     1007,
   ])
-    test(`range ${seed}`, () => {
-      expect(checkRange(randomRange(seed))).toBe(true);
-    });
+    testRange(`range ${seed}`, randomRange(seed));
 });

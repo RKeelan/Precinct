@@ -16,8 +16,17 @@ import { formatFinding } from "./findings.ts";
 import { checkPlacement } from "./landmark/index.ts";
 import { pack } from "./landmark/test-packed.ts";
 import church from "../examples/parish-church.building.json";
+import priory from "../examples/priory.building.json";
 import testLook from "./test-fixtures/look.ts";
+import * as exterior from "./layout/exterior.ts";
+import {
+  exteriorSteps,
+  once,
+  testExteriorLayouts,
+} from "./layout/test-exteriors.ts";
+import { modelOf } from "./layout/test-outdoor.ts";
 import { range } from "./layout/test-ranges.ts";
+import plain from "./looks/plain/index.ts";
 
 const root = join(import.meta.dir, "..");
 const cli = join(import.meta.dir, "cli.ts");
@@ -948,6 +957,11 @@ describe("precinct build --landmark", () => {
 describe("a landmark over its limits", () => {
   const building = join(root, "examples", "priory.building.json");
 
+  // Drawing the priory takes a while, so its refusals share one pair of drawings.
+  const model = once(() => modelOf(priory));
+  const exteriors = exteriorSteps(model);
+  testExteriorLayouts(exteriors);
+
   async function buildPriory(out: string, change: object) {
     const request = await Bun.file(
       join(root, "examples", "priory.landmark.json"),
@@ -958,7 +972,20 @@ describe("a landmark over its limits", () => {
     copyFileSync(building, copy);
     const path = join(folder, "priory.landmark.json");
     writeFileSync(path, JSON.stringify({ ...request, ...change }));
-    return buildExteriors(copy, out, "--landmark", path);
+    const draw = spyOn(exterior, "buildExteriors").mockImplementation(
+      (read, look) => {
+        expect(read).toEqual(model());
+        expect(look).toBe(plain);
+        return exteriors.pair();
+      },
+    );
+    try {
+      const outcome = await buildExteriors(copy, out, "--landmark", path);
+      expect(draw).toHaveBeenCalledTimes(1);
+      return outcome;
+    } finally {
+      draw.mockRestore();
+    }
   }
 
   async function buildExteriors(path: string, out: string, ...more: string[]) {

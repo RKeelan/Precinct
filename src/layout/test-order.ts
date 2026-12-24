@@ -16,6 +16,7 @@ import { layOutAsFarAsBuilt } from "./index.ts";
 import { seedOf } from "./placements.ts";
 import { randomOf } from "./test-coverage.ts";
 import { trianglesOf } from "./test-closure.ts";
+import { once } from "./test-exteriors.ts";
 
 const files = new WeakMap<BuildingModel, BuildingFile>();
 const checked = new Set<string>();
@@ -189,25 +190,44 @@ function canonical(
   };
 }
 
+/** The orders that `checkOrder` tries, each a seed. The last also renames the openings. */
+export const orderSeeds = [713, 997, 1291];
+
+/** What the layouts in other orders are compared with, for each layout in the file's own order. */
+const baselines = new WeakMap<Layout, ReturnType<typeof baselineOf>>();
+
+function baselineOf(layout: Layout) {
+  const inputs = once(() => recorded(layout));
+  return {
+    inputs,
+    canonical: once(() => canonical(layout, inputs(), new Map())),
+  };
+}
+
+/** Checks that a layout is the same with the features of its file in the orders that `seeds` give. */
 export function checkOrder(
   model: BuildingModel,
   lod: Lod,
   baseline: ReturnType<typeof layOutAsFarAsBuilt>,
   mutate?: (inputs: LookInput<WallFace>[]) => LookInput<WallFace>[],
+  seeds: readonly number[] = orderSeeds,
 ): void {
   const file = files.get(model);
   if (file === undefined) return;
   const original = JSON.stringify(file);
-  const key = `${lod}/${original}`;
-  if (mutate === undefined && checked.has(key)) return;
-  const inputs = recorded(baseline.layout);
-  let expected: ReturnType<typeof canonical> | undefined;
+  const keyOf = (seed: number) => `${lod}/${seed}/${original}`;
+  const wanted = seeds.filter(
+    (seed) => mutate !== undefined || !checked.has(keyOf(seed)),
+  );
+  if (wanted.length === 0) return;
+  const known = baselines.get(baseline.layout) ?? baselineOf(baseline.layout);
+  baselines.set(baseline.layout, known);
   const openings = [...model.features.values()]
     .filter(({ sort }) => sort === "opening")
     .map(({ id }) => id)
     .sort();
   const tried = new Set([original]);
-  for (const seed of [713, 997, 1291]) {
+  for (const seed of orderSeeds) {
     const rename = new Map(
       seed === 1291
         ? openings.map((id, i) => [
@@ -220,6 +240,7 @@ export function checkOrder(
     const serial = JSON.stringify(variant);
     if (tried.has(serial)) continue;
     tried.add(serial);
+    if (!wanted.includes(seed)) continue;
     const changed = resolveFile(variant);
     const label = `${model.id} (${lod}), seed ${seed}`;
     if (!changed.ok)
@@ -228,9 +249,12 @@ export function checkOrder(
       );
     const { layout } = layOutAsFarAsBuilt(changed.building, lod);
     const seen = (mutate ?? ((inputs) => inputs))(recorded(layout));
-    if (Bun.deepEquals(layout, baseline.layout) && Bun.deepEquals(seen, inputs))
+    if (
+      Bun.deepEquals(layout, baseline.layout) &&
+      Bun.deepEquals(seen, known.inputs())
+    )
       continue;
-    expected ??= canonical(baseline.layout, inputs, new Map());
+    const expected = known.canonical();
     const actual = canonical(
       layout,
       seen,
@@ -247,7 +271,7 @@ export function checkOrder(
       }
     }
   }
-  if (mutate === undefined) checked.add(key);
+  if (mutate === undefined) for (const seed of wanted) checked.add(keyOf(seed));
 }
 
 /** A shared wall may change owner when its two source spaces change sort order. */

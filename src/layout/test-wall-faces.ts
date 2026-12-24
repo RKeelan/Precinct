@@ -4,12 +4,13 @@ import plain from "../looks/plain/index.ts";
 import type { BuildingModel } from "../model/types.ts";
 import { exactJsonDigest } from "../test-golden.ts";
 import { checkMesh, checkPieces } from "../mesh/data.ts";
-import { checkOrder, sourceOf } from "./test-order.ts";
+import { checkOrder, orderSeeds, sourceOf } from "./test-order.ts";
 import { inFace, inRing, ringArea, ringSegments } from "./arrangement.ts";
 import { buildLayout } from "./build.ts";
 import type { Lod } from "./facet.ts";
 import { layOutAsFarAsBuilt as makeLayout, UnbuiltError } from "./index.ts";
 import { trianglesOf } from "./test-closure.ts";
+import { once } from "./test-exteriors.ts";
 import { checkCoverage, randomOf } from "./test-coverage.ts";
 import { checkReliefIntersections, faceFrame } from "./test-intersections.ts";
 import { baselineUpdateHint, shellDigest } from "./test-shell-baselines.ts";
@@ -44,8 +45,13 @@ const layoutChecks: Record<
   },
   "leaves the way on and off its stairs clear": (model, _, { layout }) =>
     checkStairEnds(model, layout),
-  "is the same in any order": (model, lod, result) =>
-    checkOrder(model, lod, result),
+  ...Object.fromEntries(
+    orderSeeds.map((seed) => [
+      `is the same in any order (${seed})`,
+      (model: BuildingModel, lod: Lod, result: Result) =>
+        checkOrder(model, lod, result, undefined, [seed]),
+    ]),
+  ),
   "can be dressed": (model, _, { layout }) =>
     checkDressings(layout, model.id, 1409),
 };
@@ -70,8 +76,9 @@ function runCheck(
  */
 export function testLayout(label: string, model: BuildingModel, lod: Lod) {
   describe(`the layout of ${label} at ${lod} detail`, () => {
+    const result = once(() => makeLayout(model, lod));
     for (const name of Object.keys(layoutChecks))
-      test(name, () => runCheck(name, model, lod, makeLayout(model, lod)));
+      test(name, () => runCheck(name, model, lod, result()));
   });
 }
 

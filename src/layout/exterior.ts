@@ -768,9 +768,17 @@ export function buildExteriors(
   building: BuildingModel,
   look: Look,
 ): ExteriorPair {
-  const full = exteriorLayout(building, "full");
+  return drawExteriors((lod) => exteriorLayout(building, lod), look);
+}
+
+/** Two exterior models drawn from the layouts that `layoutAt` gives at each level of detail. */
+export function drawExteriors(
+  layoutAt: (lod: Layout["lod"]) => ExteriorLayout,
+  look: Look,
+): ExteriorPair {
+  const full = layoutAt("full");
   const near = drawing(full, look);
-  const mid = drawing(exteriorLayout(building, "reduced"), look);
+  const mid = drawing(layoutAt("reduced"), look);
   checkFeatures(full.layout, near, "near");
   checkFeatures(full.layout, mid, "mid");
   return { near, mid };

@@ -45,6 +45,7 @@ const layOutAsFarAsBuilt = (model: BuildingModel, lod: Lod) =>
   checkedPartialLayout(model, lod, true);
 import { seedOf } from "./placements.ts";
 import { shellGaps } from "./test-closure.ts";
+import { exteriorSteps, testExteriorLayouts } from "./test-exteriors.ts";
 
 function modelOf(json: unknown): BuildingModel {
   const parsed = parseBuilding(json);
@@ -1001,8 +1002,11 @@ describe("the priory", () => {
     }
   });
 
+  const exteriors = exteriorSteps(() => model);
+  testExteriorLayouts(exteriors);
+
   test("both exterior drawings retain the open bays and exclude the furniture", () => {
-    const { near, mid } = buildExteriors(model, plain);
+    const { near, mid } = exteriors.pair();
     for (const [drawing, budget, materials] of [
       [near, 13000, 16],
       [mid, 800, 10],
@@ -1065,7 +1069,7 @@ describe("the priory", () => {
         materials,
       );
     }
-  }, 15000);
+  });
 });
 
 describe("the parish church", () => {
