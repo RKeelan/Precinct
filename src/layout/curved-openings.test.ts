@@ -214,6 +214,54 @@ function randomCurve(random: () => number): Curve {
   };
 }
 
+/** Where a round room's wall stands: about the room, or cut from a square mass that holds it. */
+type Ground = "wall" | "mass";
+
+/** A round room with an opening of its own beside its door. */
+function rotunda(
+  radius: number,
+  thickness: number,
+  ground: Ground,
+  opening: Record<string, unknown>,
+) {
+  const file = court(shallow);
+  const { house } = file.buildings;
+  const side = 2 * (radius + thickness);
+  const outline = { circle: [0, 0, radius] };
+  const room = {
+    level: "ground",
+    outline,
+    ceiling: { kind: "flat", top: 3 },
+    ...(ground === "mass"
+      ? { edges: "open" }
+      : { edges: { wall: { construction: "masonry", thickness } } }),
+  };
+  const mass = {
+    outline: { rect: [-side / 2, -side / 2, side, side] },
+    bottom: 0,
+    top: 3.5,
+    construction: "masonry",
+  };
+  // The door faces a flat side of the mass, on the far side of the room from the other opening.
+  const door = {
+    on: "room",
+    edge: 0,
+    at: rounded((3 * Math.PI * radius) / 2),
+    width: 0.8,
+    height: 2,
+    kind: "door",
+    entrance: true,
+  };
+  Object.assign(house, {
+    spaces: { room },
+    openings: { x: { on: "room", edge: 0, ...opening }, door },
+    ...(ground === "mass"
+      ? { masses: { mass } }
+      : { roofs: { roof: { kind: "flat", outline, eaves: 3.3 } } }),
+  });
+  return file;
+}
+
 const passage = { at: 2.6, width: 1, height: 2 };
 const shallow: Curve = {
   rotation: 31,
@@ -392,5 +440,137 @@ describe("an opening that runs into other masonry is cut through the face that i
     });
     expect(checkBuilding(JSON.stringify(file))).toEqual([]);
     expect(faults(file)).toEqual([]);
+  });
+});
+
+describe("an opening that does not fit in its curved wall is refused", () => {
+  const messages = (file: unknown) =>
+    checkBuilding(JSON.stringify(file)).map(({ message }) => message);
+  const window = { width: 1, height: 1.3, sill: 1, kind: "window" };
+
+  const tooWide = (kind = "opening") =>
+    `the ${kind} is too wide for the curve of its wall; make it narrower`;
+
+  test("where its jambs pass outside the inner face", () => {
+    const wide = (width: number) =>
+      messages(rotunda(1.12, 0.25, "wall", { ...window, at: 2, width }));
+    expect(wide(1.9)).toEqual([]);
+    expect(wide(2.05)).toEqual([tooWide()]);
+  });
+
+  /** A window 0.6 m wide at its filling, and wider at one of its faces. */
+  const splayed = (face: "front" | "back", width: number) => ({
+    ...window,
+    width: 0.6,
+    [face]: { width, height: 1.5, drop: 0.1 },
+  });
+
+  test("by its width at each face, where the two differ", () => {
+    // The inner face's radius is 1.25 m, and the outer face's 2.75 m.
+    const port = (at: "front" | "back", face: string) =>
+      messages(rotunda(2, 1.5, "wall", { ...splayed(at, 2.7), at: 3, face }));
+    expect(port("front", "outside")).toEqual([]);
+    expect(port("back", "inside")).toEqual([]);
+    expect(port("front", "inside")).toEqual([tooWide()]);
+    expect(port("back", "outside")).toEqual([tooWide()]);
+  });
+
+  test("where it meets the next one, by their widths at each face", () => {
+    const pair = (at: "front" | "back") => {
+      const opening = splayed(at, 1.6);
+      const file = rotunda(2, 1.5, "wall", { ...opening, at: 1.5 });
+      Object.assign(file.buildings.house.openings, {
+        y: { on: "room", edge: 0, ...opening, at: 2.9 },
+      });
+      return messages(file);
+    };
+    expect(pair("front")).toEqual([]);
+    expect(pair("back")).toEqual([
+      'the opening\'s cut meets the cut of opening "x"',
+    ]);
+  });
+
+  test("where a recess's back comes out of the inner face", () => {
+    const recess = (depth: number) =>
+      messages(
+        rotunda(2, 0.4, "wall", { at: 3, width: 1.4, height: 1, depth }),
+      );
+    expect(recess(0.2)).toEqual([]);
+    expect(recess(0.32)).toEqual([
+      "the recess is too deep for the curve of its wall; make it narrower or shallower",
+    ]);
+  });
+
+  test("where a recess leaves no room in the wall for a flat back", () => {
+    const recess = (width: number, face: string) =>
+      messages(
+        rotunda(2, 0.4, "wall", { at: 3, width, height: 1, depth: 0.1, face }),
+      );
+    expect(recess(2.4, "inside")).toEqual([]);
+    expect(recess(2.6, "inside")).toEqual([tooWide("recess")]);
+    expect(recess(2.6, "outside")).toEqual([tooWide("recess")]);
+  });
+
+  test("where it meets a recess in the other face, by how deep each lies", () => {
+    const both = (depth: number) => {
+      const recess = { at: 3, width: 1.6, height: 1, depth };
+      const file = rotunda(3, 0.5, "wall", { ...recess, face: "inside" });
+      Object.assign(file.buildings.house.openings, {
+        y: { on: "room", edge: 0, ...recess, face: "outside" },
+      });
+      return messages(file);
+    };
+    expect(both(0.15)).toEqual([]);
+    expect(both(0.22)).toEqual([
+      'the opening\'s cut meets the cut of opening "x"',
+    ]);
+  });
+
+  test("where it meets the next one at the inner face", () => {
+    const pair = (between: number) => {
+      const file = rotunda(1.5, 0.6, "wall", { ...window, at: 1.5 });
+      Object.assign(file.buildings.house.openings, {
+        y: { on: "room", edge: 0, ...window, at: 1.5 + between },
+      });
+      return messages(file);
+    };
+    expect(pair(1.4)).toEqual([]);
+    expect(pair(1.2)).toEqual([
+      'the opening\'s cut meets the cut of opening "x"',
+    ]);
+  });
+
+  test("where a jamb runs into the wall at the end of the curve", () => {
+    // The room is a half circle, closed by a straight wall 0.4 m thick.
+    const beside = (at: number) => {
+      const file = court(shallow);
+      const { house } = file.buildings;
+      const ends = [
+        [2.7, 0, 2.7],
+        [-2.7, 0],
+      ];
+      const door = { ...house.openings.back, edge: 1, at: 2.7, kind: "door" };
+      Object.assign(house, {
+        spaces: {
+          room: {
+            level: "ground",
+            outline: { points: ends },
+            ceiling: { kind: "flat", top: 3 },
+          },
+        },
+        openings: {
+          x: { ...window, on: "room", edge: 0, at, width: 2.2 },
+          door: { ...door, on: "room" },
+        },
+        roofs: {
+          roof: { kind: "flat", outline: { points: ends }, eaves: 3.3 },
+        },
+      });
+      return messages(file);
+    };
+    expect(beside(1.6)).toEqual([]);
+    expect(beside(1.4)).toEqual([
+      "the opening is not clear of the end of its wall",
+    ]);
   });
 });
