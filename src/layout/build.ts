@@ -37,9 +37,8 @@ import { layOut } from "./index.ts";
 import {
   clipFace,
   clearOfMasonry,
-  crossesMasonry,
   penetrationCells,
-  type PlaneDistance,
+  Masonry,
   roofMasonry,
   wallCutsOf,
 } from "./roof-geometry.ts";
@@ -288,10 +287,11 @@ class Builder {
 
   /** Has the look make a placement, or makes its fallback. */
   place(placement: Placement, lod: Lod): void {
-    const masonry =
+    const masonry = new Masonry(
       placement.group === "ceiling"
         ? (placement.masonry?.flatMap(penetrationCells) ?? [])
-        : [];
+        : [],
+    );
     const full =
       placement.variant === undefined
         ? placement.kind
@@ -381,7 +381,9 @@ class Builder {
       ["outside", outside],
     ];
     const cuts = isRoofSurface(placement) ? wallCutsOf(placement) : [];
-    const cells = isRoofSurface(placement) ? roofMasonry(placement) : [];
+    const masonry = isRoofSurface(placement)
+      ? roofMasonry(placement)
+      : undefined;
     for (const [side, set] of made) {
       for (const [material, buffer] of Object.entries(set)) {
         const message = bufferProblem(buffer, materials.includes(material));
@@ -397,9 +399,9 @@ class Builder {
           };
         }
         if (
-          cells.length &&
-          [...roofTriangles(buffer)].some((triangle) =>
-            crossesMasonry(triangle, cells),
+          masonry?.cells.length &&
+          [...roofTriangles(buffer)].some(
+            (triangle) => masonry.firstCrossed(triangle) !== undefined,
           )
         ) {
           return {
@@ -434,8 +436,8 @@ class Builder {
 }
 
 /** Clips ceiling surfaces while retaining the look's interpolated vertex attributes. */
-function clipMesh(mesh: MeshArrays, cells: PlaneDistance[][]): MeshArrays {
-  if (!cells.length) return mesh;
+function clipMesh(mesh: MeshArrays, masonry: Masonry): MeshArrays {
+  if (!masonry.cells.length) return mesh;
   const result: GrowableMesh = {
     positions: Array.from(mesh.positions),
     normals: Array.from(mesh.normals),
@@ -453,7 +455,7 @@ function clipMesh(mesh: MeshArrays, cells: PlaneDistance[][]): MeshArrays {
       mesh.positions[j * 3 + 1] as number,
       mesh.positions[j * 3 + 2] as number,
     ]);
-    const polygons = clearOfMasonry(triangle, cells);
+    const polygons = clearOfMasonry(triangle, masonry);
     if (polygons[0] === triangle) {
       result.indices.push(...indices);
       continue;
@@ -639,7 +641,7 @@ export function fallback(
     return result;
   if (placement.group === "ceiling" && placement.kind === "flat") return result;
   if (isRoofSurface(placement)) {
-    const cells = roofMasonry(placement);
+    const masonry = roofMasonry(placement);
     for (const facet of placement.facets) {
       const triangles = triangulate(facet.points.map((p) => [p[0], p[1]]));
       const under = facet.below === null ? undefined : createMeshBuffer();
@@ -648,7 +650,7 @@ export function fallback(
           (k) => facet.points[triangles[i + k] as number] as Vec3,
         );
         if (!(areaOf(corners) > 1e-12)) continue;
-        for (const face of clearOfMasonry(corners, cells)) {
+        for (const face of clearOfMasonry(corners, masonry)) {
           if (!(areaOf(face) > 1e-12)) continue;
           side.poly(face, uv, white, [0, 0, 1]);
           under?.poly(face, uv, white, [0, 0, -1]);

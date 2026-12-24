@@ -45,16 +45,19 @@ export function linear(length: number, start: number, end: number): Profile {
 
 /** The height of a profile at distance `at` along its stretch. */
 export function heightAt(profile: Profile, at: number): number {
-  let previous: Knot | undefined;
-  for (const knot of profile) {
-    if (knot.at >= at) {
-      if (previous === undefined || knot.at === previous.at) return knot.z;
-      const t = (at - previous.at) / (knot.at - previous.at);
-      return previous.z + (knot.z - previous.z) * t;
-    }
-    previous = knot;
+  // Halve the profile to find its first knot at or beyond the distance.
+  let [low, high] = [0, profile.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((profile[middle] as Knot).at >= at) high = middle;
+    else low = middle + 1;
   }
-  return previous?.z ?? Number.NaN;
+  const knot = profile[low];
+  const previous = profile[low - 1];
+  if (knot === undefined) return previous?.z ?? Number.NaN;
+  if (previous === undefined || knot.at === previous.at) return knot.z;
+  const t = (at - previous.at) / (knot.at - previous.at);
+  return previous.z + (knot.z - previous.z) * t;
 }
 
 /** The lowest height of a profile. */

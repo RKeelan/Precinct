@@ -134,7 +134,7 @@ function checkPenetrationCoverage(
   made: ReturnType<typeof trianglesOf>,
 ) {
   const toPlot = roofPointToPlot(roof);
-  const cells = roofMasonry(roof);
+  const masonry = roofMasonry(roof);
   const thickness = 0.08;
   const clearance = 0.005;
   const lift =
@@ -153,7 +153,7 @@ function checkPenetrationCoverage(
   const overhang = roof.dimensions.overhang ?? 0;
   const cuts = wallCutsOf(roof);
   const blockers = [
-    ...cells,
+    ...masonry.cells,
     ...cuts.map(({ distance, limits }) => [
       ([x, y]: Vec3) => -distance([x, y]) - 1e-8,
       ...limits.map(
@@ -181,7 +181,7 @@ function checkPenetrationCoverage(
     if (!roof.abutments?.length) {
       for (let i = 0; i < indices.length; i += 3) {
         const corners = indices.slice(i, i + 3).map((j) => top[j] as Vec3);
-        for (const face of clearOfMasonry(corners, cells)) {
+        for (const face of clearOfMasonry(corners, masonry)) {
           const boundary = face.map(toPlot).map(([x, y]): Point => [x, y]);
           const covered = field.reduce((area, { corners }) => {
             const intersection = boundary.reduce(

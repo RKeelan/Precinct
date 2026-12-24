@@ -137,6 +137,30 @@ export function ordinaryPerimeter(spans: SeamSpan[]): Edge[] {
   return boundary;
 }
 
+/** An end that a point is linked to, its place on the triangulation grid and the angle to it. */
+interface Spoke {
+  end: Point;
+  at: Point;
+  angle: number;
+}
+
+/** The spokes, sorted by angle, that lie within `slack` of an angle from −π to π. */
+function spokesToward(spokes: Spoke[], angle: number, slack: number): Spoke[] {
+  const from = (least: number) => {
+    let [low, high] = [0, spokes.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if ((spokes[middle] as Spoke).angle >= least) high = middle;
+      else low = middle + 1;
+    }
+    return low;
+  };
+  // The angles −π and π are the same way.
+  return [angle - 2 * Math.PI, angle, angle + 2 * Math.PI].flatMap((at) =>
+    spokes.slice(from(at - slack), from(at + slack)),
+  );
+}
+
 /** Directed atomic edges of the arrangement, before triangulation drops vertices. */
 export function sourceBoundary(
   face: Pick<Face, "outer" | "holes"> & Partial<Pick<Face, "triangles">>,
@@ -154,9 +178,29 @@ export function sourceBoundary(
       link(b, a);
     }
   }
+  // The ends that each point is linked to, on the triangulation grid and in order of the angle to
+  // them, since a point at the hub of a fan of triangles is linked to very many.
+  const around = new Map<Point, Spoke[]>();
+  const spokesOf = (point: Point): Spoke[] => {
+    let spokes = around.get(point);
+    if (spokes === undefined) {
+      const hub = triangulationPoint(point);
+      spokes = Array.from(next.get(point) ?? [], (end): Spoke => {
+        const at = triangulationPoint(end);
+        const [x, y] = sub2(at, hub);
+        return { end, at, angle: Math.atan2(y, x) };
+      }).sort((p, q) => p.angle - q.angle);
+      around.set(point, spokes);
+    }
+    return spokes;
+  };
   return (a, b) => {
     const origin = triangulationPoint(a);
     const axis = sub2(triangulationPoint(b), origin);
+    const heading = Math.atan2(axis[1], axis[0]);
+    // Points on the chord stand at least `SNAP` apart, so rounding turns the way from one to the
+    // next by no more than this.
+    const slack = 1e-9 + 1e-18 * Math.hypot(...axis);
     const dimension = Math.abs(axis[0]) >= Math.abs(axis[1]) ? 0 : 1;
     const chain = [a];
     const visited = new Set<Point>();
@@ -166,10 +210,10 @@ export function sourceBoundary(
       if (point === b) return true;
       if (visited.has(point)) return false;
       visited.add(point);
-      const ends = [...(next.get(point) ?? [])]
-        .flatMap((end) => {
+      const ends = spokesToward(spokesOf(point), heading, slack)
+        .flatMap(({ end, at: place }) => {
           if (end === b) return [{ end, at: 1 }];
-          const offset = sub2(triangulationPoint(end), origin);
+          const offset = sub2(place, origin);
           const at = offset[dimension] / axis[dimension];
           return at > station && at < 1 && cross2(axis, offset) === 0
             ? [{ end, at }]

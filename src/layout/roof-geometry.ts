@@ -30,9 +30,11 @@ import {
 import { pointOut } from "../model/frames.ts";
 import { baseKind } from "../model/holders.ts";
 import type { Holder, Roof } from "../model/types.ts";
+import type { Box } from "../walls/box.ts";
 import type { RoofSurface } from "../walls/roofs.ts";
 import type { BodyPiece } from "../bodies/outlines.ts";
 import type { Edge as PlanEdge } from "../model/edges.ts";
+import { BoxIndex } from "./box-index.ts";
 import { type Detail, type Lod, outlinePoints } from "./facet.ts";
 
 type Edge = [Vec2, Vec2];
@@ -73,11 +75,81 @@ export function roofWallBody(
   };
 }
 
-export function roofMasonry(roof: RoofPlacement): PlaneDistance[][] {
-  return [
+export function roofMasonry(roof: RoofPlacement): Masonry {
+  return new Masonry([
     ...(roof.penetrations ?? []).flatMap(penetrationCells),
     ...(roof.wallBodies ?? []).flatMap(wallCells),
-  ];
+  ]);
+}
+
+/**
+ * Convex cells of masonry, each given by its inward planes, in the order that they cut a face. A
+ * face is compared only with the cells that it reaches in plan, since a long wall under a curved
+ * roof has a cell for every step of its top.
+ */
+export class Masonry {
+  readonly cells: readonly PlaneDistance[][];
+  readonly #index: BoxIndex;
+
+  constructor(cells: readonly PlaneDistance[][]) {
+    this.cells = cells;
+    this.#index = new BoxIndex(cells.map(cellBox));
+  }
+
+  /** The place of the first cell, at `from` or after it, that a face has positive area inside. */
+  firstCrossed(face: Vec3[], tolerance?: number, from = 0): number | undefined {
+    for (const at of this.#index.meeting(planBox(face), from))
+      if (crossesCell(face, this.cells[at] as PlaneDistance[], tolerance))
+        return at;
+    return undefined;
+  }
+}
+
+/** The box round some points in plan. */
+export function planBox(points: readonly (Vec2 | Vec3)[]): Box {
+  const box: Box = {
+    min: [Infinity, Infinity],
+    max: [-Infinity, -Infinity],
+  };
+  for (const [x, y] of points) {
+    box.min[0] = Math.min(box.min[0], x);
+    box.min[1] = Math.min(box.min[1], y);
+    box.max[0] = Math.max(box.max[0], x);
+    box.max[1] = Math.max(box.max[1], y);
+  }
+  return box;
+}
+
+/** How far from the plot's origin a cell's box is worked out, in metres. */
+const REACH = 1e6;
+
+/** The box round a cell in plan, from its upright planes. It has no limit on a side beyond `REACH`. */
+function cellBox(planes: PlaneDistance[]): Box {
+  const upright = planes.filter(
+    (signed) => signed([0, 0, 1]) === signed([0, 0, 0]),
+  );
+  const { min, max } = planBox(
+    upright.reduce<Vec3[]>(
+      (face, signed) => clipFace(face, signed),
+      [
+        [-REACH, -REACH, 0],
+        [REACH, -REACH, 0],
+        [REACH, REACH, 0],
+        [-REACH, REACH, 0],
+      ],
+    ),
+  );
+  const isWithin = (at: number) => Math.abs(at) < REACH / 2;
+  return {
+    min: [
+      isWithin(min[0]) ? min[0] : -Infinity,
+      isWithin(min[1]) ? min[1] : -Infinity,
+    ],
+    max: [
+      isWithin(max[0]) ? max[0] : Infinity,
+      isWithin(max[1]) ? max[1] : Infinity,
+    ],
+  };
 }
 
 export function wallCells(wall: RoofWallBody): PlaneDistance[][] {
@@ -89,20 +161,21 @@ export function wallCells(wall: RoofWallBody): PlaneDistance[][] {
   const knots = [-Infinity, ...knotsOfBoth(base, head), Infinity];
   return knots.slice(1).flatMap((to, i) => {
     const from = knots[i] as number;
-    const elevation = (profile: typeof base, at: number) => {
-      if (!Number.isFinite(from)) return heightAt(profile, to);
-      if (!Number.isFinite(to)) return heightAt(profile, from);
+    const elevation = (profile: typeof base) => {
       const a = heightAt(profile, from);
       const b = heightAt(profile, to);
-      return a + ((b - a) * (at - from)) / (to - from);
+      if (!Number.isFinite(from)) return () => b;
+      if (!Number.isFinite(to)) return () => a;
+      return (at: number) => a + ((b - a) * (at - from)) / (to - from);
     };
+    const [foot, top] = [elevation(base), elevation(head)];
     return cells.map((planes) => [
       ...planes,
       // Junction ends beyond the centreline keep its nearest endpoint's height.
       ...(i === 0 ? [] : [(p: Vec3) => along(p) - from]),
       ...(i === knots.length - 2 ? [] : [(p: Vec3) => to - along(p)]),
-      (p: Vec3) => p[2] - elevation(base, along(p)),
-      (p: Vec3) => elevation(head, along(p)) - p[2],
+      (p: Vec3) => p[2] - foot(along(p)),
+      (p: Vec3) => top(along(p)) - p[2],
     ]);
   });
 }
@@ -137,48 +210,58 @@ export function penetrationCells({
 }
 
 /** Subtracts convex solid cells from a convex face. Planes include the boundary in both halves. */
-export function clearOfMasonry(
-  face: Vec3[],
-  cells: PlaneDistance[][],
-): Vec3[][] {
-  return cells.reduce<Vec3[][]>(
-    (faces, planes) =>
-      faces.flatMap((polygon) => {
-        if (!crossesMasonry(polygon, [planes], 1e-9)) return [polygon];
-        const outside: Vec3[][] = [];
-        let inside = polygon;
-        for (const signed of planes) {
-          if (inside.some((p) => signed(p) < -1e-9))
-            outside.push(clipFace(inside, (p) => -signed(p)));
-          inside = clipFace(inside, signed);
-          if (inside.length < 3) break;
-        }
-        return outside.filter((p) => p.length >= 3);
-      }),
-    [face],
-  );
+export function clearOfMasonry(face: Vec3[], masonry: Masonry): Vec3[][] {
+  const clear: Vec3[][] = [];
+  // The parts still to compare with the cells from a place on, the next one last.
+  const parts = [{ polygon: face, from: 0 }];
+  for (let part = parts.pop(); part !== undefined; part = parts.pop()) {
+    const { polygon, from } = part;
+    const at = masonry.firstCrossed(polygon, 1e-9, from);
+    if (at === undefined) {
+      clear.push(polygon);
+      continue;
+    }
+    const outside: Vec3[][] = [];
+    let inside = polygon;
+    for (const signed of masonry.cells[at] as PlaneDistance[]) {
+      if (inside.some((p) => signed(p) < -1e-9))
+        outside.push(clipFace(inside, (p) => -signed(p)));
+      inside = clipFace(inside, signed);
+      if (inside.length < 3) break;
+    }
+    for (const rest of outside.reverse())
+      if (rest.length >= 3) parts.push({ polygon: rest, from: at + 1 });
+  }
+  return clear;
 }
 
-/** Whether a triangle has positive area inside a masonry cell. */
+/** Whether a triangle has positive area inside any of a few masonry cells. */
 export function crossesMasonry(
   triangle: Vec3[],
   cells: PlaneDistance[][],
+  tolerance?: number,
+): boolean {
+  return cells.some((planes) => crossesCell(triangle, planes, tolerance));
+}
+
+/** Whether a face has positive area inside a masonry cell. */
+function crossesCell(
+  triangle: Vec3[],
+  planes: PlaneDistance[],
   tolerance = 1e-5,
 ): boolean {
-  return cells.some((planes) => {
-    // Most triangles lie wholly beyond one side of a cell, which is quicker to find than to clip.
-    const beyond = (signed: PlaneDistance) =>
-      triangle.every((p) => signed(p) - tolerance < -planeRoundoff);
-    if (planes.some(beyond)) return false;
-    const inside = planes.reduce(
-      (face, signed) => clipFace(face, (p) => signed(p) - tolerance),
-      triangle,
-    );
-    if (inside.length < 3) return false;
-    const twiceArea = newell(inside);
-    const areaLimit = tolerance * tolerance;
-    return dot3(twiceArea, twiceArea) > areaLimit * areaLimit;
-  });
+  // Most triangles lie wholly beyond one side of a cell, which is quicker to find than to clip.
+  const beyond = (signed: PlaneDistance) =>
+    triangle.every((p) => signed(p) - tolerance < -planeRoundoff);
+  if (planes.some(beyond)) return false;
+  const inside = planes.reduce(
+    (face, signed) => clipFace(face, (p) => signed(p) - tolerance),
+    triangle,
+  );
+  if (inside.length < 3) return false;
+  const twiceArea = newell(inside);
+  const areaLimit = tolerance * tolerance;
+  return dot3(twiceArea, twiceArea) > areaLimit * areaLimit;
 }
 
 /** Signed plan distances from the wall cuts, positive on the roof side. */
@@ -270,9 +353,11 @@ export function clearOfCuts(polygon: Vec3[], cuts: WallCuts): Vec3[][] {
 export function clearOfWalls(
   face: Vec3[],
   cuts: WallCuts,
-  cells: PlaneDistance[][],
+  masonry: Masonry,
 ): Vec3[][] {
-  return clearOfCuts(face, cuts).flatMap((part) => clearOfMasonry(part, cells));
+  return clearOfCuts(face, cuts).flatMap((part) =>
+    clearOfMasonry(part, masonry),
+  );
 }
 
 /** The height allowed for a covering above the roof surface. */
