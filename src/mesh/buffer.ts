@@ -1,6 +1,7 @@
 /** The mesh buffer a look appends its faces to. See "Mesh buffers" in `docs/specs/look.md`. */
 
 import type { MeshBuffer, Rgb, Vec2, Vec3 } from "../look.ts";
+import { divide } from "./divide.ts";
 import { dot, newell } from "./vec3.ts";
 
 /** Returns an empty mesh buffer. */
@@ -43,9 +44,8 @@ class ArrayMeshBuffer implements MeshBuffer {
             : colour;
       this.vertex(point, normal, uv as Vec2, rgb as Rgb);
     });
-    for (let i = 1; i < n - 1; i++) {
-      this.triangle(base, base + i, base + i + 1, flip);
-    }
+    for (const [a, b, c] of divide(points, flip ? reverse(normal) : normal))
+      this.triangle(base + a, base + b, base + c, flip);
   }
 
   grid(
@@ -133,10 +133,11 @@ function orient(
   if (facing === undefined || dot(normal, facing) >= 0) {
     return { normal, flip: false };
   }
-  return {
-    normal: [-normal[0] || 0, -normal[1] || 0, -normal[2] || 0],
-    flip: true,
-  };
+  return { normal: reverse(normal), flip: true };
+}
+
+function reverse([x, y, z]: Vec3): Vec3 {
+  return [-x || 0, -y || 0, -z || 0];
 }
 
 function bilinear(

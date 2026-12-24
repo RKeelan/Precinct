@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { checkBuilding } from "../check.ts";
 import type { Model, Vec3 } from "../look.ts";
 import plain from "../looks/plain/index.ts";
+import { checkMesh } from "../mesh/data.ts";
 import type { Point } from "../model/vector.ts";
 import { build } from "./build.ts";
 import { buildExteriors } from "./exterior.ts";
@@ -49,14 +50,18 @@ function check(file: ReturnType<typeof randomHouses>) {
       outline.edges.every(({ shape }) => shape === "segment"),
     ),
   );
-  const problems = [pair.near, pair.mid].flatMap((drawing) => [
-    // Walls that are a millimetre out of line leave slits of up to 3 mm between them.
-    ...holesFromAbove(drawing, field, 0.004),
-    ...describeProblems(sightlineProblems(model, drawing, { rays: 40 })),
-    ...(drawing.lod === "full" || straight
-      ? viewDifferences(full, drawing, view)
-      : []),
-  ]);
+  const problems = [
+    // The drawings are checked as they are built.
+    ...Object.values(whole.buffers).flatMap(checkMesh),
+    ...[pair.near, pair.mid].flatMap((drawing) => [
+      // Walls that are a millimetre out of line leave slits of up to 3 mm between them.
+      ...holesFromAbove(drawing, field, 0.004),
+      ...describeProblems(sightlineProblems(model, drawing, { rays: 40 })),
+      ...(drawing.lod === "full" || straight
+        ? viewDifferences(full, drawing, view)
+        : []),
+    ]),
+  ];
   expect(problems).toEqual([]);
   expect(overlaps(pair)).toEqual([[], []]);
 }
@@ -123,6 +128,11 @@ describe("two houses under roofs of their own", () => {
   // In these the top of a wall sticks out past the edge of a roof, by up to 190 mm.
   for (const seed of [4, 30, 80, 81, 138])
     test(`pair ${seed}`, () => check(randomHouses(seed)));
+
+  // In these a roof is cut where the sloping head of a wall stands through it by less than a
+  // millimetre, which leaves faces that single precision can flatten or turn over.
+  for (const seed of [143, 381])
+    test(`pair ${seed}, with slivers`, () => check(randomHouses(seed)));
 
   for (const first of [500, 1000, 3000])
     test(`pairs from ${first}`, () => {

@@ -10,6 +10,7 @@ import type {
   Vec2,
   Vec3,
 } from "../../look.ts";
+import { divide, fansOut, isLow } from "../../mesh/divide.ts";
 import { cross, dot, newell, sub } from "../../mesh/vec3.ts";
 
 /** Lengths closer than this, in metres, are taken as equal. */
@@ -81,13 +82,27 @@ export type Sink = (points: Vec3[], facing: Vec3) => void;
 /**
  * A sink that appends every face to `buffer`. Repeated corners, and corners on a straight line
  * between their neighbours, are dropped, a face with no area is skipped, and a face whose corners
- * do not lie in one plane is appended as triangles.
+ * do not lie in one plane is appended as triangles. Cutting a face can leave a strip, or a corner,
+ * too narrow for the single precision of a model, which is left out.
  */
 export function into(buffer: MeshBuffer): Sink {
   const append = (points: Vec3[], facing: Vec3) => {
-    if (Math.hypot(...newell(points)) > tiny * tiny) {
+    const area = newell(points);
+    const length = Math.hypot(...area);
+    if (!(length > tiny * tiny)) return;
+    const normal = area.map((c) => c / length) as Vec3;
+    if (fansOut(points, normal)) {
       buffer.poly(points, uv, white, facing);
+      return;
     }
+    for (const corners of divide(points, normal))
+      if (!isLow(points, corners, normal))
+        buffer.poly(
+          corners.map((i) => points[i] as Vec3),
+          uv,
+          white,
+          facing,
+        );
   };
   return (points, facing) => {
     const distinct = points.filter(
