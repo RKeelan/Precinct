@@ -235,6 +235,46 @@ export function wallCutsOf(roof: RoofPlacement) {
   }));
 }
 
+export type WallCuts = ReturnType<typeof wallCutsOf>;
+
+/** Distances from the end of a wall cut closer than this, in metres, are taken as none. */
+const cutRoundoff = 1e-6;
+
+const inPlan = ([x, y]: Vec3): Vec2 => [x, y];
+
+/** Keeps the parts of a face outside the space removed by each wall cut. */
+export function clearOfCuts(polygon: Vec3[], cuts: WallCuts): Vec3[][] {
+  return cuts.reduce<Vec3[][]>(
+    (faces, { distance, limits }) =>
+      faces.flatMap((face) => {
+        let middle = face;
+        const kept: Vec3[][] = [];
+        for (const { signed: limit } of limits) {
+          if (middle.every((p) => limit(inPlan(p)) <= cutRoundoff))
+            return [...kept, middle].filter((points) => points.length >= 3);
+          if (middle.some((p) => limit(inPlan(p)) < -cutRoundoff))
+            kept.push(clipFace(middle, (p) => -limit(inPlan(p))));
+          middle = clipFace(middle, (p) => limit(inPlan(p)));
+        }
+        kept.push(clipFace(middle, (p) => distance(inPlan(p)) + 1e-9));
+        return kept.filter((points) => points.length >= 3);
+      }),
+    [polygon],
+  );
+}
+
+/**
+ * The parts of a convex face of a roof that a covering can take: those outside the wall cuts and
+ * the masonry that stands through the roof.
+ */
+export function clearOfWalls(
+  face: Vec3[],
+  cuts: WallCuts,
+  cells: PlaneDistance[][],
+): Vec3[][] {
+  return clearOfCuts(face, cuts).flatMap((part) => clearOfMasonry(part, cells));
+}
+
 /** The height allowed for a covering above the roof surface. */
 export const ROOF_COVER_HEIGHT = 0.5;
 
@@ -320,6 +360,19 @@ export function roofPointToPlot(p: RoofPlacement): (point: Vec3) => Vec3 {
   const c = Math.cos(angle);
   const s = Math.sin(angle);
   return ([a, b, h]) => [x + a * c - b * s, y + a * s + b * c, z + h];
+}
+
+/** Maps a point of the plot into a covering's placement frame. */
+export function plotPointToRoof(p: RoofPlacement): (point: Vec3) => Vec3 {
+  const angle = (p.frame.rotation * Math.PI) / 180;
+  const [x, y, z] = p.frame.origin;
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  return ([u, v, h]) => [
+    (u - x) * c + (v - y) * s,
+    (v - y) * c - (u - x) * s,
+    h - z,
+  ];
 }
 
 /** Clips a polygon to the chosen side of a coordinate plane. */

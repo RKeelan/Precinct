@@ -31,13 +31,19 @@ import {
   inRing,
   ringArea,
   ringSegments,
+  SNAP,
   triangulate,
 } from "./arrangement.ts";
 import {
   clearOfMasonry,
+  clearOfWalls,
+  clipFace,
   facetPlane,
   type PlaneDistance,
+  plotPointToRoof,
+  roofMasonry,
   roofPointToPlot,
+  wallCutsOf,
 } from "./roof-geometry.ts";
 import { buildLayout, slice, formatMissingKind } from "./build.ts";
 import { exteriorLayout, UnbuiltError } from "./index.ts";
@@ -68,8 +74,19 @@ function flatten(p: OpeningPlacement): OpeningPlacement {
   };
 }
 
+/**
+ * The most by which a coordinate of a corner in a model can differ from the layout's. The layout
+ * merges points within `SNAP`, and single precision keeps 24 binary digits.
+ */
+function roundingOf(model: Model): number {
+  let largest = 0;
+  for (const { positions } of Object.values(model.buffers))
+    for (const value of positions) largest = Math.max(largest, Math.abs(value));
+  return SNAP + largest * 2 ** -24;
+}
+
 /** The roofs bound the enclosed rooms, the lofts and the outdoor rooms beneath them. */
-function roofVolumes(layout: Layout, openAir: OpenAir) {
+function roofVolumes(layout: Layout, openAir: OpenAir, rounding: number) {
   const plates = layout.placements.flatMap((p) => {
     if (p.group !== "roof" || !("facets" in p)) return [];
     const plot = roofPointToPlot(p);
@@ -98,8 +115,8 @@ function roofVolumes(layout: Layout, openAir: OpenAir) {
     });
   });
   function belowRoof([x, y, z]: Vec3, n: Vec3) {
-    // Test a vertical face just outside its wall. A sloping wall head
-    // coincident with the roof is covered by the roof itself.
+    // Test a vertical face just outside its wall. An underside in the plane
+    // of the roof is covered by the roof itself.
     const u = x + (n[2] === 0 ? n[0] * 0.001 : 0),
       v = y + (n[2] === 0 ? n[1] * 0.001 : 0);
     return covers.some(
@@ -111,7 +128,7 @@ function roofVolumes(layout: Layout, openAir: OpenAir) {
   // A face that is wholly below the roofs is hidden unless some part of it lines
   // an outdoor room or an open loft. Check it just beyond the masonry. Contract the
   // corners towards the centre so a shared eaves line is tested from the interior
-  // of the triangle.
+  // of the triangle. A face that points up is for hiddenTop.
   function hidden(points: Vec3[], n: Vec3) {
     const centre = [0, 1, 2].map((i) =>
       points.reduce((sum, p) => sum + (p[i] as number) / 3, 0),
@@ -126,28 +143,47 @@ function roofVolumes(layout: Layout, openAir: OpenAir) {
       ) && !openAir.faces(points, n)
     );
   }
-  // The space beneath each triangle of the roofs, as a convex cell.
-  const beneath = covers.flatMap(({ gradient: g, constant, outline }) => {
-    const indices = triangulate(outline);
-    return Array.from({ length: indices.length / 3 }, (_, i) => {
-      const ring = [0, 1, 2].map((k) => outline[indices[3 * i + k] as number]);
-      const sides = ring.map((a, k): PlaneDistance => {
-        const [[ax, ay], [bx, by]] = [a, ring[(k + 1) % 3]] as [Vec2, Vec2];
-        const length = Math.hypot(bx - ax, by - ay);
-        return ([x, y]) =>
-          ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / length;
-      });
+  // The space beneath each part of the roofs that is drawn, and the masonry that stands through the
+  // roofs, as convex cells. A roof is not drawn over that masonry, however little it stands above.
+  const beneath = layout.placements.flatMap((p) => {
+    if (p.group !== "roof" || !("facets" in p)) return [];
+    const plot = roofPointToPlot(p);
+    const cuts = wallCutsOf(p);
+    const cells = roofMasonry(p);
+    const toRoof = plotPointToRoof(p);
+    // Masonry hides what is inside it, but not its own top, so its head is the one side of it that
+    // rounding must never put a point beneath.
+    const inside = cells.map((planes) =>
+      planes.map((signed) =>
+        allowing((point) => signed(toRoof(point)), rounding, "under"),
+      ),
+    );
+    const drawn = p.facets.flatMap(({ points }) => {
+      const plane = facetPlane(points.map(plot));
+      if (!plane) return [];
+      const { gradient: g, constant } = plane;
       const under: PlaneDistance = ([x, y, z]) =>
-        g[0] * x + g[1] * y + constant - z + 0.00001;
-      return [...sides, under];
+        g[0] * x + g[1] * y + constant - z;
+      const indices = triangulate(points.map(([x, y]): Vec2 => [x, y]));
+      return Array.from({ length: indices.length / 3 }, (_, i) =>
+        [0, 1, 2].map((k) => points[indices[3 * i + k] as number] as Vec3),
+      )
+        .flatMap((triangle) => clearOfWalls(triangle, cuts, cells))
+        .map((part) => part.map(plot))
+        .filter((part) => !isThin(part))
+        .map((part) =>
+          [...sidesOf(part), under].map((signed) =>
+            allowing(signed, rounding, "in"),
+          ),
+        );
     });
+    return [...drawn, ...inside];
   });
-  // The top of a wall can stick out past the edge of a roof, so it is hidden only where roofs cover
-  // the whole of it.
-  function hiddenTop(points: Vec3[]) {
+  // The top of a wall can stick out past the edge of a roof, and the head of a gable can stand
+  // through it, so a top is hidden only where drawn roofs or masonry cover the whole of it.
+  function hiddenTop(points: Vec3[], n: Vec3) {
     return (
-      clearOfMasonry(points, beneath).every(isThin) &&
-      !openAir.faces(points, [0, 0, 1])
+      clearOfMasonry(points, beneath).every(isThin) && !openAir.faces(points, n)
     );
   }
   return {
@@ -164,7 +200,43 @@ function roofVolumes(layout: Layout, openAir: OpenAir) {
   };
 }
 
-/** Whether a convex polygon is so thin that rounding can account for it. */
+/**
+ * Makes the distance from one side of a cell allow for the rounding of the point that it is given,
+ * each coordinate of which can be out by `rounding`. A steep side takes a larger allowance, since
+ * moving a point across the slope changes its height above the side as well. With "in", a point on
+ * the side counts as inside the cell. With "under", it does not where the side is above the cell.
+ */
+function allowing(
+  signed: PlaneDistance,
+  rounding: number,
+  onSide: "in" | "under",
+): PlaneDistance {
+  const constant = signed([0, 0, 0]);
+  const gradient = [
+    signed([1, 0, 0]) - constant,
+    signed([0, 1, 0]) - constant,
+    signed([0, 0, 1]) - constant,
+  ] as Vec3;
+  const error =
+    rounding * gradient.reduce((sum, part) => sum + Math.abs(part), 0);
+  const allowance = onSide === "under" && gradient[2] < -1e-9 ? -error : error;
+  return (point) => signed(point) + allowance;
+}
+
+/** The distances inward from the sides of a convex polygon that runs anticlockwise in plan. */
+function sidesOf(polygon: Vec3[]): PlaneDistance[] {
+  return polygon.flatMap(([ax, ay], k) => {
+    const [bx, by] = polygon[(k + 1) % polygon.length] as Vec3;
+    const length = Math.hypot(bx - ax, by - ay);
+    // The direction of a side this short is all rounding.
+    if (length < 1e-6) return [];
+    return [
+      ([x, y]: Vec3) => ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / length,
+    ];
+  });
+}
+
+/** Whether a convex polygon is under 0.02 mm wide, which is too thin to see. */
 function isThin(polygon: Vec3[]): boolean {
   const start = polygon[0] as Vec3;
   const reach = Math.max(...polygon.map((p) => Math.hypot(...sub(p, start))));
@@ -178,7 +250,11 @@ function enclosedOpening(p: Placement): p is OpeningPlacement {
   return p.group === "opening" && p.side === "outside" && p.back === "inside";
 }
 
-function panels(source: Model, backs: Set<string>, { hidden }: RoofVolumes) {
+function panels(
+  source: Model,
+  backs: Set<string>,
+  { hidden, hiddenTop }: RoofVolumes,
+) {
   const reduced = source.lod === "reduced";
   const groups = new Map<
     string,
@@ -217,7 +293,7 @@ function panels(source: Model, backs: Set<string>, { hidden }: RoofVolumes) {
         const points = [0, 1, 2].map((k) =>
           vertex(data.positions, data.indices[i + k] as number),
         );
-        if (hidden(points, n)) continue;
+        if ((n[2] > 1e-6 ? hiddenTop : hidden)(points, n)) continue;
       }
       // The thresholds of adjacent bays form a continuous sill. Keep the
       // arch and jambs separate so each bay still has its own lining.
@@ -392,12 +468,17 @@ function barePart(part: GrowableMesh, covering: readonly Covering[]) {
   }
   const box = boxOfRing(triangles.flatMap(({ ring }) => ring));
   const covers = covering.flatMap((face) => {
-    const ring = face.corners.map(toPlane);
-    return dot(normal, face.normal) > 0.99999 &&
-      boxesOverlap(boxOfRing(ring), box) &&
-      face.corners.every((p) => Math.abs(offset(p)) < coplanar)
-      ? [ring]
-      : [];
+    if (
+      dot(normal, face.normal) < 0.9999 ||
+      !boxesOverlap(boxOfRing(face.corners.map(toPlane)), box)
+    )
+      return [];
+    // Faces that lean apart by a little overlap only where they are close.
+    const near = [1, -1].reduce(
+      (points, side) => clipFace(points, (p) => coplanar - side * offset(p)),
+      face.corners,
+    );
+    return near.length < 3 ? [] : [near.map(toPlane)];
   });
   if (covers.length === 0) return part;
   const rest = createMeshBuffer();
@@ -461,7 +542,7 @@ function compact(source: Model, layout: Layout, openAir: OpenAir): Model {
     return b;
   }
   const pieces: Piece[] = [];
-  const volumes = roofVolumes(layout, openAir);
+  const volumes = roofVolumes(layout, openAir, roundingOf(source));
   const openings = layout.placements.filter(enclosedOpening);
   const backs = new Set(
     openings.filter((p) => p.kind !== "door").map((p) => p.feature),
@@ -505,8 +586,8 @@ function compact(source: Model, layout: Layout, openAir: OpenAir): Model {
       const kept: number[] = [];
       for (let i = 0; i < part.indices.length; i += 3) {
         const tri = Array.from(part.indices.slice(i, i + 3));
-        if (!volumes.hiddenTop(tri.map((id) => vertex(part.positions, id))))
-          kept.push(...tri);
+        const corners = tri.map((id) => vertex(part.positions, id));
+        if (!volumes.hiddenTop(corners, [0, 0, 1])) kept.push(...tri);
       }
       if (!kept.length) continue;
       part = slice({ ...part, indices: kept }, 0, kept.length);
