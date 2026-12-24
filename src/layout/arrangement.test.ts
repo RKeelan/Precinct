@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { Point } from "../model/vector.ts";
+import { type Point, sub } from "../model/vector.ts";
 import {
   arrange,
+  type Face,
   inFace,
   inRing,
   ringArea,
@@ -83,6 +84,30 @@ describe("triangulate", () => {
   });
 });
 
+/** Segments between points strewn along a line within `width` of it, `far` from the origin. */
+function bundle(seed: number, count: number, width: number, far = 0) {
+  const random = randomOf(seed);
+  const points = Array.from({ length: count }, (): Point => {
+    const [along, across] = [random() * 8, (random() - 0.5) * width];
+    return [far + 0.6 * along - 0.8 * across, far + 0.8 * along + 0.6 * across];
+  });
+  const pick = () => points[Math.floor(random() * count)] as Point;
+  return points.flatMap((p): [Point, Point][] => [
+    [p, pick()],
+    [pick(), pick()],
+  ]);
+}
+
+/** The area of the triangles of faces. */
+function areaOf(faces: Face[]): number {
+  return faces
+    .flatMap(({ triangles }) => triangles)
+    .reduce((sum, [a, b, c]) => {
+      const [u, v] = [sub(b, a), sub(c, a)];
+      return sum + (u[0] * v[1] - u[1] * v[0]) / 2;
+    }, 0);
+}
+
 describe("arrange", () => {
   test.each([Number.NaN, Infinity, -Infinity])(
     "throws at once where a coordinate is %p",
@@ -152,6 +177,104 @@ describe("arrange", () => {
       }
     }
   });
+
+  test("adds few points to a bundle of segments that nearly coincide", () => {
+    for (let seed = 1; seed <= 40; seed++) {
+      const segments = bundle(seed * 7919, 30, 2e-6);
+      const faces = arrange([
+        ...segments,
+        ...ringSegments([square(-1, -1, 9)]),
+      ]);
+      const points = new Set(
+        faces.flatMap(({ outer, holes }) => [outer, ...holes].flat()),
+      );
+      expect(points.size, `seed ${seed}`).toBeLessThan(240);
+      expect(areaOf(faces), `seed ${seed}`).toBeCloseTo(81, 6);
+    }
+  });
+
+  test("settles stacked outlines whose sides run about a micrometre apart", () => {
+    // Each front rises 1 mm over a slightly different length, so that it lies on the next one.
+    const outlines = Array.from({ length: 60 }, (_, k): Point[] => {
+      const right = 70 - 0.005 * k;
+      return [
+        [60, 60],
+        [right, 60.001],
+        [right, 68],
+        [60, 68],
+      ];
+    });
+    const faces = arrange(ringSegments([...outlines, square(50, 50, 30)]));
+    expect(faces).toHaveLength(61);
+    expect(areaOf(faces)).toBeCloseTo(900, 6);
+  });
+
+  test("settles fine circles about a micrometre apart", () => {
+    const circles = Array.from({ length: 40 }, (_, k) =>
+      Array.from({ length: 24 }, (_, i): Point => {
+        const angle = (i * Math.PI) / 12;
+        return [k * 1.1e-6 + 8 * Math.cos(angle), 8 * Math.sin(angle)];
+      }),
+    );
+    const faces = arrange(ringSegments([...circles, square(-10, -10, 20)]));
+    expect(areaOf(faces)).toBeCloseTo(400, 6);
+  });
+
+  test("keeps triangles a few micrometres across, far from the origin", () => {
+    for (const far of [0, 300, 5000]) {
+      for (let k = 0; k < 100; k++) {
+        const corner = (angle: number): Point => [
+          far + 3e-6 * Math.cos(angle + k),
+          far + 3e-6 * Math.sin(angle + k),
+        ];
+        const faces = arrange(
+          ringSegments([[corner(0), corner(2), corner(4)]]),
+        );
+        expect(faces, `${far} m out, turn ${k}`).toHaveLength(1);
+        const [a, b, c] = faces.flatMap((f) => f.triangles)[0] ?? [];
+        if (a === undefined || b === undefined || c === undefined)
+          throw new Error("The face has no triangle");
+        expect(
+          ringArea([sub(a, a), sub(b, a), sub(c, a)]),
+          `${far} m out, turn ${k}`,
+        ).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  test("keeps the faces round corners a few micrometres apart", () => {
+    for (const far of [0, 3000]) {
+      for (let seed = 1; seed <= 150; seed++) {
+        const random = randomOf(seed * 7919);
+        const spread = (1 + random() * 5) * 1e-6;
+        const near = (): Point => [
+          far + 4 + random() * spread,
+          far + 4 + random() * spread,
+        ];
+        const points = [near(), near(), near(), near(), near()];
+        for (let i = 0; i < 4; i++)
+          points.push([far + random() * 8, far + random() * 8]);
+        const pick = () =>
+          points[Math.floor(random() * points.length)] as Point;
+        const segments = points.flatMap((p): [Point, Point][] => [
+          [p, pick()],
+          [pick(), pick()],
+        ]);
+        const faces = arrange([
+          ...segments,
+          ...ringSegments([square(far - 1, far - 1, 10)]),
+        ]);
+        expect(areaOf(faces), `seed ${seed}, ${far} m out`).toBeCloseTo(100, 6);
+      }
+    }
+  });
+
+  test("throws where rounding far from the origin keeps the segments from settling", () => {
+    expect(() => arrange(bundle(1, 20, 1e-5, 1e11))).toThrow(
+      "Cannot arrange 40 segments",
+    );
+  });
+
   test("ends however far from the origin the segments lie", () => {
     for (const far of [1e6, 1e12, -1e12]) {
       const [face, ...others] = arrange(ringSegments([square(far, far, 8)]));
