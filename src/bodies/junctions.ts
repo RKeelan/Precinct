@@ -26,7 +26,7 @@ import { constructionAt } from "../walls/construction.ts";
 import { heightAt } from "../walls/profiles.ts";
 import type { Band, NodeEnd, Stretch, Walls } from "../walls/types.ts";
 import { type EndFaces, type FaceCut, type Join, join } from "./join.ts";
-import { type EndCut, sectorEnds } from "./sectors.ts";
+import { type EndCut, sectorEnds, type WallSector } from "./sectors.ts";
 import type {
   Body,
   BodyCut,
@@ -423,9 +423,9 @@ function shareRuns(slice: NodeSlice, bodies: Body[]): void {
     cutBody(reach.body, { at: far, away: tangent });
     // The sector is where the half-plane anticlockwise of its first ray meets, or, wider than a
     // half turn, joins, the half-plane clockwise of its second.
-    const [from, to] = cut.sector;
-    const first = { at: node, away: [from[1], -from[0]] as Point };
-    const second = { at: node, away: [-to[1], to[0]] as Point };
+    const { at, from, to } = cut.sector;
+    const first = { at, away: [from[1], -from[0]] as Point };
+    const second = { at, away: [-to[1], to[0]] as Point };
     for (const { body } of reach.run) {
       if (cross(from, to) >= 0) {
         cutBody(body, first);
@@ -437,8 +437,9 @@ function shareRuns(slice: NodeSlice, bodies: Body[]): void {
   }
 }
 
-/** Whether a direction from the point lies in a sector, given by the directions of its rays. */
-function inSector([from, to]: [Point, Point], v: Point): boolean {
+/** Whether a point lies in a sector. */
+function inSector({ at, from, to }: WallSector, p: Point): boolean {
+  const v = sub(p, at);
   const after = cross(from, v) >= 0;
   const before = cross(v, to) >= 0;
   return cross(from, to) >= 0 ? after && before : after || before;
@@ -507,7 +508,7 @@ function handOver(slice: NodeSlice, bodies: Body[]): void {
       const holder = slice.reaches[holding];
       const sector = slice.ends[holding]?.sector;
       if (holder === undefined || sector === undefined) continue;
-      if (inSector(sector, sub(middle, node))) continue;
+      if (inSector(sector, middle)) continue;
       const body = bodies[holder.body] as Body;
       const extra: BodyExtra = {
         base: slice.base,

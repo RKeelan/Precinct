@@ -30,7 +30,7 @@ import {
   meetings,
   signedArea,
 } from "./shape.ts";
-import type { Point } from "./vector.ts";
+import { distance, type Point } from "./vector.ts";
 
 /** Expects two points to agree to a micrometre. */
 function expectPoint(actual: Point, expected: Point) {
@@ -264,6 +264,19 @@ describe("shape", () => {
       .sort((a, b) => a - b);
     expect(angles[0]).toBeCloseTo(Math.PI / 4, 3);
     expect(angles[1]).toBeCloseTo(Math.PI / 2, 3);
+  });
+
+  test("edges that meet twice within a millimetre meet once, midway between", () => {
+    const circle = circleEdge([0, 0], 1.2);
+    const nearly = 1.2 - 1e-9;
+    for (const other of [
+      segment([-3, nearly], [3, nearly]),
+      circleEdge([0, nearly + 1.5], 1.5),
+    ]) {
+      const points = meetings(circle, other);
+      expect(points).toHaveLength(1);
+      expect(distance(points[0] as Point, [0, 1.2])).toBeLessThan(1e-6);
+    }
   });
 
   test("arcs that share their ends but bulge apart share no length", () => {

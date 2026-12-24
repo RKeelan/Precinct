@@ -2,11 +2,13 @@
 
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { checkBuilding } from "../check.ts";
-import type { WallSpec } from "../format/building.ts";
-import { layOut } from "./index.ts";
+import type { Space, WallSpec } from "../format/building.ts";
+import type { Point } from "../model/vector.ts";
+import { layOut, layOutAsFarAsBuilt } from "./index.ts";
 import { shellGaps } from "./test-closure.ts";
 import { modelOf } from "./test-outdoor.ts";
-import { besideTower, randomRound } from "./test-rounds.ts";
+import { onPlot } from "./test-ranges.ts";
+import { besideTower, randomRound, randomTower } from "./test-rounds.ts";
 
 // Each building can take several seconds on a busy machine.
 setDefaultTimeout(20_000);
@@ -82,4 +84,106 @@ describe("where a side wall's corner reaches through the thin wall between the r
       'the space\'s clear interior overlaps wall "hall:3"',
     ]);
   });
+});
+
+describe("where a house touches a round tower to within a millimetre", () => {
+  // The tower's eaves reach over the house's roof, and overlapping roofs are not cut.
+  const built = (seed: number) => {
+    const { layout, unbuilt } = layOutAsFarAsBuilt(
+      modelOf(randomTower(seed)),
+      "full",
+    );
+    return { layout, unbuilt: unbuilt.map(({ feature }) => feature) };
+  };
+
+  test.each([3, 10, 15, 17, 108])("no gap shows in building %d", (seed) => {
+    expect(shellGaps(built(seed).layout)).toEqual([]);
+  });
+
+  test.each([0, 5, 20, 38, 75])("the tower is built in building %d", (seed) => {
+    expect(built(seed).unbuilt).toEqual(["house-roof"]);
+  });
+});
+
+describe("where a neighbour touches a round tower", () => {
+  const mm = (x: number) => Number(x.toFixed(3));
+  const room = (outline: Space["outline"], top: number): Space => ({
+    level: "ground",
+    outline,
+    ceiling: { kind: "flat", top },
+  });
+  const towerBeside = (radius: number, outline: Space["outline"], top = 3) => ({
+    ...onPlot({
+      origin: [16, 16],
+      rotation: 0,
+      levels: { ground: 0 },
+      spaces: {
+        tower: room({ circle: [0, 0, radius] }, top),
+        beside: room(outline, 3),
+      },
+      roofs: {
+        "tower-roof": { kind: "flat", over: "tower", eaves: top + 0.4 },
+        "beside-roof": { kind: "flat", over: "beside", eaves: 3.4 },
+      },
+    }),
+    defaults: { wall: stone(0.4), partition: stone(0.4), surface: "stone" },
+  });
+
+  // Rounding decides whether a line and a circle that touch are found to meet once, twice or not at
+  // all, so each side is tried with towers of many sizes.
+  test.each<[string, (radius: number) => Space["outline"]]>([
+    ["a house to the east", (r) => ({ rect: [r, -2, 4, 4] })],
+    ["a house to the north", (r) => ({ rect: [-2, r, 4, 4] })],
+    ["a house to the west", (r) => ({ rect: [mm(-r - 4), -2, 4, 4] })],
+    ["a house to the south", (r) => ({ rect: [-2, mm(-r - 4), 4, 4] })],
+    ["a tower to the east", (r) => ({ circle: [mm(r + 1.5), 0, 1.5] })],
+    ["a tower to the north", (r) => ({ circle: [0, mm(r + 1.5), 1.5] })],
+    ["a tower to the west", (r) => ({ circle: [mm(-r - 1.5), 0, 1.5] })],
+    ["a tower to the south", (r) => ({ circle: [0, mm(-r - 1.5), 1.5] })],
+  ])("%s that touches it exactly is accepted", (_, outline) => {
+    const refused = Array.from({ length: 16 }, (_, k) => mm(1.2 + 0.107 * k))
+      .map((radius) => {
+        const file = towerBeside(radius, outline(radius));
+        const findings = checkBuilding(JSON.stringify(file));
+        return { radius, findings: findings.map(({ message }) => message) };
+      })
+      .filter(({ findings }) => findings.length > 0);
+    expect(refused).toEqual([]);
+  });
+
+  /** A house to the north-west whose corner is a millimetre inside the circle each way. */
+  const cornerInside = (radius: number): Space["outline"] => {
+    const [east, south] = [-0.001, mm(radius - 0.001)];
+    return {
+      points: [
+        [east, south],
+        [east, mm(south + 3.3)],
+        [mm(east - 5), mm(south + 3.3)],
+        [mm(east - 5), south],
+      ],
+    };
+  };
+
+  test.each([2.07, 2.157, 2.244, 2.331])(
+    "no wall is missing above a house a millimetre inside a taller tower of radius %d",
+    (radius) => {
+      const file = towerBeside(radius, cornerInside(radius), 4.6);
+      const { layout } = layOutAsFarAsBuilt(modelOf(file), "full");
+      expect(shellGaps(layout)).toEqual([]);
+    },
+  );
+
+  test.each([1.327, 1.962])(
+    "no gap shows by a house whose corner lies a millimetre inside a circle of radius %d",
+    (radius) => {
+      const east = mm(0.001 - radius);
+      const points: Point[] = [
+        [east, 0],
+        [east, 6],
+        [mm(east - 4), 6],
+        [mm(east - 4), 0],
+      ];
+      expect(gaps(towerBeside(radius, { points }))).toEqual([]);
+    },
+  );
 });
