@@ -63,7 +63,10 @@ export function givesWay(
 }
 
 /** Where a point in plan lies in a bay's frame. */
-function local({ frame: { origin, x, y } }: OpenBay, p: Point): Point {
+export function localPoint(
+  { frame: { origin, x, y } }: OpenBay,
+  p: Point,
+): Point {
   const from = sub(p, [origin[0], origin[1]]);
   return [dot(from, x), dot(from, y)];
 }
@@ -84,7 +87,7 @@ export function openHeights(
   bay: OpenBay,
   p: Point,
 ): [number, number] | undefined {
-  const [x, y] = local(bay, p);
+  const [x, y] = localPoint(bay, p);
   const { front, depth, origin } = bay.frame;
   if (y <= 0 || y >= depth) return undefined;
   const heights = crossings(front as Ring, 0, x);
@@ -151,7 +154,7 @@ export function baysAcross(
   return bays.flatMap((bay): [Point, Point][] => {
     const { x, y, front, depth } = bay.frame;
     const sill = bay.frame.origin[2];
-    const from = local(bay, origin);
+    const from = localPoint(bay, origin);
     const along = dot(direction, x);
     const over = dot(direction, y);
     // The part of the plane that lies within the wall.

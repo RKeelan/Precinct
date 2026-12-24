@@ -206,7 +206,8 @@ export interface ArcadeBays {
 
 /**
  * What stands at an end of an arcade, below the springing:
- * - `wall`: a wall as high as the openings, whose face the end opening runs to.
+ * - `wall`: a wall as high as the openings, whose face the end opening runs to, or a short length of
+ *   the arcade's own wall against a thinner one.
  * - `post`: a short length of the arcade's own wall, from the end line to the opening. A support
  *   can stand round it.
  * - `support`: a support alone, as on the lines between. The arcade's wall is cut away to its end.

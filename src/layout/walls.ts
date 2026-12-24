@@ -89,6 +89,7 @@ import {
   inBay,
   type OpenBay,
 } from "./bays.ts";
+import { bayLining } from "./bay-lining.ts";
 import { alongFace, edgePoints, outlinePoints } from "./facet.ts";
 import {
   type HoleFrame,
@@ -1229,7 +1230,7 @@ function openToSky(frame: HoleFrame): Ring | undefined {
   return twice > 0 ? ring : ring.reverse();
 }
 
-/** An upright lining at the end of a row of bays. */
+/** An upright lining at the end of a row of bays, or a part of one that shows. */
 interface Lining {
   owner: Owner;
   line: [Point, Point];
@@ -1334,6 +1335,7 @@ function addArcades(
       const open: OpenBay = { of: "arcade", space, frame, cleared };
       bays.push(open);
       addBay(gathered, occupied, open, plan.masses, space);
+      const standing = plan.masses.filter(({ id }) => !cleared.has(id));
       // Where a support stands alone at the end, the end of the wall is cut away behind it.
       for (const [end, step, last] of [
         [row.start, -1, !before],
@@ -1395,6 +1397,7 @@ function addArcades(
           buffer: `construction:${construction}`,
           side: side === "outside" || back === "outside" ? "outside" : "inside",
         };
+        const shown = bayLining(context, open, [a, b], standing);
         if (wallPart === "reveal") {
           const [from, to] = [0, thickness].map((depth): Point => {
             const [px, py] = holePoint(frame, a, depth);
@@ -1403,17 +1406,29 @@ function addArcades(
           const [first, last] = [a, b].map(
             ([, height]) => stands.sill + height,
           ) as [number, number];
-          linings.push({
-            owner,
-            line: [from, to],
-            normal: [normal[0], normal[1]],
-            face: [
-              [0, first],
-              [0, last],
-              [thickness, last],
-              [thickness, first],
-            ],
-          });
+          const whole: Ring = [
+            [0, first],
+            [0, last],
+            [thickness, last],
+            [thickness, first],
+          ];
+          const parts = shown?.map((triangle) =>
+            triangle.map(([px, py, z]): Point => [
+              dot(sub([px, py], from), y),
+              z,
+            ]),
+          );
+          for (const face of parts ?? [whole])
+            linings.push({
+              owner,
+              line: [from, to],
+              normal: [normal[0], normal[1]],
+              face,
+            });
+          continue;
+        }
+        if (shown !== undefined) {
+          shell.triangles(owner, shown, normal, mappingFor(normal));
           continue;
         }
         shell.polygon(

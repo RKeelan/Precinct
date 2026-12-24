@@ -5,8 +5,12 @@ import type { Vec3 } from "../look.ts";
 import plain from "../looks/plain/index.ts";
 import { cross, sub } from "../mesh/vec3.ts";
 import type { BuildingModel } from "../model/types.ts";
+import { arcadeName } from "../bodies/arcades.ts";
+import { inRing } from "./arrangement.ts";
+import { givesWay } from "./bays.ts";
 import { buildLayout } from "./build.ts";
-import { contextOf } from "./context.ts";
+import { clearedSolidAt, contextOf } from "./context.ts";
+import { outlinePoints } from "./facet.ts";
 import { trianglesOf } from "./test-closure.ts";
 import {
   exteriorSteps,
@@ -108,6 +112,67 @@ export function hollowMasses(model: BuildingModel): string[] {
 }
 
 /**
+ * The sides of arcades' bays that are drawn where there is nothing behind them, or where a mass that
+ * stands in the bay hides them.
+ */
+export function misplacedReveals(model: BuildingModel): string[] {
+  const context = contextOf(model, "full");
+  const { plan, walls } = context.bodies;
+  const arcades = new Map(
+    walls.stretches
+      .flatMap((s) => s.bands)
+      .flatMap(({ stands }) =>
+        stands.is === "arcade" ? [[arcadeName(stands), stands] as const] : [],
+      ),
+  );
+  const within = (ranges: [number, number][], z: number) =>
+    ranges.some(([low, high]) => low < z && z < high);
+  const { buffers, pieces } = fullLayoutOf(model);
+  return trianglesOf(buffers, pieces).flatMap(
+    ({ corners: [a, b, c], piece: { part, feature } }) => {
+      const stands = arcades.get(feature.replace(/:bay-\d+$/, ""));
+      const across = cross(sub(b, a), sub(c, a));
+      const size = Math.hypot(...across);
+      if (part !== "reveal" || stands === undefined || size < 1e-3) return [];
+      const masses = plan.masses.filter(
+        (mass) => !givesWay(plan, walls, stands, mass),
+      );
+      return [
+        [1, 1, 1],
+        [4, 1, 1],
+        [1, 4, 1],
+        [1, 1, 4],
+      ].flatMap((weights) => {
+        const total = weights.reduce((sum, w) => sum + w, 0);
+        const p = [0, 1, 2].map(
+          (axis) =>
+            [a, b, c].reduce(
+              (sum, corner, i) =>
+                sum + (weights[i] as number) * (corner[axis] as number),
+              0,
+            ) / total,
+        ) as Vec3;
+        const where = `${feature} near ${p.map((x) => x.toFixed(2))}`;
+        const [x, y, z] = at(p, across, 1e-4 / size);
+        const hidden = masses.some(
+          (mass) =>
+            mass.bottom < z &&
+            z < mass.top &&
+            inRing([x, y], outlinePoints(mass.outline, context.lod)),
+        );
+        if (hidden) return [`${where} is hidden by a mass`];
+        const [u, v, w] = at(p, across, -0.002 / size);
+        // A sill can be the floor's edge.
+        return across[2] < 0.9 * size &&
+          !within(clearedSolidAt(context, [u, v]), w)
+          ? [`${where} has nothing behind it`]
+          : [];
+      });
+    },
+  );
+}
+
+/**
  * Tests a random range: which of its rooms are open, its full model, and both drawings. The tests
  * share what they check, so that none takes long.
  */
@@ -135,6 +200,7 @@ export function testRange(label: string, range: Range): void {
         ...missingUndersides(full(), model()),
         ...faultyMasses(full(), model()),
         ...hollowMasses(model()),
+        ...misplacedReveals(model()),
       ]);
     });
 

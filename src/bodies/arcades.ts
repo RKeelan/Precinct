@@ -20,6 +20,7 @@ import {
   type Bounds,
   endBounds,
   endOfArcade,
+  type MasonryAt,
   type Row,
 } from "./arcade-ends.ts";
 import type { NodeSlice } from "./junctions.ts";
@@ -69,6 +70,7 @@ export function arcadeBays(
   walls: Walls,
   bodies: Body[],
   slices: NodeSlice[],
+  masonryAt: MasonryAt,
 ): { arcades: ArcadeBays[]; spanless: Spanless[]; tooTall: TooTall[] } {
   const found = new Map<
     string,
@@ -120,7 +122,7 @@ export function arcadeBays(
       },
     ];
   });
-  const bounds = endBounds(rows, byNode, bodies);
+  const bounds = endBounds(rows, byNode, bodies, masonryAt);
   const sprung = rows.map((row, i) => {
     const { name, standing, arcade } = row;
     const { start, end } = bounds[i] as Bounds;

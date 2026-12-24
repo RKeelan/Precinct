@@ -4,6 +4,7 @@
  */
 
 import type { Finding } from "../findings.ts";
+import { placePoint } from "../model/region.ts";
 import type { BuildingModel, Sort } from "../model/types.ts";
 import { boxOf } from "../walls/box.ts";
 import { deriveWalls } from "../walls/derive.ts";
@@ -17,13 +18,14 @@ import { arcadeBays, type Spanless, type TooTall } from "./arcades.ts";
 import { checkEntrances } from "./entrance-checks.ts";
 import { clearInterior, lengthsBySpace } from "./interiors.ts";
 import { bodiesOf, joinBodies } from "./junctions.ts";
-import type { Layout } from "./layout.ts";
+import { type Layout, topOf } from "./layout.ts";
 import { checkOpenings, cutOf, placeAll } from "./opening-checks.ts";
 import { bodyPieces } from "./outlines.ts";
 import { checkCourses, checkFootprints } from "./placement-checks.ts";
 import { allHolders } from "../model/queries.ts";
 import { roofCuts } from "./roof-abutments.ts";
 import { checkInteriorsClear, checkSpaceOverlaps } from "./space-checks.ts";
+import { masonryAt } from "./spots.ts";
 import type { Bodies } from "./types.ts";
 import { checkBodyOverlaps, checkHeads, checkSpans } from "./wall-checks.ts";
 
@@ -148,18 +150,25 @@ export function layoutOf(
   const interiors = plan.spaces.map((space) =>
     clearInterior(plan, walls, space, lengths.get(space.id)),
   );
+  const pieces = bodies.map((body) => bodyPieces(walls, body));
   const { arcades, spanless, tooTall } = arcadeBays(
     plan,
     walls,
     bodies,
     slices,
+    (p) => [
+      ...masonryAt({ pieces, plan }, p),
+      ...fills
+        .filter(({ outline }) => placePoint(p, outline) !== "outside")
+        .map((fill): [number, number] => [fill.base, topOf(fill)]),
+    ],
   );
   const layout: Layout = {
     model,
     plan,
     walls,
     bodies,
-    pieces: bodies.map((body) => bodyPieces(walls, body)),
+    pieces,
     fills: fills.map((fill) => ({ ...fill, box: boxOf(fill.outline) })),
     interiors: new Map(interiors.map((i) => [i.space, i])),
     arcades,

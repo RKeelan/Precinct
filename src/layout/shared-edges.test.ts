@@ -18,6 +18,7 @@ import { shellGaps, trianglesOf } from "./test-closure.ts";
 import { randomOf } from "./test-coverage.ts";
 import { modelOf } from "./test-outdoor.ts";
 import { describeOverlaps, overlappingFaces } from "./test-overlaps.ts";
+import { misplacedReveals } from "./test-range-checks.ts";
 import { at, caster } from "./test-rays.ts";
 import { layOut } from "./test-wall-faces.ts";
 
@@ -427,19 +428,27 @@ function porchFaults(
   const faults = [
     ...describeOverlaps(overlappingFaces(model)),
     ...backsSeen(building, model, corners, random, rays),
+    ...misplacedReveals(building),
   ];
   return faults;
 }
 
 describe("the ends of arcades", () => {
   test.each([
-    ["square", 1, randomPorch, 20, 200],
-    ["square", 2, randomPorch, 20, 200],
-    ["square", 7, randomPorch, 20, 200],
-    ["square", 8, randomPorch, 20, 200],
-    ["slanted", 3, randomAngles, 14, 400],
-    ["slanted", 4, randomAngles, 14, 400],
-    ["slanted", 5, randomAngles, 14, 400],
+    ["square", 1, randomPorch, 10, 200],
+    ["square", 2, randomPorch, 10, 200],
+    ["square", 7, randomPorch, 10, 200],
+    ["square", 8, randomPorch, 10, 200],
+    ["square", 9, randomPorch, 10, 200],
+    ["square", 10, randomPorch, 10, 200],
+    ["square", 11, randomPorch, 10, 200],
+    ["square", 12, randomPorch, 10, 200],
+    ["slanted", 3, randomAngles, 7, 400],
+    ["slanted", 4, randomAngles, 7, 400],
+    ["slanted", 5, randomAngles, 7, 400],
+    ["slanted", 13, randomAngles, 7, 400],
+    ["slanted", 14, randomAngles, 7, 400],
+    ["slanted", 15, randomAngles, 7, 400],
   ] as const)(
     "are closed, with no two faces in one plane, in random %s porches (%i)",
     (_, seed, randomFile, count, rays) => {
@@ -589,6 +598,89 @@ describe("the ends of arcades", () => {
       expect(porchFaults(file, ends, randomOf(1), 2500)).toEqual([]);
     },
   );
+
+  test.each([
+    ["thinner than the arcade", 0.8, 0.3, 0, {}, 0.125],
+    [
+      "thinner than the arcade, with a respond",
+      0.8,
+      0.3,
+      0,
+      { respond },
+      0.225,
+    ],
+    [
+      "thinner than the arcade, over a dwarf wall",
+      0.8,
+      0.3,
+      0,
+      { sill: 0.6 },
+      0.125,
+    ],
+    ["thinner than the arcade, at a slant", 0.8, 0.3, 2, {}, undefined],
+    ["thicker than the arcade", 0.3, 0.8, 0, {}, 0],
+    ["as thick as the arcade", 0.5, 0.5, 0, {}, 0],
+  ] as const)(
+    "rest on masonry where a wall runs on that is %s",
+    (_, own, beyond, lean, more, short) => {
+      const layout = (thickness: number) => {
+        const yard = room([], flat(3), [
+          null,
+          thick(thickness),
+          { wall },
+          null,
+        ]);
+        const points = [
+          [9, 3],
+          [12, 3],
+          [12 + lean, 6],
+          [9, 6],
+        ];
+        const spaces = {
+          store,
+          porch: room([9, 0, 3, 3], flat(3), [
+            { wall },
+            arcade(1, 2.4, { ...thin, ...thick(own), ...more }),
+            "open",
+            null,
+          ]),
+          yard: { ...yard, outline: { points } },
+        };
+        return { spaces, laid: laidOut(spaces) };
+      };
+      const { spaces, laid } = layout(beyond);
+      const model = modelOf(fileOf(spaces));
+      const [row] = contextOf(model, "full").bodies.arcades;
+      // Before a thinner wall, the arcade's own wall runs on for half the width of its support.
+      if (short !== undefined)
+        expect(row?.bays[0]?.to).toBeCloseTo(3 - short, 9);
+      expect(misplacedReveals(model)).toEqual([]);
+      expect(gaps(laid)).toEqual([]);
+      expect(overlaps(laid)).toEqual([]);
+    },
+  );
+
+  test("are not drawn where a mass hides the whole of one", () => {
+    // The opening's side is 0.125 m from the end of the edge, and 0.5 m across.
+    const porch = room([9, 0, 5, 5], flat(3), [
+      { wall },
+      arcade(1, 2.4, { ...thin, ...thick(0.5) }),
+      "open",
+      null,
+    ]);
+    const file = fileOf({ store, porch });
+    const outline = { rect: [13.6, 4.7, 0.8, 0.6] };
+    const mass = {
+      outline,
+      bottom: 0,
+      top: 3,
+      construction: "masonry",
+      mode: "additive",
+    };
+    Object.assign(file.buildings.range, { masses: { mass } });
+    expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+    expect(misplacedReveals(modelOf(file))).toEqual([]);
+  });
 
   test("stop exactly where both faces of the arcade are clear of a wall", () => {
     // Any error here leaves a sliver of the wall's face beside the opening.
