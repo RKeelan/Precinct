@@ -11,7 +11,7 @@ import { build } from "./build.ts";
 import { buildExteriors } from "./exterior.ts";
 import { trianglesOf } from "./test-closure.ts";
 import { holesFromAbove, modelOf, overlaps } from "./test-outdoor.ts";
-import { houses, randomHouses } from "./test-ranges.ts";
+import { houses, onPlot, randomHouses } from "./test-ranges.ts";
 import {
   describeProblems,
   sightlineProblems,
@@ -209,6 +209,61 @@ describe("two houses under roofs of their own", () => {
       expect(near).toBeGreaterThan(1);
       for (const at of [150, 300]) expect(headsAt(at)).toBeCloseTo(near, 2);
     });
+
+  // The two roofs almost agree, and the wall that stands on the shared wall's top tapers to nothing
+  // where they cross. Near there, the two tops are less than a millimetre apart.
+  for (const seed of [341, 457])
+    test(`pair ${seed}, with roofs of one slope`, () => {
+      const file = randomHouses(seed);
+      for (const building of Object.values(file.buildings))
+        for (const roof of Object.values(building.roofs))
+          if ("slopes" in roof && Array.isArray(roof.slopes))
+            roof.slopes = roof.slopes.map((s) => (s === null ? s : 45));
+      check(file);
+    });
+
+  test("a taller house's wall that stands on a sloping top hides it", () => {
+    const pitched = (eaves: number) => ({
+      kind: "pitched" as const,
+      eaves,
+      slopes: [45, null, 45, null],
+    });
+    const room = (x: number) => ({
+      level: "ground",
+      outline: { rect: [x, 0, 5, 4] as [number, number, number, number] },
+      ceiling: { kind: "flat" as const, top: 3 },
+    });
+    const file = onPlot({
+      origin: [16, 16],
+      rotation: 0,
+      levels: { ground: 0 },
+      spaces: { low: room(0), high: room(5) },
+      roofs: {
+        "low-roof": { ...pitched(3.4), over: "low" },
+        "high-roof": { ...pitched(5), over: "high" },
+      },
+    });
+    const { buffers, pieces } = build(modelOf(file), plain, "full");
+    // The wall between them stands from x = 20.8 to 21.2, and the higher house's top starts at 5 m.
+    const hidden = trianglesOf(buffers, pieces).filter(({ corners, piece }) => {
+      const [p, q, r] = corners;
+      const [x, y, z] = cross(sub(q, p), sub(r, p));
+      const steep = Math.abs(z) < 0.1 * Math.hypot(x, y, z);
+      const flat = Math.hypot(x, y) < 0.1 * Math.abs(z);
+      return (
+        piece.part === "wall" &&
+        !steep &&
+        !flat &&
+        corners.every(([x]) => x > 20.7 && x < 21.3) &&
+        corners.some(([, , z]) => z < 4.9)
+      );
+    });
+    const area = hidden.reduce((sum, { corners: [p, q, r] }) => {
+      return sum + Math.hypot(...cross(sub(q, p), sub(r, p))) / 2;
+    }, 0);
+    // The walls turn at the corners, where the tops of the two differ in outline.
+    expect(area).toBeLessThan(0.15);
+  });
 
   for (const first of [500, 1000, 3000])
     test(`pairs from ${first}`, () => {

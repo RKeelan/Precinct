@@ -79,7 +79,7 @@ async function expectGolden(
 const houseModel = modelOf(house);
 const houseLayout = layOut(houseModel, "full");
 const churchDigest =
-  "91e762e7d53d25e9d3efa617af035762b6d8e048b7f019032698ebd987df54e1";
+  "5db6ff06656e16ca671d1faad0b166003f87abe6944d0caa1a63ff990038554e";
 
 /** The triangles of a piece, as their corners and the normal of their first corner. */
 function trianglesOf(
