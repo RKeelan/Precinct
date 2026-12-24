@@ -161,7 +161,7 @@ export function triangulate(outer: Point[], holes: Point[][] = []): number[] {
     const a = points[indices[i] as number] as Point;
     const b = points[indices[i + 1] as number] as Point;
     const c = points[indices[i + 2] as number] as Point;
-    if (ringArea([a, b, c]) < 0) {
+    if (localArea([a, b, c]) < 0) {
       [indices[i + 1], indices[i + 2]] = [
         indices[i + 2] as number,
         indices[i + 1] as number,
@@ -184,6 +184,15 @@ export function ringArea(ring: readonly (readonly [...Point])[]): number {
     sum += a[0] * b[1] - b[0] * a[1];
   }
   return sum;
+}
+
+/**
+ * Twice the signed area of a ring, measured from its first point, so that rounding does not turn
+ * over one a few `SNAP` across that lies far from the origin.
+ */
+function localArea(ring: Ring): number {
+  const base = ring[0] as Point;
+  return ringArea(ring.map((p) => sub(p, base)));
 }
 
 /**
@@ -296,18 +305,25 @@ function spanOf(a: Point, b: Point): Span {
   return { a, b, dx, dy, length: Math.hypot(dx, dy) };
 }
 
-/** Whether a point lies on a segment, away from its ends. */
-function liesOn(p: Point, { a, dx, dy, length }: Span): boolean {
-  const ux = dx / length;
-  const uy = dy / length;
-  const px = p[0] - a[0];
-  const py = p[1] - a[1];
-  if (!(Math.abs(px * uy - py * ux) <= SNAP)) return false;
-  const along = px * ux + py * uy;
-  return along > SNAP && along < length - SNAP;
+/** Whether dividing a segment at a point leaves two that are each shorter than it. */
+function shortens(p: Point, { a, b, length }: Span): boolean {
+  return (
+    Math.hypot(p[0] - a[0], p[1] - a[1]) < length &&
+    Math.hypot(p[0] - b[0], p[1] - b[1]) < length
+  );
 }
 
-/** The point where two segments cross away from their ends, if they do. */
+/** Whether a point that is neither end of a segment lies on it, within `SNAP`. */
+function liesOn(p: Point, span: Span): boolean {
+  const { a, dx, dy, length } = span;
+  const across = ((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / length;
+  return Math.abs(across) <= SNAP && shortens(p, span);
+}
+
+/**
+ * The point where two segments cross further than `SNAP` from their ends, if they do. Nearer than
+ * that, the end lies on the other segment.
+ */
 function crossing(e: Span, f: Span): Point | undefined {
   const denominator = e.dx * f.dy - e.dy * f.dx;
   if (Math.abs(denominator) <= 1e-12 * (e.length * f.length)) return undefined;
@@ -321,6 +337,37 @@ function crossing(e: Span, f: Span): Point | undefined {
     return undefined;
   }
   return [e.a[0] + t * e.dx, e.a[1] + t * e.dy];
+}
+
+/**
+ * Whether two segments that cross at a point coincide there: an end of one lies on the other to
+ * each side of it. They are divided at those ends, and between them they are one segment. Dividing
+ * them at the crossing as well would give a bundle of such segments a point for every pair.
+ */
+function runTogether(x: Point, { dx, dy }: Span, touching: Point[]): boolean {
+  const sides = touching.map((p) =>
+    Math.sign((p[0] - x[0]) * dx + (p[1] - x[1]) * dy),
+  );
+  return sides.includes(1) && sides.includes(-1);
+}
+
+/** The edges between the points of a chain, less those from a point to itself. */
+function piecesOf(chain: number[]): [number, number][] {
+  return chain.flatMap((v, n): [number, number][] => {
+    const u = chain[n - 1];
+    return u === undefined || u === v ? [] : [[u, v]];
+  });
+}
+
+/** The edges, with only the first of those that join the same two points. */
+function distinct(edges: [number, number][]): [number, number][] {
+  const seen = new Set<string>();
+  return edges.filter(([i, j]) => {
+    const key = i < j ? `${i}:${j}` : `${j}:${i}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /**
@@ -338,9 +385,19 @@ function divide(input: [Point, Point][]): {
     const j = pool.index(b);
     if (i !== j) edges.push([i, j]);
   }
-  // Lines that nearly coincide can take several passes to settle. An edge left undivided would
-  // break the faces beside it.
-  for (let pass = 0; pass < 32; pass++) {
+  edges = distinct(edges);
+  // Moving a crossing to a point within `SNAP` of it bends the segments that cross there, so they
+  // can meet others anew. In a bundle of lines where each lies on the next, a division carries one
+  // line further in each pass, so the passes grow with the lines, which are fewer than the points.
+  // Every division replaces an edge with shorter ones between points further apart than `SNAP`, so
+  // the passes end. The first finds the points where the input meets, and the rest add few to them.
+  let most = Infinity;
+  for (let pass = 0; ; pass++) {
+    if (pass === 1) most = 4 * pool.list.length;
+    if (pool.list.length > most || pass > most)
+      throw new Error(
+        `Cannot arrange ${input.length} segments: after ${pass} passes they still divide each other, at ${pool.list.length} points`,
+      );
     const points = pool.list;
     const splits: (Point[] | undefined)[] = edges.map(() => undefined);
     const split = (k: number, p: Point) => {
@@ -381,50 +438,53 @@ function divide(input: [Point, Point][]): {
         const [fi, fj] = edges[f] as [number, number];
         const se = spans[e] as Span;
         const sf = spans[f] as Span;
-        if (fi !== ei && fi !== ej && liesOn(sf.a, se)) split(e, sf.a);
-        if (fj !== ei && fj !== ej && liesOn(sf.b, se)) split(e, sf.b);
-        if (ei !== fi && ei !== fj && liesOn(se.a, sf)) split(f, se.a);
-        if (ej !== fi && ej !== fj && liesOn(se.b, sf)) split(f, se.b);
+        const touching: Point[] = [];
+        const touch = (k: number, p: Point) => {
+          split(k, p);
+          touching.push(p);
+        };
+        if (fi !== ei && fi !== ej && liesOn(sf.a, se)) touch(e, sf.a);
+        if (fj !== ei && fj !== ej && liesOn(sf.b, se)) touch(e, sf.b);
+        if (ei !== fi && ei !== fj && liesOn(se.a, sf)) touch(f, se.a);
+        if (ej !== fi && ej !== fj && liesOn(se.b, sf)) touch(f, se.b);
         const x = crossing(se, sf);
-        if (x !== undefined) {
+        if (x !== undefined && !runTogether(x, se, touching)) {
           split(e, x);
           split(f, x);
         }
       }
     }
-    if (splits.every((points) => points === undefined)) break;
+    let divided = false;
     const next: [number, number][] = [];
     edges.forEach(([i, j], k) => {
-      const inside = splits[k];
-      if (inside === undefined) {
+      const inside = splits[k] ?? [];
+      const span = spans[k] as Span;
+      const along = (p: Point) =>
+        (p[0] - span.a[0]) * span.dx + (p[1] - span.a[1]) * span.dy;
+      const inner = inside
+        .sort((p, q) => along(p) - along(q))
+        .map((p) => pool.index(p))
+        .filter((n) => shortens(points[n] as Point, span));
+      if (inner.length === 0) {
         next.push([i, j]);
         return;
       }
-      const a = points[i] as Point;
-      const b = points[j] as Point;
-      const along = (p: Point) =>
-        (p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1]);
-      const inner = inside
-        .sort((p, q) => along(p) - along(q))
-        .map((p) => pool.index(p));
-      const chain = [i, ...inner, j];
-      for (let n = 1; n < chain.length; n++) {
-        const u = chain[n - 1] as number;
-        const v = chain[n] as number;
-        if (u !== v) next.push([u, v]);
-      }
+      divided = true;
+      let pieces = piecesOf([i, ...inner, j]);
+      // Points on either side of a segment about as short as `SNAP` can be further apart than its
+      // ends are.
+      if (
+        !pieces.every(
+          ([u, v]) =>
+            spanOf(points[u] as Point, points[v] as Point).length < span.length,
+        )
+      )
+        pieces = piecesOf([i, inner[0] as number, j]);
+      for (const piece of pieces) next.push(piece);
     });
-    edges = next;
+    if (!divided) return { points, edges };
+    edges = distinct(next);
   }
-  const seen = new Set<string>();
-  const unique: [number, number][] = [];
-  for (const [i, j] of edges) {
-    const key = i < j ? `${i}:${j}` : `${j}:${i}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    unique.push([i, j]);
-  }
-  return { points: pool.list, edges: unique };
 }
 
 /** Removes the edges that lead to a point no other edge meets, until there are none. */
@@ -492,16 +552,18 @@ export function arrange(segments: [Point, Point][]): Face[] {
     }
     cycles.push(ring);
   }
-  const outers: { ring: Ring; area: number; holes: Ring[] }[] = [];
-  const inners: Ring[] = [];
-  for (const ring of cycles) {
-    const a = ringArea(ring);
-    if (a > 1e-14) outers.push({ ring, area: a, holes: [] });
-    else if (a < -1e-14) inners.push(ring);
-  }
   // Equal-area cells and triangles retain their traversal order within round-off.
   const areaRank = (area: number) => Math.round(area * 1e10);
-  outers.sort((x, y) => areaRank(x.area) - areaRank(y.area));
+  const outers: { ring: Ring; area: number; rank: number; holes: Ring[] }[] =
+    [];
+  const inners: Ring[] = [];
+  for (const ring of cycles) {
+    const area = localArea(ring);
+    const rank = areaRank(ringArea(ring));
+    if (area > 1e-14) outers.push({ ring, area, rank, holes: [] });
+    else if (area < -1e-14) inners.push(ring);
+  }
+  outers.sort((x, y) => x.rank - y.rank);
   for (const ring of inners) {
     const [a, b] = ring as [Point, Point, ...Point[]];
     const middle: Point = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
@@ -530,7 +592,7 @@ export function arrange(segments: [Point, Point][]): Face[] {
         all[indices[k + 1] as number] as Point,
         all[indices[k + 2] as number] as Point,
       ];
-      const size = ringArea(t);
+      const size = localArea(t);
       if (!(size > 1e-14)) continue;
       triangles.push(t);
       const rank = areaRank(size);
