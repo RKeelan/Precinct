@@ -108,6 +108,29 @@ function newel(
   };
 }
 
+/** One newel from each storey to the next, the upper over the lower. */
+function newels(
+  lower: [number, number],
+  upper: [number, number],
+  clockwise = false,
+): Record<string, Stair> {
+  const both = {
+    kind: "newel" as const,
+    position: [5, 5] as [number, number],
+    diameter: 2,
+    clockwise,
+  };
+  return {
+    lower: { ...both, in: "hall", exits: lower, serves: ["ground", "first"] },
+    upper: {
+      ...both,
+      in: "chamber",
+      exits: upper,
+      serves: ["first", "second"],
+    },
+  };
+}
+
 const mm = (x: number) => Math.round(x * 1000) / 1000;
 
 /** The written points of an arc about (5, 5), without its end's bulge, to the millimetre. */
@@ -228,6 +251,12 @@ const cases: Record<string, [Outline, Record<string, Stair>, number?]> = {
   "a newel": [circle, newel([0, 90, 200])],
   "a newel that climbs clockwise": [circle, newel([10, 145, 280], true)],
   "a newel of a turned building": [circle, newel([0, 90, 200]), 33],
+  "two newels, one over the other": [circle, newels([0, 90], [200, 310])],
+  "two clockwise newels, one over the other": [
+    circle,
+    newels([0, 90], [200, 310], true),
+  ],
+  "two newels that meet": [circle, newels([0, 90], [90, 200])],
 };
 
 /** Points of a rectangle laid along a slanted line through (5, 5), written to the millimetre. */
@@ -343,13 +372,13 @@ describe("the railing round a stair's well", () => {
                 add(point, scale(right(tangent), RAIL / 2)),
               );
               const stands = edges.some((e) => distanceTo(e, beside) < 0.06);
-              const isEnd = gaps.some(({ across }) => {
+              const isEnd = gaps.some(({ across, width }) => {
                 const middle = across[2];
                 if (middle === undefined) return false;
                 const from = sub(toPlot(point), middle.point);
                 return (
                   Math.abs(dot(from, middle.off)) < 0.2 &&
-                  distance(toPlot(point), middle.point) < 0.55
+                  distance(toPlot(point), middle.point) < width / 2 + 0.05
                 );
               });
               if (stands) guarded++;

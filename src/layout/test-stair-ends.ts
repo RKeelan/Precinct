@@ -20,6 +20,8 @@ import {
 export interface StairEnd {
   stair: string;
   height: number;
+  /** The width of the way, in metres. */
+  width: number;
   /** Points across the middle of the stair's end, each with the way off the stair there. */
   across: { point: Point; off: Point }[];
 }
@@ -34,9 +36,17 @@ export function stairEndsOf(model: BuildingModel): StairEnd[] {
   return allHolders(model).flatMap(({ frame, stairs }) =>
     [...stairs.values()].flatMap((stair) =>
       stair.serves.map((height, i): StairEnd => {
+        // A newel's treads start at the middle of its lowest exit and end at the middle of its
+        // highest, so the way there is the half of the exit after the one and before the other.
+        const isTop = i === stair.serves.length - 1;
+        const halfAngle = i === 0 || isTop ? 15 : 30;
         const pointsAt = (fraction: number) => {
           if ("exits" in stair) {
-            const off = direction((stair.exits[i] ?? 0) + 30 * fraction);
+            const climb = stair.clockwise ? -1 : 1;
+            const middle = i === 0 ? 15 * climb : isTop ? -15 * climb : 0;
+            const off = direction(
+              (stair.exits[i] ?? 0) + middle + halfAngle * fraction,
+            );
             return {
               point: add(stair.position, scale(off, stair.diameter / 2)),
               off,
@@ -57,6 +67,10 @@ export function stairEndsOf(model: BuildingModel): StairEnd[] {
         return {
           stair: stair.id,
           height: heightOut(frame, height),
+          width:
+            "exits" in stair
+              ? stair.diameter * Math.sin((halfAngle * Math.PI) / 180)
+              : stair.width,
           across: FRACTIONS.map(pointsAt).map(({ point, off }) => ({
             point: pointOut(frame, point),
             off: sub(pointOut(frame, add(point, off)), pointOut(frame, point)),
