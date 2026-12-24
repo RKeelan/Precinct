@@ -137,10 +137,10 @@
 {"feature":"nave:0:bay-0","material":"masonry","part":"reveal","side":"inside","occurrence":1,"triangles":32,"digest":"fa451823814d82f8bad0a34456d0c29a6c1266ce8e3cf832f5fc47679fc90aad"}
 {"feature":"nave:0:bay-1","material":"masonry","part":"reveal","side":"inside","occurrence":1,"triangles":30,"digest":"027ad7272eb898175e1a5fc87c27c8e253323de72ad67ae14ec706921527ec7c"}
 {"feature":"nave:0:bay-2","material":"masonry","part":"reveal","side":"inside","occurrence":1,"triangles":30,"digest":"c2d3b45344c5ee9ea18303b5b350d53919f32943f75d6353c0de8e910e010673"}
-{"feature":"nave:0:bay-3","material":"masonry","part":"reveal","side":"inside","occurrence":1,"triangles":32,"digest":"c78dc5ec4b510e0db95e05e4fe551320ddf9df7d04370294896e627bedf94e48"}
+{"feature":"nave:0:bay-3","material":"masonry","part":"reveal","side":"inside","occurrence":1,"triangles":32,"digest":"de9a5fdc8519f6ef949a1f978a53a9214efd753ea90a77a11319c1d2fa657071"}
 {"feature":"nave:2","material":"masonry","part":"wall","side":"inside","occurrence":1,"triangles":216,"digest":"2eaca52a2eb32ca41ecb7202e8027970d674ce858b89dde141ed54a3f6cee4dd"}
 {"feature":"nave:2","material":"masonry","part":"wall","side":"outside","occurrence":1,"triangles":124,"digest":"665fdea76207c1ecc6535cdb51b3b0a023fdce00bd7a1dd8ffc7760665616414"}
-{"feature":"nave:2:bay-1","material":"masonry","part":"reveal","side":"inside","occurrence":1,"triangles":32,"digest":"a52f683aa7486e73ac78b88163d9b004386943d317cccfa17bb7f8c1a0b76c69"}
+{"feature":"nave:2:bay-1","material":"masonry","part":"reveal","side":"inside","occurrence":1,"triangles":32,"digest":"09caeea02473dbc3b2b4cb12c108fa915a9e8fe2bef20819884cd71d45e06b13"}
 {"feature":"nave:2:bay-2","material":"masonry","part":"reveal","side":"inside","occurrence":1,"triangles":30,"digest":"f196547c133d80ac393af262a74a83806299b812232dc8ee5cff2c275a13d321"}
 {"feature":"nave:2:bay-3","material":"masonry","part":"reveal","side":"inside","occurrence":1,"triangles":30,"digest":"d18720f340ccf0a9c4775f4f2c5e64c8fc4cebaecb09fc5a6cf1def355966390"}
 {"feature":"nave:2:bay-4","material":"masonry","part":"reveal","side":"inside","occurrence":1,"triangles":32,"digest":"18f013a40387c87fb51f139c7adb4dd4b97e4f965e7bc8b24047a511c3e372c7"}
@@ -217,7 +217,7 @@
 {"feature":"altar-step","material":"paving","part":"area","side":"inside","occurrence":1,"triangles":8,"digest":"adfe05d890cf2b6ea28370168d1c1b13f30077343b2d57e1da4e85f020b808fe"}
 {"feature":"altar-step","material":"paving","part":"floor","side":"inside","occurrence":1,"triangles":2,"digest":"32279535657e89dcb30a37440f672b0c497d61f03676ed2331887a10d46a138f"}
 {"feature":"choir","material":"paving","part":"floor","side":"inside","occurrence":1,"triangles":12,"digest":"2e1b0536a9e3818755856d00dd5a88fcff2c1c90e230158fbdef3f646815a995"}
-{"feature":"choir","material":"paving","part":"riser","side":"inside","occurrence":1,"triangles":2,"digest":"8fd3dc66580566de8d431f94be92a88d5996ddb583872b8b63ab0661e5ec1f2c"}
+{"feature":"choir","material":"paving","part":"riser","side":"inside","occurrence":1,"triangles":2,"digest":"e6942ce124f88f90717fe8b852d492e9269016cd84b3bb2367330116725d96c3"}
 {"feature":"nave","material":"paving","part":"floor","side":"inside","occurrence":1,"triangles":2,"digest":"f4b29f62026dbe229d5e65f75fbd66f906ca5ba46d8973a10d429b30fcf0831e"}
 {"feature":"north-aisle","material":"paving","part":"floor","side":"inside","occurrence":1,"triangles":2,"digest":"f8c64311046c3c3a6f4db551f2eea90a4f313362a0a264290efedf531df46195"}
 {"feature":"sacristy","material":"paving","part":"floor","side":"inside","occurrence":1,"triangles":2,"digest":"8d24884c73ad4689556f110cdabc7b11d143eb75c45237f722e1193f25d19533"}

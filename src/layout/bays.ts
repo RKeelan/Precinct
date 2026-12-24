@@ -1,20 +1,33 @@
 /**
- * The bays of arcades as open space. An arcade's body is its whole wall, and its bays are cut from
- * the faces. A mass can stand in a bay, where its faces show through the opening, and whatever lies
- * beyond them is found with the bay left out of the body.
+ * The bays of arcades, and the openings with no filling, as open space. The body of an arcade or of
+ * a wall is the whole of it, and its bays and openings are cut from the faces. A mass can stand in a
+ * bay, where its faces show through the opening, and whatever lies beyond them is found with the bay
+ * left out of the body. The earth outside a sunken room can show through either.
  */
 
 import type { Id } from "../model/types.ts";
 import { overlap } from "../model/region.ts";
 import { dot, type Point, sub } from "../model/vector.ts";
 import { boxesMeet } from "../walls/box.ts";
-import { cutsMass, type Plan, type PlanMass } from "../walls/plan.ts";
+import {
+  cutsMass,
+  type Plan,
+  type PlanMass,
+  type PlanSpace,
+} from "../walls/plan.ts";
 import type { ArcadeStanding, Walls } from "../walls/types.ts";
 import type { Ring } from "./arrangement.ts";
 import { type HoleShape, holePoint } from "./holes.ts";
 
-/** The open space of one bay, and of the line of supports beside it up to the springing. */
+/**
+ * The open space of an opening with no filling, or of one bay of an arcade and the line of supports
+ * beside it up to the springing.
+ */
 export interface OpenBay {
+  /** What it is cut from. */
+  of: "arcade" | "wall";
+  /** The space whose edge that stands on, unless it is a free-standing wall. */
+  space?: PlanSpace;
   frame: Pick<HoleShape, "origin" | "x" | "y" | "front" | "depth">;
   /** The masses that give way to the bay. */
   cleared: ReadonlySet<Id>;

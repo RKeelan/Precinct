@@ -368,6 +368,7 @@ The builder makes the following parts of the shell, using the materials and wall
 - floor areas with the faces round them, and the riser on an open edge between two floors;
 - masses and podiums, with every space cut from them;
 - the ground, lowered, raised and cut as the plot's spaces and the buildings require, and left out where a strip of it is nowhere more than about 2 mm wide, as between a wall and the edge of the plot that it follows;
+- the sides of the ground: an upright face wherever a floor or the open air lies beside ground, or a floor that rests on it, at a greater height, including under the foot of masonry that ends above the floor of a yard or pool of the plot, as described under [The sides of the ground](#the-sides-of-the-ground);
 - the earth: its sides and its bottom;
 - the cuts for shafts and for an oculus;
 - at the reduced level of detail, the caps described under [Levels of detail](#levels-of-detail).
@@ -377,6 +378,21 @@ The earth is the solid of the ground beneath the plot. Its sides stand on the pl
 The builder also fixes every surface that kinds meet. It finds the surface of each roof and cuts it where roofs overlap and at stated wall abutments. It cuts the volume a vault takes up out of whatever lies over the space.
 
 Before a look sees it, the builder turns every curve into straight segments: the outline of a round space, a curved wall, the head of a hole, a cone or a dome. The shell and the placements use the same points, so a kind that follows the points it is given meets the shell without a gap.
+
+#### The sides of the ground
+
+A building's floor takes the ground's place where the underside of its slab is at height 0 or lower. The plot's spaces and their areas stop at the edge of such a floor, so a pool has a side there. Where the slab is clear of the ground, as under a raised deck, the pool runs on beneath it and has no side at its edge.
+
+Ground lies under the foot of masonry only where no floor runs on beneath it. A mass or a wall that passes through the surface of the ground takes away the floor of a space of the plot there, so where it ends above that floor, ground fills the place up to its foot. In a building's room, the floor, and an area sunk in it, run on beneath a mass or a free-standing wall that ends above them, and have no side there. The ground stays under the walls round the room.
+
+An area sunk through a slab that is clear of the ground also takes the ground's place where its floor is at height 0 or lower. Beneath the slab, the area has outer sides down to the ground round it. Where its floor is above height 0 but lower than the slab's underside, the area has only the sides that face into it: it has no outer sides and no underside, so from below the slab its floor and sides show their backs, and the underside of the slab runs on above them.
+
+A side has the surface of the higher floor or ground, with these exceptions:
+
+- Under masonry, a side has the surface of the space it faces.
+- Under a building's floor, a side that faces a space of the plot, or a space with no floor of its own, has the surface of that space. The bank under a low bridge therefore matches the yard beside it, and not the bridge's floor. Between two rooms, the side is a riser and has the surface of the higher floor.
+
+A space with no floor of its own has the surface of the plot. The surface of a space of the plot is that of the space itself, not of an area sunk or raised in it.
 
 ### What a look makes
 
@@ -961,7 +977,7 @@ In the middle-distance model, a filling between the outside and an enclosed spac
 
 A look gives a floor or the ground one material for both drawings, and the builder makes it opaque in both, since the earth beneath it is not drawn. Water therefore looks solid. The material keeps its name. If it blends uniformly by its `opacity`, its colour is mixed with that of `earth`, as though the surface were seen over earth, and its emission is multiplied by the opacity. If either material has a texture, the colour stays as it is. A material whose `alpha` is `opaque` is left as it is, whatever its opacity. A material is an error if its `alpha` is `mask`, or `blend` with a texture, or if it blends and a wall or a kind uses it too in the same drawing, even under another name for the same object.
 
-The exterior builder supports enclosed rooms, open-air terraces and outdoor rooms. A room is an outdoor room where any part of an open edge or an arcade bay leads outdoors, such as the space above a low wall or beside a mass. A wall or a mass that rises to the ceiling along the whole edge closes the room, though the loft above can still be open. A room is also an outdoor room where it opens into such a loft over a wall. It can be a porch, a gate passage or a cloister walk, and can have a flat ceiling, a vault or a ceiling of `"roof"`. Both drawings keep everything in it that can be seen from outdoors: the floor, the walls up to the ceiling, vault or roof, and the underside of whichever covers it. The middle-distance model leaves out walls and roof undersides that only an enclosed room or a closed loft can see.
+The exterior builder supports enclosed rooms, open-air terraces and outdoor rooms. A room is an outdoor room where any part of an open edge or an arcade bay leads outdoors, such as the space above a low wall or beside a mass. A wall or a mass that rises to the ceiling along the whole edge closes the room, though the loft above can still be open. A room is also an outdoor room where it opens into such a loft over a wall. It can be a porch, a gate passage or a cloister walk, and can have a flat ceiling, a vault or a ceiling of `"roof"`. Both drawings keep everything in it that can be seen from outdoors: the floor, the walls up to the ceiling, vault or roof, and the underside of whichever covers it. Where the room's slab is clear of the ground and no other room is beneath it, they also keep the walls that stand beneath the slab. The middle-distance model leaves out walls and roof undersides that only an enclosed room or a closed loft can see.
 
 A look makes these undersides at both levels. In an exterior drawing, a roof facet has `below` set to `outside` when any part of its underside can be seen from outdoors, even if the rest of the facet covers an enclosed room or a loft. A vault's `open` also includes each edge where an arcade bay or an unfilled opening between two outdoor places rises above the springing. Where a loft can be seen over a lower ceiling or vault, from a room with a higher ceiling or none, the builder adds a `cap` that faces up at the `top` of that ceiling. A vault and its cap stop at the face of a wall that ends below the vault's `top`, so the space over that wall is open to the loft.
 
@@ -978,7 +994,7 @@ What surrounds a plot meets both drawings along one line, so the middle-distance
 
 Every other curve has the segments of `reduced`, including the far side of a mass that stands on the edge.
 
-Openings into enclosed rooms must be straight, filled and outward-facing. The same rule applies to an opening into a closed loft, which gets the same backing at full detail and the same continuous wall at middle distance. An opening between two outdoor places can be unfilled, or have a filling that is opaque at middle distance, but not glass. Shafts must be internal and filled. Roofs must have no overhangs, dormers, walkable surfaces or oculi. The two drawings include the above-ground plot surfaces. They omit the block of earth below the plot. Their wall subdivisions can differ because adjacent coplanar faces can share a single panel.
+Openings into enclosed rooms must be straight, filled and outward-facing. The same rule applies to an opening into a closed loft, which gets the same backing at full detail and the same continuous wall at middle distance. An opening between two outdoor places can be unfilled, or have a filling that is opaque at middle distance, but not glass. Shafts must be internal and filled. Roofs must have no overhangs, dormers, walkable surfaces or oculi. The two drawings include the above-ground plot surfaces. They omit the block of earth below the plot. Ground at height 0 is taken to surround the plot, so a floor below that height has a side that faces it where it reaches the plot's outline. Their wall subdivisions can differ because adjacent coplanar faces can share a single panel.
 
 The [landmark export](landmark.md#exterior-drawings) also requires backing at full detail and checks the same exterior features at both levels. Its requirements for lamps, finials and other visible fittings apply even when a general reduced look may omit them.
 

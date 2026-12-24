@@ -23,6 +23,7 @@ import {
 import {
   ceilingSlice,
   areasIn,
+  clearOfGround,
   type Context,
   holdsAt,
   markOf,
@@ -223,9 +224,12 @@ function ceiledRooms(context: Context): PlaneDistance[][] {
   return context.bodies.plan.spaces.flatMap((space) => {
     const top = space.ceilingTop;
     if (top === undefined || markOf(context, space.id) === "inside") return [];
-    return arrange(ringSegments([outlinePoints(space.outline, context.lod)]))
-      .flatMap((face) => face.triangles)
-      .map((t) => prism(t, footOf(context, space), level(top)));
+    return arrange(
+      ringSegments([outlinePoints(space.outline, context.lod)]),
+    ).flatMap(({ sample, triangles }) => {
+      const foot = openFootOf(context, space, sample);
+      return triangles.map((t) => prism(t, foot, level(top)));
+    });
   });
 }
 
@@ -301,7 +305,7 @@ function voidBeneath(
   )
     return markOf(context, id) === "inside"
       ? undefined
-      : { plane, foot: footOf(context, beneath) };
+      : { plane, foot: openFootOf(context, beneath, sample) };
   if (!lofts.has(id)) return undefined;
   if (!filled) return { plane, foot: top };
   // The loft can run on beneath the foot of a wall of the storey above.
@@ -345,6 +349,17 @@ function highestBelow(
 function footOf(context: Context, space: PlanSpace): number {
   const areas = areasIn(space, context.lod).map((area) => area.floor);
   return Math.min(space.floor, ...areas);
+}
+
+/**
+ * How far down the open air of an outdoor room runs at a point: to its lowest floor or, where the
+ * slab is clear of the ground and no other room is beneath, on under the slab.
+ */
+function openFootOf(context: Context, space: PlanSpace, p: Point): number {
+  return clearOfGround(context, space) &&
+    highestBelow(context, p, space.floor) === undefined
+    ? -Infinity
+    : footOf(context, space);
 }
 
 function level(z: number): Plane {

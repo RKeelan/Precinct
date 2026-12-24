@@ -106,6 +106,16 @@ const cases: Record<string, Case> = {
     }),
     heights: [-0.6],
   },
+  "a round pool below the ground of a paved yard": {
+    file: beside({
+      outline: { rect: [20, 1, 9, 8] },
+      surface: "stone",
+      areas: {
+        pool: { outline: { circle: [24, 5, 3] }, rise: -0.6, surface: "water" },
+      },
+    }),
+    heights: [-0.6],
+  },
   "a pool raised above a paved yard": {
     file: beside({
       outline: { rect: [21, 1, 8, 6] },

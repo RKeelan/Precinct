@@ -14,6 +14,8 @@ import type {
 } from "../look.ts";
 import { freezeMesh, type GrowableMesh } from "../mesh/data.ts";
 import { cross, dot, sub } from "../mesh/vec3.ts";
+import type { Point } from "../model/vector.ts";
+import type { Ring } from "./arrangement.ts";
 import { type SeamSpan, ordinaryPerimeter } from "./wall-perimeter.ts";
 
 /** What a face of the shell belongs to. */
@@ -49,6 +51,12 @@ interface Group {
     facingSpace: string | undefined;
   }[];
 }
+
+/**
+ * Finds the upright faces in the plane through `a` that face along `normal`, as triangles of their
+ * distance from `a` along `direction` and their height.
+ */
+export type Uprights = (a: Point, direction: Point, normal: Point) => Ring[];
 
 const white = [1, 1, 1];
 
@@ -159,6 +167,60 @@ export class Shell {
       ]);
     }
     this.triangles(owner, triangles, normal, mapping);
+  }
+
+  /**
+   * The upright faces, except those of the parts in `without`. It has those made before the first
+   * time that it is used.
+   */
+  uprights(without: readonly ShellPart[] = []): Uprights {
+    interface Upright {
+      normal: Point;
+      corners: Vec3[];
+    }
+    // Planes are kept by their distance from the origin, in steps much longer than the tolerance.
+    const step = 0.01;
+    const index = () => {
+      const byDistance = new Map<number, Upright[]>();
+      for (const { owner, mesh } of this.groups.values()) {
+        if (without.includes(owner.part)) continue;
+        for (let i = 0; i < mesh.indices.length; i += 3) {
+          const first = mesh.indices[i] as number;
+          const [x, y, z] = axes.map(
+            (k) => mesh.normals[3 * first + k],
+          ) as Vec3;
+          if (Math.abs(z) > 1e-6) continue;
+          const corners = mesh.indices
+            .slice(i, i + 3)
+            .map((index) => pointOf(mesh, index));
+          const [px, py] = corners[0] as Vec3;
+          const key = Math.floor((px * x + py * y) / step);
+          const list = byDistance.get(key);
+          const upright: Upright = { normal: [x, y], corners };
+          if (list === undefined) byDistance.set(key, [upright]);
+          else list.push(upright);
+        }
+      }
+      return byDistance;
+    };
+    let byDistance: Map<number, Upright[]> | undefined;
+    return (a, direction, normal) => {
+      byDistance ??= index();
+      const planes = byDistance;
+      const key = Math.floor((a[0] * normal[0] + a[1] * normal[1]) / step);
+      const from = ([x, y]: Vec3, along: Point) =>
+        (x - a[0]) * along[0] + (y - a[1]) * along[1];
+      return [key - 1, key, key + 1]
+        .flatMap((k) => planes.get(k) ?? [])
+        .filter(
+          (face) =>
+            face.normal[0] * normal[0] + face.normal[1] * normal[1] > 0.999 &&
+            face.corners.every((p) => Math.abs(from(p, normal)) < 1e-5),
+        )
+        .map(({ corners }) =>
+          corners.map((p): Point => [from(p, direction), p[2]]),
+        );
+    };
   }
 
   /** The buffers and pieces, each piece one run of triangles in its buffer. */

@@ -13,8 +13,8 @@ export interface Hit {
   piece: Piece;
 }
 
-/** Finds the first triangle on a ray, from either side. */
-export function caster(model: Model) {
+/** Finds the first triangle on a ray, from either side, no further away than `far`. */
+export function caster(model: Model, far = reach) {
   const triangles = trianglesOf(model.buffers, model.pieces).map(
     ({ corners: [a, b, c], piece }) => {
       const u = sub(b, a);
@@ -35,7 +35,7 @@ export function caster(model: Model) {
       const y = centre[1] - from[1];
       const z = centre[2] - from[2];
       const along = x * direction[0] + y * direction[1] + z * direction[2];
-      if (along < -radius || along - radius > (best?.distance ?? reach) + 1e-5)
+      if (along < -radius || along - radius > (best?.distance ?? far) + 1e-5)
         continue;
       if (x * x + y * y + z * z - along * along > radius * radius + 1e-6)
         continue;
@@ -44,7 +44,7 @@ export function caster(model: Model) {
       const distance = dot(normal, sub(a, from)) / slope;
       // Two faces in one plane form a sheet. The one that faces the viewer is seen.
       const faces = slope < 0;
-      const nearest = best?.distance ?? reach;
+      const nearest = best?.distance ?? far;
       const sheet =
         faces && best !== undefined && dot(best.normal, direction) > 0;
       if (distance < 1e-6 || distance > nearest + (sheet ? 1e-5 : 0)) continue;
