@@ -211,7 +211,10 @@ function longestRadius({ model, bodies }: Context): number {
     ...model.plot.outline.edges,
     ...bodies.pieces.flat().flatMap((piece) => piece.outline),
     ...bodies.plan.masses.flatMap((mass) => mass.outline),
-    ...bodies.plan.spaces.flatMap((space) => space.outline),
+    ...bodies.plan.spaces.flatMap(({ outline, space }) => [
+      ...outline,
+      ...[...space.areas.values()].flatMap((area) => area.outline.edges),
+    ]),
   ];
   return edges.reduce(
     (most, edge) => (edge.shape === "arc" ? Math.max(most, edge.radius) : most),

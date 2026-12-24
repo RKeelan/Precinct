@@ -50,7 +50,7 @@ export function modelOf(file: unknown) {
  */
 export function overlaps({ near, mid }: ReturnType<typeof buildExteriors>) {
   const shaped =
-    /^(wall|mass|roof|ceiling|cap|floor|slab|ground|reveal|support)\//;
+    /^(wall|mass|roof|ceiling|cap|floor|slab|ground|reveal|support|area|riser)\//;
   return [
     describeOverlaps(
       overlappingFaces(near).filter(({ parts }) =>

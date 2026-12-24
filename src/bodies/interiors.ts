@@ -17,7 +17,7 @@ import {
   segment,
   stationAt,
 } from "../model/edges.ts";
-import { placePoint } from "../model/region.ts";
+import { overlap, placePoint } from "../model/region.ts";
 import { centroid } from "../model/shape.ts";
 import { coincide, TOLERANCE } from "../model/tolerance.ts";
 import type { Id } from "../model/types.ts";
@@ -100,6 +100,23 @@ export function lengthsOf(
   );
 }
 
+const roomsOver = new WeakMap<PlanSpace, Map<PlanSpace, boolean>>();
+
+/** Whether a room stands over part of another in plan, rather than only against its edge. */
+function reachesOver(upper: PlanSpace, lower: PlanSpace): boolean {
+  let found = roomsOver.get(lower);
+  if (found === undefined) {
+    found = new Map();
+    roomsOver.set(lower, found);
+  }
+  let over = found.get(upper);
+  if (over === undefined) {
+    over = overlap(upper.outline, lower.outline);
+    found.set(upper, over);
+  }
+  return over;
+}
+
 /**
  * The top of a space at a point: the ceiling's top, the highest roof over it there that lies above
  * its floor and below the next floor above, or unlimited under the sky. Where no roof covers a
@@ -115,7 +132,8 @@ export function topAt(plan: Plan, space: PlanSpace, p: Point): number {
       (s) =>
         !s.ofPlot &&
         s.floor > space.floor + TOLERANCE &&
-        holds(s.outline, s.box, p),
+        holds(s.outline, s.box, p) &&
+        reachesOver(s, space),
     )
     .map((s) => s.floor);
   const next = Math.min(Number.POSITIVE_INFINITY, ...above);

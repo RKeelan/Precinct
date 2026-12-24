@@ -37,6 +37,7 @@ import {
   planShafts,
   type VisitFloor,
 } from "./floors.ts";
+import { makeGroundSides } from "./ground-sides.ts";
 import {
   type HoleFrame,
   holeFrame,
@@ -46,6 +47,7 @@ import {
 import { cavityPlanOf, makePlacements } from "./placements.ts";
 import { Shell } from "./shell.ts";
 import { makeWalls } from "./walls.ts";
+import type { OpenBay } from "./bays.ts";
 import { reserveWallFaces } from "./wall-faces.ts";
 import { regionRings } from "./context.ts";
 import { boundaryStations } from "./arrangement.ts";
@@ -190,7 +192,7 @@ function makeLayout(
   });
   if (openAir) showFromOutdoors(placements, cuts, openAir);
   setSlabRoofs(context, placements);
-  const faces = makeWalls(
+  const { faces, bays } = makeWalls(
     context,
     shell,
     cuts,
@@ -198,7 +200,14 @@ function makeLayout(
   );
   makeFloors(context, shell, shafts, visitFloor, openAir?.lofts);
   makeMassUndersides(context, shell);
-  makeGround(context, shell, shafts, visitFloor);
+  const ground = makeGround(context, shell, shafts, visitFloor);
+  makeGroundSides(
+    context,
+    shell,
+    ground,
+    [...bays, ...unfilledOf(context, cuts)],
+    exterior,
+  );
   const finished = shell.finish();
   reserveWallFaces(context, faces, placements, finished);
   const { buffers, pieces, facePieces } = finished;
@@ -213,6 +222,19 @@ function makeLayout(
     unbuilt: context.unbuilts,
     openAir,
   };
+}
+
+/** The openings through walls that nothing fills. */
+function unfilledOf(context: Context, frames: HoleFrame[]): OpenBay[] {
+  const { spaceById } = context.bodies.plan;
+  return frames
+    .filter((frame) => frame.through && !frame.placed.opening.kind)
+    .map((frame) => ({
+      of: "wall",
+      space: spaceById.get(frame.placed.opening.on),
+      frame,
+      cleared: new Set(),
+    }));
 }
 
 /** The reveal builder needs one parallel plane at each end of its cut. */

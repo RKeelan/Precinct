@@ -4,6 +4,7 @@
  * and the ground. The undersides of masses that stand through a roof are here too, though they slope.
  */
 
+import { writeBare } from "./uprights.ts";
 import type { ShellPart, Side, Vec3 } from "../look.ts";
 import { topAt } from "../bodies/interiors.ts";
 import { sliceAt, topOf } from "../bodies/layout.ts";
@@ -48,24 +49,28 @@ import {
   ceilingSlice,
   beyondVertical,
   type Context,
+  displacesGround,
+  floorOnGround,
+  groundAt,
+  clearOfGround,
+  displacingRings,
+  floorAt,
   hasFloor,
-  roomBeneath,
   holdsAt,
+  roomBeneath,
   markOf,
   massAt,
-  massCutAt,
   solidAt,
   slabBearing,
   slabSupportRings,
   regionRings,
-  beyondBoundary,
   markBeyondBoundary,
   heightBeside,
   onSegment,
 } from "./context.ts";
 import { outlinePoints } from "./facet.ts";
 import { bends } from "./openness.ts";
-import { byPlan, type Owner, type Shell } from "./shell.ts";
+import { byPlan, type Owner, type Shell, type Uprights } from "./shell.ts";
 import { mappingFor } from "./walls.ts";
 
 /** A shaft in the plot's frame and z. */
@@ -116,7 +121,7 @@ function ringEdges(ring: Ring) {
 }
 
 /** The surface of a space's floor: its own, or the default of its holder. */
-function surfaceOf(space: PlanSpace): string {
+export function surfaceOf(space: PlanSpace): string {
   return space.space.surface ?? space.holder.defaults.surface;
 }
 
@@ -213,6 +218,15 @@ function areaAt(
   return best;
 }
 
+/** The area whose floor is that of a space at a point, if any. */
+export function areaOver(
+  context: Context,
+  space: PlanSpace,
+  p: Point,
+): Area | undefined {
+  return areaAt(areasOf(space, context.lod), p)?.area;
+}
+
 /** What the faces of a floor outside its areas belong to: the space's floor, or the ground. */
 interface FloorBase {
   surface: string;
@@ -298,6 +312,8 @@ function writeFloor(
       true,
     );
   }
+  // The side of a mass can lie in the plane of an area's side.
+  const made = shell.uprights();
   for (const area of areas) {
     const n = area.ring.length;
     for (let i = 0; i < n; i++) {
@@ -332,22 +348,105 @@ function writeFloor(
         const surface = higher
           ? (area.area.surface ?? base.surface)
           : (around?.area.surface ?? base.surface);
-        writeUpright(
+        const normal: Point = higher ? unit : [-unit[0], -unit[1]];
+        const [low, high] = higher ? [outer, area.floor] : [area.floor, outer];
+        writeBare(
           shell,
+          made,
           {
             buffer: `surface:${surface}`,
             feature: area.area.id,
             part: "area",
             side,
           },
-          add(a, scale(along, t0)),
-          add(a, scale(along, t1)),
-          Math.min(outer, area.floor),
-          Math.max(outer, area.floor),
-          higher ? unit : [-unit[0], -unit[1]],
+          [add(a, scale(along, t0)), add(a, scale(along, t1))],
+          normal,
+          [
+            [0, low],
+            [t1 - t0, low],
+            [t1 - t0, high],
+            [0, high],
+          ],
+          mappingFor([...normal, 0]),
         );
       }
     }
+  }
+}
+
+/**
+ * The sides of the areas sunk in a floor slab that is clear of the ground, under the walls round the
+ * room, up to the feet of the walls' own faces in `made`. `makeGroundSides` makes the sides of those
+ * that stand in the earth.
+ */
+function makeSidesUnderWalls(
+  context: Context,
+  shell: Shell,
+  made: Uprights,
+  space: PlanSpace,
+  clear: Ring,
+): void {
+  const areas = areasOf(space, context.lod);
+  const { pieces, plan } = context.bodies;
+  const box = boxOfRing(clear);
+  const masonry = [...pieces.flat(), ...plan.masses]
+    .map(({ outline }) => outlinePoints(outline, context.lod))
+    .filter((ring) => boxesOverlap(box, boxOfRing(ring)));
+  const boundaries = [clear, ...areas.map(({ ring }) => ring), ...masonry];
+  const cells = arrange(ringSegments(boundaries));
+  for (const cell of cells) {
+    const area = areaAt(areas, cell.sample);
+    if (
+      area === undefined ||
+      area.floor >= space.floor - 1e-6 ||
+      !inRing(cell.sample, clear)
+    )
+      continue;
+    // Masonry over the area hides what is behind it.
+    const top = Math.min(
+      space.floor,
+      ...solidAt(context, cell.sample)
+        .filter(([, high]) => high > area.floor + 1e-6)
+        .map(([low]) => low),
+    );
+    if (top <= area.floor + 1e-6) continue;
+    for (const ring of [cell.outer, ...cell.holes])
+      for (const [i, a] of ring.entries()) {
+        const b = ring[(i + 1) % ring.length] as Point;
+        const length = distance(a, b);
+        if (length <= 1e-9) continue;
+        const inward = scale(right(sub(b, a)), -1 / length);
+        const beside = pointBeside(
+          scale(add(a, b), 0.5),
+          scale(inward, -1),
+          regionRings(context, space.floor),
+        );
+        if (inRing(beside, clear)) continue;
+        const underWall = solidAt(context, beside).some(
+          ([base, top]) =>
+            base <= space.floor + 1e-6 && space.floor + 1e-6 < top,
+        );
+        if (!underWall) continue;
+        writeBare(
+          shell,
+          made,
+          {
+            buffer: `surface:${surfaceOf(space)}`,
+            feature: area.area.id,
+            part: "area",
+            side: markOf(context, space.id),
+          },
+          [a, b],
+          inward,
+          [
+            [0, area.floor],
+            [length, area.floor],
+            [length, top],
+            [0, top],
+          ],
+          mappingFor([...inward, 0]),
+        );
+      }
   }
 }
 
@@ -360,6 +459,8 @@ export function makeFloors(
   openLofts: ReadonlySet<Id> = new Set(),
 ): void {
   const { plan } = context.bodies;
+  const undersides: [PlanSpace, PlanShaft[], number][] = [];
+  const decks: [PlanSpace, Ring][] = [];
   for (const space of plan.spaces) {
     if (space.ofPlot) continue;
     const interior = context.bodies.interiors.get(space.id);
@@ -376,7 +477,7 @@ export function makeFloors(
         (p) => inRing(p, ring) && !cutting.some((s) => inRing(p, s.ring)),
         visit,
       );
-      makeSunkSides(context, shell, space, ring);
+      if (clearOfGround(context, space)) decks.push([space, ring]);
     }
     const { ceiling } = space.space;
     const flat = typeof ceiling === "object" && !ceiling.vault;
@@ -473,121 +574,18 @@ export function makeFloors(
       }
     }
     if (hasFloor(space)) {
-      makeUnderside(context, shell, space, cutting, underside);
+      undersides.push([space, cutting, underside]);
     }
+  }
+  if (decks.some(([space]) => space.space.areas.size > 0)) {
+    const walls = shell.uprights();
+    for (const deck of decks)
+      makeSidesUnderWalls(context, shell, walls, ...deck);
   }
   makeRisers(context, shell);
-}
-
-/**
- * The sides of a floor area sunk below the feet of the walls round its space, as a sump is: along
- * the edge of the space's clear floor, facing into the area. A side runs from the area's floor up
- * to the foot of the masonry that stands through the space's floor beside it, above which the
- * wall's own face stands, or, with no masonry beside, up to the space's floor where a slab or the
- * earth lies beyond the edge.
- */
-function makeSunkSides(
-  context: Context,
-  shell: Shell,
-  space: PlanSpace,
-  ring: Ring,
-): void {
-  const areas = areasOf(space, context.lod);
-  if (!areas.some((a) => a.floor < space.floor - 1e-6)) return;
-  const side = markOf(context, space.id);
-  const anticlockwise = ringArea(ring) > 0;
-  const n = ring.length;
-  for (let i = 0; i < n; i++) {
-    const a = ring[i] as Point;
-    const b = ring[(i + 1) % n] as Point;
-    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (length <= 1e-9) continue;
-    const along: Point = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
-    // Into the clear floor: to the left of each edge of an anticlockwise outline.
-    const inward: Point = anticlockwise
-      ? [-along[1], along[0]]
-      : [along[1], -along[0]];
-    // The edge divides wherever an area's outline meets it.
-    const stops = [0, length];
-    for (const area of areas) {
-      for (const t of crossings(a, along, length, area.ring)) stops.push(t);
-    }
-    stops.sort((x, y) => x - y);
-    for (let k = 0; k + 1 < stops.length; k++) {
-      const t0 = stops[k] as number;
-      const t1 = stops[k + 1] as number;
-      if (t1 - t0 <= 1e-9) continue;
-      const middle = add(a, scale(along, (t0 + t1) / 2));
-      const area = areaAt(
-        areas,
-        pointBeside(middle, inward, [ring, ...areas.map((a) => a.ring)]),
-      );
-      if (area === undefined || !(area.floor < space.floor - 1e-6)) continue;
-      const outward = scale(inward, -1);
-      const beside = pointBeside(
-        middle,
-        outward,
-        regionRings(context, space.floor),
-      );
-      const feet = solidAt(context, beside)
-        .filter(
-          ([base, top]) =>
-            base <= space.floor + 1e-6 && space.floor + 1e-6 < top,
-        )
-        .map(([base]) => base);
-      // With no masonry beside, the side stands where a slab or the earth lies beyond the edge.
-      // Across an open span on the plot's outline, the earth's own faces close the area, and
-      // across one to a neighbouring space, the risers between their floors do.
-      if (feet.length === 0) {
-        const z = (area.floor + space.floor) / 2;
-        if (
-          beyondBoundary(context, middle, outward, z, undefined, space.floor)
-            .is !== "hidden"
-        )
-          continue;
-        if (opensOnto(context, space, beside, area.floor)) continue;
-      }
-      const foot = feet.length > 0 ? Math.min(...feet) : space.floor;
-      if (!(foot > area.floor + 1e-6)) continue;
-      writeUpright(
-        shell,
-        {
-          buffer: `surface:${surfaceOf(space)}`,
-          feature: area.area.id,
-          part: "area",
-          side,
-        },
-        add(a, scale(along, t0)),
-        add(a, scale(along, t1)),
-        area.floor,
-        Math.min(foot, space.floor),
-        inward,
-      );
-    }
-  }
-}
-
-/**
- * Whether a point beside a space's clear floor, where no masonry stands, lies in a neighbouring
- * space of a building whose height overlaps the space's from `low` up: across an open span between
- * the two, where the risers between their floors stand.
- */
-function opensOnto(
-  context: Context,
-  space: PlanSpace,
-  p: Point,
-  low: number,
-): boolean {
-  const top = space.ceilingTop ?? Number.POSITIVE_INFINITY;
-  return context.bodies.plan.spaces.some(
-    (s) =>
-      s !== space &&
-      !s.ofPlot &&
-      holdsAt(context, s.outline, p) &&
-      (s.ceilingTop ?? Number.POSITIVE_INFINITY) > low + 1e-6 &&
-      Math.min(s.floor, ...areasOf(s, context.lod).map((a) => a.floor)) <
-        top - 1e-6,
-  );
+  // A riser stands for the edge of the slab behind it.
+  const made = shell.uprights();
+  for (const slab of undersides) makeUnderside(context, shell, made, ...slab);
 }
 
 /** The distances along a segment, from `a` in direction `along`, at which a ring meets it. */
@@ -610,6 +608,7 @@ function crossings(
 function makeUnderside(
   context: Context,
   shell: Shell,
+  made: Uprights,
   space: PlanSpace,
   cutting: PlanShaft[],
   underside: number,
@@ -626,6 +625,19 @@ function makeUnderside(
     ...cutting.map((s) => s.ring),
     ...slabSupportRings(context, space).filter(meets),
   ];
+  // The areas that are sunk through the slab, or into the part of it that is deeper than the rest.
+  const highest = Math.max(underside, unsupportedUnderside(space));
+  const sunken = areasOf(space, lod).filter(
+    ({ floor }) => floor < highest - 1e-6,
+  );
+  if (sunken.length > 0) {
+    rings.push(...sunken.map(({ ring }) => ring));
+    const clear = sliceAt(
+      context.bodies.interiors.get(space.id),
+      space.floor + 1e-4,
+    );
+    if (clear !== undefined) rings.push(outlinePoints(clear.outline, lod));
+  }
   for (const other of plan.spaces) {
     if (other === space) continue;
     const r = outlinePoints(other.outline, lod);
@@ -635,6 +647,17 @@ function makeUnderside(
       continue;
     const vault = ceilingSlice(context, other);
     if (vault !== undefined) rings.push(outlinePoints(vault.outline, lod));
+  }
+  // An area that sinks into the ground through the slab has outer sides down to the ground round it.
+  const sinks = highest > 1e-6 && sunken.some(({ floor }) => floor <= 1e-6);
+  if (sinks) {
+    for (const other of plan.spaces)
+      if (other === space || other.ofPlot || !hasFloor(other))
+        rings.push(
+          ...areasOf(other, lod)
+            .map(({ ring }) => ring)
+            .filter(meets),
+        );
   }
   const spans = (base: number, top: number) =>
     base < space.floor - 1e-6 && top > lowest - 0.02;
@@ -679,6 +702,26 @@ function makeUnderside(
       ? undefined
       : besideVault(context, p, underside);
   };
+  /** The ground beside an area. There is none beneath the rest of a floor that takes its place. */
+  const groundBeside = (p: Point) =>
+    displacesGround(context, p) ? -Infinity : groundAt(context, p);
+  /** The slab of another space beside this one. */
+  const deckAt = (middle: Point, out: Point) => {
+    const p = pointBeside(middle, out, rings) as RegionSample;
+    const other = plan.spaces.find(
+      (s) =>
+        s !== space &&
+        !s.ofPlot &&
+        hasFloor(s) &&
+        holdsAt(context, s.outline, p),
+    );
+    return (
+      other && {
+        underside: slabBearing(context, other, p),
+        floor: floorAt(context, other, p),
+      }
+    );
+  };
   const cells = arrange(ringSegments(rings));
   const adjoining = adjoiningCells(cells);
   for (const face of cells) {
@@ -691,8 +734,18 @@ function makeUnderside(
     const underside =
       typeof bearing === "number" ? bearing : planeHeight(bearing, face.sample);
     if (space.floor - underside <= 1e-6) continue;
-    const side = openBelow(face.sample, underside);
-    const seen = side ?? overWall(face.sample, underside);
+    // An area sunk through the slab and into the ground has a floor and sides of its own. Over one
+    // that ends in the open air, the slab keeps its underside.
+    const surface = floorAt(context, space, face.sample);
+    const inSlab = surface > underside + 1e-6;
+    const through =
+      !inSlab &&
+      beyondVertical(context, face.sample, surface, -1).is === "hidden";
+    const inGround = surface <= 1e-6;
+    const sunk = !inSlab && underside > 1e-6 && inGround;
+    const side = through ? undefined : openBelow(face.sample, underside);
+    const seen =
+      side ?? (through ? undefined : overWall(face.sample, underside));
     if (seen !== undefined)
       writeFlat(
         shell,
@@ -717,24 +770,58 @@ function makeUnderside(
           next !== undefined &&
           inRing(next.sample, ring) &&
           !cutting.some((s) => inRing(next.sample, s.ring));
-        if (!beside && side === undefined) continue;
-        const upper = beside ? bearingAt(next.sample) : space.floor;
+        // Across an open edge, the slab of another deck is over the outer side of a sunken area.
+        const past = sunk && !beside ? deckAt(middle, out) : undefined;
+        if (!beside && (sunk ? past === undefined : side === undefined))
+          continue;
+        if (through && !sunk) continue;
+        const upper = beside
+          ? bearingAt(next.sample)
+          : (past?.underside ?? space.floor);
+        // Beside or beneath an area sunk into the slab, the edge stops at the area's floor.
+        const limit = beside
+          ? Math.min(
+              floorAt(context, space, next.sample),
+              inSlab && !inGround ? surface : Infinity,
+            )
+          : (past?.floor ?? Infinity);
+        const foot = sunk
+          ? Math.max(groundBeside(pointBeside(middle, out, rings)), surface)
+          : bearing;
         const bottom =
-          typeof bearing === "number" ? bearing : planeHeight(bearing, middle);
-        const top =
-          typeof upper === "number" ? upper : planeHeight(upper, middle);
+          typeof foot === "number" ? foot : planeHeight(foot, middle);
+        const top = Math.min(
+          typeof upper === "number" ? upper : planeHeight(upper, middle),
+          limit,
+        );
         if (top - bottom <= 1e-6) continue;
-        const z = (bottom + top) / 2;
+        // Above the ground, what lies beside a sunken area decides whether its outer side shows.
+        const from = inGround && top > 1e-6 ? Math.max(bottom, 0) : bottom;
+        const z = (from + top) / 2;
         const mark = markBeyondBoundary(context, middle, out, z, middle, rings);
         if (mark === undefined) continue;
-        writeUpright(
+        const ends = (height: number | Plane): [number, number] =>
+          typeof height === "number"
+            ? [height, height]
+            : [planeHeight(height, a), planeHeight(height, b)];
+        const low = ends(foot);
+        const high = ends(upper).map((z) => Math.min(z, limit)) as [
+          number,
+          number,
+        ];
+        writeBare(
           shell,
+          made,
           { buffer: "ceiling", feature: space.id, part: "slab", side: mark },
-          a,
-          b,
-          bearing,
-          upper,
+          [a, b],
           out,
+          [
+            [0, low[0]],
+            [length, low[1]],
+            [length, Math.max(low[1], high[1])],
+            [0, Math.max(low[0], high[0])],
+          ],
+          mappingFor([...out, 0]),
         );
       }
     }
@@ -846,40 +933,42 @@ function alongStretch(
 }
 
 /**
- * The riser on each open edge between two floors at different heights, divided where the floor
- * areas either side meet the edge, each part running between the floors beside it there.
+ * The riser on each open edge between two floors of the buildings at different heights, where the
+ * higher one does not rest on the ground, and the side of each area raised above such a floor on an
+ * open edge beside the plot. The edge is divided where the floor areas either side meet
+ * it, and each part runs between the floors beside it there.
  */
 function makeRisers(context: Context, shell: Shell): void {
+  const made = shell.uprights();
   const { plan, walls, interiors } = context.bodies;
+  const spaceOf = (id: Id | undefined) =>
+    id === undefined ? undefined : plan.spaceById.get(id);
   for (const stretch of walls.stretches) {
     for (const band of stretch.bands) {
+      if (band.stands.is !== "open") continue;
+      // The ground, at height 0, is beside an edge with a space on one side only.
+      const l = spaceOf(band.left);
+      const r = spaceOf(band.right);
+      const lAreas = l ? areasOf(l, context.lod) : [];
+      const rAreas = r ? areasOf(r, context.lod) : [];
+      const lFloor = l?.floor ?? 0;
+      const rFloor = r?.floor ?? 0;
       if (
-        band.stands.is !== "open" ||
-        band.left === undefined ||
-        band.right === undefined
-      ) {
-        continue;
-      }
-      const l = plan.spaceById.get(band.left);
-      const r = plan.spaceById.get(band.right);
-      if (l === undefined || r === undefined) continue;
-      const lAreas = areasOf(l, context.lod);
-      const rAreas = areasOf(r, context.lod);
-      if (
-        Math.abs(l.floor - r.floor) <= 1e-6 &&
+        Math.abs(lFloor - rFloor) <= 1e-6 &&
         lAreas.length === 0 &&
         rAreas.length === 0
       ) {
         continue;
       }
-      const high = l.floor >= r.floor ? l : r;
+      const high = lFloor >= rFloor ? (l ?? r) : (r ?? l);
+      if (high === undefined) continue;
       // Where a room on the storey below is beside the edge, a riser stops at the band's foot.
       const base = lowest(band.base);
       const foot = stretch.bands.some(
         (b) =>
           lowest(b.base) < base - 1e-6 &&
           [b.left, b.right].some(
-            (id) => id !== undefined && id !== l.id && id !== r.id,
+            (id) => id !== undefined && id !== band.left && id !== band.right,
           ),
       )
         ? base
@@ -890,11 +979,13 @@ function makeRisers(context: Context, shell: Shell): void {
       // The floor on one side of the edge at a point on it, `toward` that side: that of an area
       // there, or the space's.
       const floorBeside = (
-        space: PlanSpace,
+        space: PlanSpace | undefined,
         areas: PlanArea[],
         toward: Point,
         p: Point,
       ) => {
+        if (space === undefined)
+          return { floor: 0, area: undefined, surface: "", space };
         const area = areaAt(
           areas,
           pointBeside(
@@ -949,30 +1040,53 @@ function makeRisers(context: Context, shell: Shell): void {
             left.floor > right.floor
               ? [left, right, "right" as const]
               : [right, left, "left" as const];
+          // `makeGroundSides` makes the sides of the ground, and of the floors that rest on it.
+          if (!upper.space || floorOnGround(context, upper.space)) continue;
           // A riser takes the surface of the higher floor. Where an area sinks below the lower floor
           // beside it, the face is that area's side, as a sump's is.
           const sunk =
             lower.area !== undefined && lower.floor < lower.space.floor - 1e-6;
-          writeUpright(
+          // Beside the ground or a space of the plot, `makeUnderside` makes the edge of the slab, and the riser is
+          // the side of an area raised above it.
+          const low = Math.max(
+            lower.floor,
+            foot,
+            !lower.space || lower.space.ofPlot ? upper.space.floor : -Infinity,
+          );
+          if (upper.floor - low <= 1e-9) continue;
+          writeBare(
             shell,
+            made,
             {
               buffer: `surface:${upper.surface}`,
               feature: sunk
                 ? (lower.area as PlanArea).area.id
                 : (upper.area?.area.id ?? upper.space.id),
               part: sunk || upper.area !== undefined ? "area" : "riser",
-              side: markOf(context, lower.space.id),
+              side: lower.space ? markOf(context, lower.space.id) : "outside",
             },
-            add(a, scale(unit, t0)),
-            add(a, scale(unit, t1)),
-            Math.max(lower.floor, foot),
-            upper.floor,
+            [add(a, scale(unit, t0)), add(a, scale(unit, t1))],
             toward[lowerSide],
+            [
+              [0, low],
+              [t1 - t0, low],
+              [t1 - t0, upper.floor],
+              [0, upper.floor],
+            ],
+            mappingFor([...toward[lowerSide], 0]),
           );
         }
       }
     }
   }
+}
+
+/** Where the ground is drawn, and the spaces whose floors it carries. */
+export interface Ground {
+  /** The outlines at which the ground changes, except those of the areas of the spaces. */
+  rings: Ring[];
+  /** The space whose floor the ground carries at a point, if any. */
+  carrierOf(p: Point): PlanSpace | undefined;
 }
 
 /**
@@ -986,37 +1100,9 @@ export function makeGround(
   shell: Shell,
   shafts: PlanShaft[],
   visit?: VisitFloor,
-): void {
+): Ground {
   const { model, lod, plot } = context;
-  const { plan, pieces, fills } = context.bodies;
-  const removed: Ring[] = [];
-  for (const space of plan.spaces) {
-    if (space.ofPlot || !hasFloor(space)) continue;
-    const underside = context.undersides.get(space.id) ?? space.floor;
-    const top = space.ceilingTop ?? Number.POSITIVE_INFINITY;
-    if (underside <= 1e-6 && top >= -1e-6) {
-      removed.push(outlinePoints(space.outline, lod));
-    }
-  }
-  // Masonry that reaches ground level takes the ground's place there: where its top is at ground
-  // level, its top stands for the ground.
-  const through = (base: number, top: number) =>
-    base <= 1e-6 && top >= -1e-6 && top - base > 1e-6;
-  for (const list of pieces) {
-    for (const piece of list) {
-      if (through(piece.base, piece.top)) {
-        removed.push(outlinePoints(piece.outline, lod));
-      }
-    }
-  }
-  for (const fill of fills) {
-    if (through(fill.base, fill.top ?? Number.POSITIVE_INFINITY)) {
-      removed.push(outlinePoints(fill.outline, lod));
-    }
-  }
-  const masses = plan.masses
-    .filter((mass) => through(mass.bottom, mass.top))
-    .map((mass) => ({ mass, ring: outlinePoints(mass.outline, lod) }));
+  const { plan } = context.bodies;
   for (const space of plan.spaces) {
     if (space.ofPlot && Math.abs(space.floor) > 1e-6) {
       context.unbuilt(
@@ -1036,18 +1122,7 @@ export function makeGround(
       const ring = outlinePoints(slice?.outline ?? space.outline, lod);
       return { space, ring, size: Math.abs(ringArea(ring)) };
     });
-  const covered = (p: Point) =>
-    removed.some((r) => inRing(p, r)) ||
-    masses.some(
-      ({ mass, ring }) =>
-        inRing(p, ring) &&
-        massCutAt(
-          context,
-          p,
-          heightBeside(context, p, 0, mass.top > 0 ? 1 : -1),
-          mass,
-        ) === undefined,
-    );
+  const covered = (p: Point) => displacesGround(context, p);
   const holes = groundShafts(context, shell, shafts, covered);
   const inPlot = (p: Point) =>
     inRing(p, plot) && !covered(p) && !holes.some((r) => inRing(p, r));
@@ -1073,8 +1148,7 @@ export function makeGround(
   };
   const rings = [
     plot,
-    ...removed,
-    ...masses.map(({ ring }) => ring),
+    ...displacingRings(context),
     ...holes,
     ...carried.map((c) => c.ring),
   ];
@@ -1118,6 +1192,10 @@ export function makeGround(
       false,
     );
   }
+  return {
+    rings,
+    carrierOf: (p) => carrierOf(p)?.space,
+  };
 }
 
 /** Whether a side of one ring lies along a side of another. */

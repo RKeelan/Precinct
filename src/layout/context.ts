@@ -102,8 +102,8 @@ export interface Context {
   /** The spaces that are enclosed: roofed, and not open to the outdoors. */
   enclosed: Set<Id>;
   /**
-   * The bays of arcades to leave out of the arcades' bodies, for what lies beside a mass that stands
-   * in one. Without them, an arcade's body is its whole wall.
+   * The bays and openings to leave out of the bodies that they are cut from, for what lies beside a
+   * mass or the earth that shows through one. Without them, a body is the whole of its wall.
    */
   bays?: readonly OpenBay[];
   /** Notes something the file uses that is not built, once for each feature and description. */
@@ -309,6 +309,8 @@ export function regionRings(
     if (fill.base <= z && z <= (fill.top ?? Infinity)) include(fill.outline);
   for (const mass of plan.masses)
     if (mass.bottom <= z && z <= mass.top) include(mass.outline);
+  // Below the ground, a pool stops where a building takes the ground's place.
+  if (z < 0) rings.push(...displacingRings(context));
   return rings;
 }
 
@@ -619,7 +621,11 @@ export function beyondBoundary(
   extra: Ring[] = [],
   heightPoint?: Point,
 ): Beyond {
-  const rings = [...extra, ...regionRings(context, boundaryHeight)];
+  const rings = [
+    ...extra,
+    ...regionRings(context, boundaryHeight),
+    ...(z < 0 && boundaryHeight >= 0 ? displacingRings(context) : []),
+  ];
   return classifyRegion(
     context,
     pointBeside(origin, axis, rings),
@@ -660,11 +666,12 @@ function classifyRegion(
     if (z >= Math.min(underside, lowest) - 1e-6 && z < floor) {
       return { is: "hidden" };
     }
-    // An area sunk below the space's floor reaches only under its clear floor, not under the walls.
+    // An area sunk below the space's floor reaches under the whole of its clear floor, and so under
+    // the foot of a mass or a free-standing wall there, but not under the walls round the space.
     if (
       z >= lowest &&
       z < space.floor - 1e-6 &&
-      inSolid(context, p, space.floor + 1e-4)
+      !onClearFloor(context, space, p)
     ) {
       return undefined;
     }
@@ -702,7 +709,9 @@ function classifyRegion(
     if (found !== undefined) return found;
   }
   if (open !== undefined) {
-    return z < floorAt(context, open, p)
+    // An area sunk below the ground stops where a building takes the ground's place.
+    return z < floorAt(context, open, p) ||
+      (z < 0 && displacesGround(context, p))
       ? { is: "hidden" }
       : { is: "space", space: open, side: markOf(context, open.id) };
   }
@@ -972,10 +981,13 @@ function outsideBays(
   { bays = [] }: Context,
   p: Point,
   range: [number, number],
-  of: Body | PlanMass,
+  of?: Body | PlanMass,
 ): [number, number][] {
-  const cleared = bays.filter((bay) =>
-    "is" in of ? of.is === "arcade" : bay.cleared.has(of.id),
+  // The bays of two arcades that meet at a corner cut the fill of the junction between them.
+  const cleared = bays.filter(
+    (bay) =>
+      of === undefined ||
+      ("is" in of ? of.is === bay.of : bay.cleared.has(of.id)),
   );
   let parts = [range];
   for (const bay of cleared) {
@@ -998,11 +1010,23 @@ export function solidAt(context: Context, p: Point): [number, number][] {
   return solidAtPoint(context, p);
 }
 
-function solidAtPoint(context: Context, p: Point): [number, number][] {
-  const ranges = masonryAtPoint(context, p);
+function solidAtPoint(
+  context: Context,
+  p: Point,
+  heightPoint = p,
+): [number, number][] {
+  const ranges = masonryAtPoint(
+    context,
+    p,
+    false,
+    undefined,
+    undefined,
+    heightPoint,
+  );
   for (const fill of context.bodies.fills) {
     if (holdsAt(context, fill.outline, p)) {
-      ranges.push([fill.base, fill.top ?? Number.POSITIVE_INFINITY]);
+      const top = fill.top ?? Number.POSITIVE_INFINITY;
+      ranges.push(...outsideBays(context, p, [fill.base, top]));
     }
   }
   return ranges;
@@ -1027,15 +1051,22 @@ export function cutsAt(
     );
 }
 
-/** The heights through which masonry stands at a point, without the rooms cut from the masses. */
-export function clearedSolidAt(context: Context, p: Point): [number, number][] {
+/**
+ * The heights through which masonry stands at a point, without the rooms cut from the masses. The
+ * foot or the top of a wall that slopes is as high as it is beside `heightPoint`.
+ */
+export function clearedSolidAt(
+  context: Context,
+  p: Point,
+  heightPoint = p,
+): [number, number][] {
   const { bodies } = context;
   const { plan } = bodies;
   const walls = {
     ...context,
     bodies: { ...bodies, plan: { ...plan, masses: [] } },
   };
-  const parts = solidAtPoint(walls, p);
+  const parts = solidAtPoint(walls, p, heightPoint);
   for (const mass of plan.masses) {
     if (!holdsAt(context, mass.outline, p)) continue;
     let from = mass.bottom;
@@ -1083,6 +1114,171 @@ export function roomBeneath(
 export function hasFloor(space: PlanSpace): boolean {
   if (space.ofPlot) return true;
   return !(Math.abs(space.floor) <= 1e-6 && space.space.surface === undefined);
+}
+
+/** Whether something between two heights takes the place of the surface of the ground. */
+export function meetsGround(base: number, top: number): boolean {
+  return base <= 1e-6 && top >= -1e-6;
+}
+
+/** Whether masonry takes the place of the surface of the ground: at its top, or by passing through. */
+export function passesGround(base: number, top: number): boolean {
+  return meetsGround(base, top) && top - base > 1e-6;
+}
+
+/** Something of a building that takes the place of the ground. */
+interface Displacer {
+  outline: readonly Edge[];
+  /** For masonry, its top. */
+  top?: number;
+  mass?: PlanMass;
+  /** For an area sunk into the ground through a slab clear of it, the space that it is in. */
+  sunkIn?: PlanSpace;
+}
+
+/** The clear floor of a room at its floor's height. */
+const clearFloor = (context: Context, space: PlanSpace) =>
+  sliceAt(context.bodies.interiors.get(space.id), space.floor + 1e-4)?.outline;
+
+/** Whether a point is on the clear floor of a room, within the walls round it. */
+function onClearFloor(context: Context, space: PlanSpace, p: Point): boolean {
+  const clear = clearFloor(context, space);
+  return clear !== undefined && inRing(p, facetedOutline(context, clear).ring);
+}
+
+/** Whether an area of a room reaches down to the ground or into it at a point. */
+function sinksThrough(context: Context, space: PlanSpace, p: Point): boolean {
+  return floorAt(context, space, p) <= 1e-6;
+}
+
+/** Whether a room's floor slab is wholly above the surface of the ground, as a raised deck's is. */
+export function clearOfGround(context: Context, space: PlanSpace): boolean {
+  return (
+    !space.ofPlot &&
+    hasFloor(space) &&
+    (context.undersides.get(space.id) ?? space.floor) > 1e-6
+  );
+}
+
+/** The areas that reach the ground through a floor slab that is clear of it. */
+function sunkAreas(context: Context): (AreaOutline & { space: PlanSpace })[] {
+  return context.bodies.plan.spaces
+    .filter((space) => clearOfGround(context, space))
+    .flatMap((space) =>
+      areasIn(space, context.lod).map((area) => ({ ...area, space })),
+    )
+    .filter(({ floor }) => floor <= 1e-6);
+}
+
+/** The rooms with floors of their own, their areas, and the masonry that take the place of the ground. */
+function displacersOf(context: Context): Displacer[] {
+  const { plan, pieces, fills } = context.bodies;
+  return [
+    ...plan.spaces
+      .filter((space) => displacingFloor(context, space))
+      .map(({ outline }) => ({ outline })),
+    ...sunkAreas(context).map(({ outline, space }) => ({
+      outline,
+      sunkIn: space,
+    })),
+    ...pieces.flat().filter(({ base, top }) => passesGround(base, top)),
+    ...fills
+      .map(({ outline, base, top = Infinity }) => ({ outline, base, top }))
+      .filter(({ base, top }) => passesGround(base, top)),
+    ...plan.masses
+      .filter(({ bottom, top }) => passesGround(bottom, top))
+      .map((mass) => ({ outline: mass.outline, top: mass.top, mass })),
+  ];
+}
+
+/**
+ * The outlines at which `displacesGround` changes, other than those of the areas of the spaces that
+ * the ground carries. A point for it is found beside these.
+ */
+export function displacingRings(context: Context): Ring[] {
+  const { plan, interiors } = context.bodies;
+  const displacers = displacersOf(context);
+  const cut = displacers.flatMap(({ mass }) => (mass ? [mass] : []));
+  const sunkIn = new Set(
+    displacers.flatMap(({ sunkIn }) => (sunkIn ? [sunkIn] : [])),
+  );
+  return [
+    ...displacers.map(({ outline }) => outline),
+    ...[...sunkIn].flatMap((space) => {
+      const clear = clearFloor(context, space);
+      const areas = areasIn(space, context.lod).map(({ outline }) => outline);
+      return clear === undefined ? areas : [clear, ...areas];
+    }),
+    // The rooms cut from a mass that reaches the ground.
+    ...plan.spaces
+      .filter((space) => cut.some((mass) => cutsMass(space, mass)))
+      .flatMap((space) => interiors.get(space.id)?.slices ?? [])
+      .filter(({ base, top = Infinity }) => meetsGround(base, top))
+      .map(({ outline }) => outline),
+  ].map((outline) => facetedOutline(context, outline).ring);
+}
+
+/**
+ * Whether a building takes the place of the ground at a point, with the floor of a room or with
+ * masonry. Neither the ground nor the floor of a space of the plot is there.
+ */
+export function displacesGround(context: Context, p: Point): boolean {
+  const { plan } = context.bodies;
+  const within = (outline: readonly Edge[]) =>
+    inRing(p, facetedOutline(context, outline).ring);
+  // Masonry that ends beneath an area raised above the ground is buried in it.
+  const raised = Math.max(
+    0,
+    ...plan.spaces.flatMap((space) =>
+      (space.ofPlot || !hasFloor(space)) && within(space.outline)
+        ? [floorAt(context, space, p)]
+        : [],
+    ),
+  );
+  return displacersOf(context).some(
+    ({ outline, top = Infinity, mass, sunkIn }) =>
+      top >= raised - 1e-6 &&
+      within(outline) &&
+      (sunkIn === undefined || sinksThrough(context, sunkIn, p)) &&
+      (mass === undefined ||
+        massCutAt(
+          context,
+          p,
+          heightBeside(context, p, 0, mass.top > 0 ? 1 : -1),
+          mass,
+        ) === undefined),
+  );
+}
+
+/** Whether a room of a building has a floor of its own that takes the place of the ground. */
+export function displacingFloor(context: Context, space: PlanSpace): boolean {
+  return (
+    !space.ofPlot &&
+    hasFloor(space) &&
+    meetsGround(
+      context.undersides.get(space.id) ?? space.floor,
+      space.ceilingTop ?? Number.POSITIVE_INFINITY,
+    )
+  );
+}
+
+/** The height of the surface of the ground at a point that no building takes the place of. */
+export function groundAt(context: Context, p: Point): number {
+  const carried = context.bodies.plan.spaces.filter(
+    (space) =>
+      (space.ofPlot || !hasFloor(space)) && holdsAt(context, space.outline, p),
+  );
+  // A building's space stands over the plot's spaces around it.
+  const space = carried.find(({ ofPlot }) => !ofPlot) ?? carried[0];
+  return space === undefined ? 0 : floorAt(context, space, p);
+}
+
+/**
+ * Whether the floor of a space is the surface of the ground or rests on it. `makeGroundSides` makes
+ * the sides below such a floor, and `makeRisers` those below any other.
+ */
+export function floorOnGround(context: Context, space: PlanSpace): boolean {
+  return space.ofPlot || !hasFloor(space) || displacingFloor(context, space);
 }
 
 /**
@@ -1157,7 +1353,8 @@ export function areasIn(space: PlanSpace, lod: Detail): AreaOutline[] {
 
 /**
  * The floor of a space at a point: that of the smallest of its areas there, as the shell facets
- * them at the context's level of detail, or its own.
+ * them at the context's level of detail, or its own. An area sunk in a room stops at the walls round
+ * it, even where its outline runs on under them.
  */
 export function floorAt(context: Context, space: PlanSpace, p: Point): number {
   let found: AreaOutline | undefined;
@@ -1165,6 +1362,13 @@ export function floorAt(context: Context, space: PlanSpace, p: Point): number {
     if (!inRing(p, area.ring) || onRing(area.ring, p)) continue;
     if (found === undefined || area.size < found.size) found = area;
   }
+  if (
+    found &&
+    found.floor < space.floor &&
+    !space.ofPlot &&
+    !onClearFloor(context, space, p)
+  )
+    return space.floor;
   return found?.floor ?? space.floor;
 }
 

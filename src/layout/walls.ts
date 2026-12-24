@@ -101,6 +101,7 @@ import {
   liningTriangles,
 } from "./holes.ts";
 import type { Mapping, Owner, Shell } from "./shell.ts";
+import { writeBare } from "./uprights.ts";
 import { constructionAt } from "../walls/construction.ts";
 import { unsupportedUnderside } from "../walls/slabs.ts";
 import { arcadeName } from "../bodies/arcades.ts";
@@ -801,7 +802,7 @@ export function makeWalls(
   shell: Shell,
   holes: HoleFrame[],
   arcades: ArcadePlacement[],
-): WallFace[] {
+): { faces: WallFace[]; bays: OpenBay[] } {
   const { bodies } = context;
   const gathered = new Gathered();
   const built = builtBodies(context);
@@ -1072,7 +1073,11 @@ export function makeWalls(
       earth,
     );
   }
-  const bays = addArcades(context, gathered, shell, arcades);
+  const {
+    bays: allBays,
+    occupied: bays,
+    linings,
+  } = addArcades(context, gathered, shell, arcades);
   const openings: { frame: HoleFrame; cut: HoleCut }[] = [];
   for (const frame of holes) {
     const { opening, stretch } = frame.placed;
@@ -1099,8 +1104,20 @@ export function makeWalls(
       );
   for (const level of gathered.levels.values())
     writeLevel(context, shell, level, bays);
+  // Where a bay ends at the face of another wall, that face lines it.
+  const made = shell.uprights();
+  for (const { owner, line, normal, face } of linings)
+    writeBare(
+      shell,
+      made,
+      owner,
+      line,
+      normal,
+      face,
+      mappingFor([...normal, 0]),
+    );
   for (const frame of holes) makeReveals(context, shell, frame);
-  return wallFaces;
+  return { faces: wallFaces, bays: allBays };
 }
 
 /** A corner at one end of a party wall: how far its far face runs on there, through some heights. */
@@ -1211,15 +1228,26 @@ function openToSky(frame: HoleFrame): Ring | undefined {
   return twice > 0 ? ring : ring.reverse();
 }
 
+/** An upright lining at the end of a row of bays. */
+interface Lining {
+  owner: Owner;
+  line: [Point, Point];
+  normal: Point;
+  face: Ring;
+}
+
 /** Cut the same arch profiles that the look receives. Below springing the supports
- * replace the wall, so adjacent cuts meet on each column's centreline. */
+ * replace the wall, so adjacent cuts meet on each column's centreline. Returns the bays, those of
+ * them that a mass stands in, and the upright linings at the ends of the rows. */
 function addArcades(
   context: Context,
   gathered: Gathered,
   shell: Shell,
   placements: ArcadePlacement[],
-): OpenBay[] {
+): { bays: OpenBay[]; occupied: OpenBay[]; linings: Lining[] } {
+  const linings: Lining[] = [];
   const bays: OpenBay[] = [];
+  const occupied: OpenBay[] = [];
   const byName = new Map(placements.map((p) => [p.feature, p]));
   const standings = new Map(
     context.bodies.walls.stretches
@@ -1302,7 +1330,9 @@ function addArcades(
         wall: row.name,
         bay: true,
       });
-      addBay(gathered, bays, { frame, cleared }, plan.masses, space);
+      const open: OpenBay = { of: "arcade", space, frame, cleared };
+      bays.push(open);
+      addBay(gathered, occupied, open, plan.masses, space);
       // Where a support stands alone at the end, the end of the wall is cut away behind it.
       for (const [end, step, last] of [
         [row.start, -1, !before],
@@ -1364,6 +1394,27 @@ function addArcades(
           buffer: `construction:${construction}`,
           side: side === "outside" || back === "outside" ? "outside" : "inside",
         };
+        if (wallPart === "reveal") {
+          const [from, to] = [0, thickness].map((depth): Point => {
+            const [px, py] = holePoint(frame, a, depth);
+            return [px, py];
+          }) as [Point, Point];
+          const [first, last] = [a, b].map(
+            ([, height]) => stands.sill + height,
+          ) as [number, number];
+          linings.push({
+            owner,
+            line: [from, to],
+            normal: [normal[0], normal[1]],
+            face: [
+              [0, first],
+              [0, last],
+              [thickness, last],
+              [thickness, first],
+            ],
+          });
+          continue;
+        }
         shell.polygon(
           owner,
           [
@@ -1378,7 +1429,7 @@ function addArcades(
       }
     }
   }
-  return bays;
+  return { bays, occupied, linings };
 }
 
 /**
@@ -1801,13 +1852,8 @@ function writePlane(
             },
           },
         ];
-      return mass === undefined
-        ? z < 0 &&
-          inRing(p, context.plot) &&
-          beyondBoundary(context, at, scale(l, -f.facing), z).is === "hidden"
-          ? [{ ...f, maker: { feature: cut.id, buffer: "earth" } }]
-          : []
-        : [{ ...f, maker: massMaker(mass) }];
+      // Where the earth is beside the space instead, `makeGroundSides` makes its side.
+      return mass === undefined ? [] : [{ ...f, maker: massMaker(mass) }];
     });
     const cuts = plane.holes.filter((h) => inRing(face.sample, h.ring));
     // The bay of an arcade takes the wall's face away and leaves that of a mass in the bay.
@@ -2022,12 +2068,28 @@ function writeLevel(
       )
         rings.push(outlinePoints(lower.outline, context.lod));
     }
+    // A floor slab that rests on a wall's top covers it as far as the edge of the slab.
+    for (const space of plan.spaces)
+      if (
+        !space.ofPlot &&
+        hasFloor(space) &&
+        Math.abs((context.undersides.get(space.id) ?? Infinity) - z) <= 1e-6
+      )
+        rings.push(outlinePoints(space.outline, context.lod));
   }
   // A foot over an open edge rests on the ceiling to one side and shows on the other.
   if (level.down.length > 0) {
     for (const space of plan.spaces)
       if (Math.abs((space.ceilingTop ?? Infinity) - z) <= 1e-6)
         rings.push(outlinePoints(vaultOutline(context, space), context.lod));
+    // A foot at the height of a floor shows past the edge of the slab, and over an area sunk in it.
+    for (const space of plan.spaces) {
+      if (space.ofPlot || !hasFloor(space) || Math.abs(space.floor - z) > 1e-6)
+        continue;
+      rings.push(outlinePoints(space.outline, context.lod));
+      for (const { ring, floor } of areasIn(space, context.lod))
+        if (floor < z - 1e-6) rings.push(ring);
+    }
   }
   // At and below the ground, a foot divides at the plot's outline, where the earth gives way to the
   // open air.
