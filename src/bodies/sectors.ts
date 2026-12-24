@@ -29,6 +29,16 @@ import {
 } from "../model/vector.ts";
 import { alongFace, type EndFaces, type FaceCut, type Join } from "./join.ts";
 
+/** The ground round a point between two rays from it. */
+export interface WallSector {
+  /** The point the rays leave from, which can lie beside the wall's own end. */
+  at: Point;
+  /** The direction of the clockwise ray. */
+  from: Point;
+  /** The direction of the anticlockwise ray. */
+  to: Point;
+}
+
 /** How a wall's end cuts its faces, and the points it passes through between its corners. */
 export interface EndCut {
   left: FaceCut;
@@ -38,10 +48,7 @@ export interface EndCut {
    * Absent, the wall ends square at its own end.
    */
   via?: Point[];
-  /**
-   * The directions of the rays from the point that bound the wall's sector, clockwise one first.
-   */
-  sector: [Point, Point];
+  sector: WallSector;
 }
 
 /**
@@ -95,9 +102,37 @@ function piece(points: Point[], tags: Tag[]): Piece {
   };
 }
 
+/** The corners a wall's strip starts from. */
+interface StripStart {
+  left: Point;
+  right: Point;
+}
+
+/**
+ * The corners the strip of wall `k` starts from: those of its square end, except where the faces
+ * step out from the end of the wall beside it to a corner ahead of its own, and it starts there.
+ */
+function stripStart(faces: EndFaces[], joins: Join[], k: number): StripStart {
+  const n = faces.length;
+  const { left, right } = faces[k] as EndFaces;
+  const corner = (join: Join, cut: FaceCut, beside: number, own: Point) => {
+    const { step, meet } = join;
+    if (step === undefined || meet === undefined || cut.corner <= 0) return own;
+    const { half } = faces[beside] as EndFaces;
+    return distance(step, meet) > Math.abs(half) + EPSILON ? meet : own;
+  };
+  const after = joins[k] as Join;
+  const before = joins[(k - 1 + n) % n] as Join;
+  return {
+    left: corner(after, after.i, (k + 1) % n, left.start),
+    right: corner(before, before.j, (k - 1 + n) % n, right.start),
+  };
+}
+
 /** The strip of a wall leaving the point, out to `reach` along it, as convex pieces. */
 function stripPieces(
   faces: EndFaces,
+  start: StripStart,
   owner: number,
   reach: number,
   marks: Point[],
@@ -109,10 +144,10 @@ function stripPieces(
     return [
       piece(
         [
-          right.start,
+          start.right,
           add(right.start, along),
           add(left.start, along),
-          left.start,
+          start.left,
         ],
         [tag("right"), tag("far"), tag("left"), tag("inner")],
       ),
@@ -143,10 +178,20 @@ function stripPieces(
     }
   }
   fractions.sort((a, b) => a - b);
-  const kept = fractions.filter(
-    (f, k) => k === 0 || f - (fractions[k - 1] ?? 0) > EPSILON,
+  // The first cut past the corners the strip starts from lies clear of both.
+  const past = Math.max(
+    alongFace(left, start.left) / left.length,
+    alongFace(right, start.right) / right.length,
   );
-  const at = (face: Edge, f: number) => stationAt(face, f * face.length).point;
+  const kept = fractions.filter(
+    (f, k) =>
+      k === 0 ||
+      (f > past + 1e-6 / longest && f - (fractions[k - 1] ?? 0) > EPSILON),
+  );
+  const at = (face: Edge, f: number) => {
+    if (f === 0) return face === left ? start.left : start.right;
+    return stationAt(face, f * face.length).point;
+  };
   const pieces: Piece[] = [];
   for (let k = 1; k < kept.length; k++) {
     const a = kept[k - 1] as number;
@@ -517,8 +562,9 @@ function tidied(points: Point[], keep: Point): Point[] {
  */
 export function sectorEnds(faces: EndFaces[], joins: Join[]): EndCut[] {
   const n = faces.length;
-  // The walls' own ends at the point can lie up to the tolerance apart, so one stands for all: the
-  // end the faces step along, where they do, since the divider there is square to it.
+  // The walls' own ends can lie apart, as points within the tolerance of each other are joined into
+  // one, directly or through others. So one end stands for all: the end the faces step along, where
+  // they do, since the divider there is square to it.
   const node = joins.find((j) => j.step)?.step ?? (faces[0] as EndFaces).node;
   const meets = joins.map((j) => j.meet);
   const size = Math.max(
@@ -531,12 +577,13 @@ export function sectorEnds(faces: EndFaces[], joins: Join[]): EndCut[] {
     const marks = [meets[k], meets[(k - 1 + n) % n]].filter(
       (m): m is Point => m !== undefined,
     );
-    pieces.push(...stripPieces(f, k, reach, marks));
+    const start = stripStart(faces, joins, k);
+    pieces.push(...stripPieces(f, start, k, reach, marks));
     // The ground between the point and a wall whose own end lies off it counts as the wall's.
     if (distance(f.node, node) > EPSILON) {
       const inner: Tag = { owner: k, kind: "inner" };
       pieces.push(
-        piece([node, f.right.start, f.left.start], [inner, inner, inner]),
+        piece([node, start.right, start.left], [inner, inner, inner]),
       );
     }
   }
@@ -567,7 +614,7 @@ export function sectorEnds(faces: EndFaces[], joins: Join[]): EndCut[] {
       return {
         left: cutAt(f.left, f.tangent, f.left.start, 0),
         right: cutAt(f.right, f.tangent, f.right.start, 0),
-        sector: [f.tangent, f.tangent],
+        sector: { at: node, from: f.tangent, to: f.tangent },
       };
     }
     const { from, width } = sector;
@@ -618,10 +665,11 @@ export function sectorEnds(faces: EndFaces[], joins: Join[]): EndCut[] {
       left: cutAt(f.left, f.tangent, leftCorner, leftCovered),
       right: cutAt(f.right, f.tangent, rightCorner, rightCovered),
       via: tidied(between, node).slice(1, -1),
-      sector: [
-        [Math.cos(from), Math.sin(from)],
-        [Math.cos(from + width), Math.sin(from + width)],
-      ],
+      sector: {
+        at: node,
+        from: [Math.cos(from), Math.sin(from)],
+        to: [Math.cos(from + width), Math.sin(from + width)],
+      },
     };
   });
   // The walls either side of a gap take the corners its join gives, so that they and the rooms

@@ -1,4 +1,4 @@
-/** Round rooms that share part of their walls with their neighbours, for the tests of the shell. */
+/** Round rooms that share or touch the walls of their neighbours, for the tests of the shell. */
 
 import type { PathPoint, Space, WallSpec } from "../format/building.ts";
 import {
@@ -8,6 +8,7 @@ import {
   type Point,
   scale,
 } from "../model/vector.ts";
+import { fileWith } from "../walls/test-walls.ts";
 import { randomOf } from "./test-coverage.ts";
 import { onPlot } from "./test-ranges.ts";
 
@@ -109,4 +110,98 @@ export function randomRound(seed: number) {
     rotation: pick([0, 90, between(0, 360)]),
     wall: wall().wall,
   });
+}
+
+/**
+ * A round tower under a cone, and a house beside it, under a flat roof, whose wall touches the
+ * tower's circle. Each coordinate of the house can be a millimetre out. The cone's eaves reach over
+ * the house, so they cut its walls near where the two touch.
+ */
+export function randomTower(seed: number) {
+  const random = randomOf(seed * 7919 + 29);
+  for (let i = 0; i < 5; i++) random();
+  const pick = <T>(from: T[]) => from[Math.floor(random() * from.length)] as T;
+  const between = (low: number, high: number) =>
+    mm(low + random() * (high - low));
+  const slip = () => pick([-0.001, 0, 0.001]);
+  const wall = {
+    construction: "masonry" as const,
+    thickness: pick([0.4, 0.4, between(0.25, 0.5)]),
+  };
+  const radius = between(1, 2.8);
+  const [width, depth] = [between(3, 7), between(3.5, 6.5)];
+  const rotation = pick([0, 0, 90, between(0, 360)]);
+  // From the tower's centre, in the house's frame, to the house's corner. The tower touches the
+  // house's wall at one of its corners or along it.
+  const along = pick([0, 0, -depth, -depth / 2]);
+  const corner: Point = add(
+    scale(direction(rotation), radius + slip()),
+    scale(direction(rotation + 90), along + slip()),
+  );
+  const room = (outline: Space["outline"]): Space => ({
+    level: "ground",
+    outline,
+    ceiling: { kind: "flat", top: 3 },
+  });
+  const points: Point[] = [
+    [0, 0],
+    [width, 0],
+    [width, depth],
+    [0, depth],
+  ];
+  const file = fileWith(
+    {},
+    {
+      walls: {
+        entry: {
+          path: [
+            [-15, -15],
+            [-10, -15],
+          ],
+          construction: "masonry",
+          thickness: 0.3,
+          top: 2,
+        },
+      },
+      openings: {
+        gate: {
+          on: "entry",
+          edge: 0,
+          at: 2,
+          width: 1,
+          height: 1.5,
+          sill: 0,
+          entrance: true,
+        },
+      },
+    },
+  );
+  return {
+    ...file,
+    defaults: { wall, partition: wall },
+    buildings: {
+      tower: {
+        origin: [10, 10],
+        levels: { ground: 0 },
+        spaces: { "tower-room": room({ circle: [0, 0, radius] }) },
+        roofs: {
+          "tower-roof": {
+            kind: "cone",
+            outline: { circle: [0, 0, mm(radius + wall.thickness / 2)] },
+            eaves: 3.4,
+            rise: 2,
+          },
+        },
+      },
+      house: {
+        origin: [mm(10 + corner[0]), mm(10 + corner[1])],
+        rotation,
+        levels: { ground: 0 },
+        spaces: { "house-room": room({ points }) },
+        roofs: {
+          "house-roof": { kind: "flat", over: "house-room", eaves: 3.4 },
+        },
+      },
+    },
+  };
 }

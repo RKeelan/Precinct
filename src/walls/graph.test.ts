@@ -129,7 +129,7 @@ describe("adjacency", () => {
 });
 
 describe("partOf", () => {
-  test("an arc whose end is snapped to a node off its circle is refitted through the node", () => {
+  test("an arc cut at a node off its circle stays on the circle and ends beside the node", () => {
     const graph = buildGraph(
       [
         ...lines([
@@ -145,11 +145,12 @@ describe("partOf", () => {
     );
     const arc = graph.stretches.find((s) => s.edge.shape === "arc")?.edge;
     if (arc?.shape !== "arc") throw new Error("no arc");
-    expect(arc.end).toEqual([4.0008, 0]);
-    expect(distance(arc.start, arc.centre)).toBeCloseTo(arc.radius, 9);
-    expect(distance(arc.end, arc.centre)).toBeCloseTo(arc.radius, 9);
+    expect(graph.nodes).toContainEqual([4.0008, 0]);
+    expect(distance(arc.end, [4, 0])).toBeLessThan(1e-9);
     const original = bulgedArc([0, 0], [4, 0], 1);
     if (original.shape !== "arc") throw new Error("no arc");
+    expect(distance(arc.centre, original.centre)).toBeLessThan(1e-9);
+    expect(arc.radius).toBeCloseTo(original.radius, 9);
     expect(arc.sweep).toBeCloseTo(original.sweep, 9);
   });
 });

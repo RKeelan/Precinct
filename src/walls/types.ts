@@ -64,8 +64,9 @@ export interface Stretch {
   start: number;
   end: number;
   /**
-   * The stretch's centreline, from `start` to `end`. Where centrelines coincide it is the course
-   * of the one whose feature's identifier sorts first, and runs in that one's direction.
+   * The stretch's centreline, from `start` to `end`. An arc stays on its circle, so it can end
+   * beside a node that lies off the circle. Where centrelines coincide it is the course of the one
+   * whose feature's identifier sorts first, and runs in that one's direction.
    */
   edge: Edge;
   /** The edges of spaces that lie along the stretch. */

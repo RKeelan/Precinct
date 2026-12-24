@@ -162,7 +162,7 @@ function segmentsMeet(a0: Point, a1: Point, b0: Point, b1: Point): Point[] {
   return [add(a0, scale(da, t))];
 }
 
-/** The points where a segment meets an arc. */
+/** The points where a segment meets an arc, or the point midway between them where they coincide. */
 function segmentMeetsArc(a0: Point, a1: Point, arc: Arc): Point[] {
   const d = sub(a1, a0);
   const la = length(d);
@@ -176,7 +176,7 @@ function segmentMeetsArc(a0: Point, a1: Point, arc: Arc): Point[] {
   const root = Math.sqrt(Math.max(0, discriminant));
   const slack = TOLERANCE / la;
   const ts =
-    root === 0
+    root / la <= TOLERANCE
       ? [-qb / (2 * qa)]
       : [(-qb - root) / (2 * qa), (-qb + root) / (2 * qa)];
   return ts
@@ -185,7 +185,10 @@ function segmentMeetsArc(a0: Point, a1: Point, arc: Arc): Point[] {
     .filter((p) => onArc(arc, p));
 }
 
-/** The points where two arcs meet, with the ends of the length they share where they overlap. */
+/**
+ * The points where two arcs meet, or the point midway between them where they coincide, with the
+ * ends of the length they share where they overlap.
+ */
 function arcsMeet(a: Arc, b: Arc): Point[] {
   const gap = distance(a.centre, b.centre);
   if (gap <= TOLERANCE && Math.abs(a.radius - b.radius) <= TOLERANCE) {
@@ -205,7 +208,8 @@ function arcsMeet(a: Arc, b: Arc): Point[] {
   const unit = scale(sub(b.centre, a.centre), 1 / gap);
   const foot = add(a.centre, scale(unit, along));
   const across: Point = [-unit[1] * half, unit[0] * half];
-  const points = half === 0 ? [foot] : [add(foot, across), sub(foot, across)];
+  const points =
+    2 * half <= TOLERANCE ? [foot] : [add(foot, across), sub(foot, across)];
   return points.filter((p) => onArc(a, p) && onArc(b, p));
 }
 

@@ -184,7 +184,7 @@ function badlyShared(file: BuildingFile, findings: Finding[]): string[] {
     const problems: string[] = [];
     let turn = 0;
     for (const [k, { sector }] of ends.entries()) {
-      const width = turnFrom(...sector);
+      const width = turnFrom(sector.from, sector.to);
       const name = bodies[reaches[k]?.body ?? -1]?.name ?? "";
       if (width === 0 && !named(name)) problems.push(`${name} at node ${node}`);
       turn += width;
@@ -244,7 +244,7 @@ function groundAt(file: BuildingFile): string[] {
     (Math.round((Math.atan2(y, x) * 180) / Math.PI) + 360) % 360;
   return (slice?.ends ?? []).map(({ sector }, k) => {
     const name = bodies[slice?.reaches[k]?.body ?? -1]?.name.split(":")[0];
-    const [from, to] = sector.map(degrees);
+    const [from, to] = [degrees(sector.from), degrees(sector.to)];
     return from === to ? `${name} none` : `${name} ${from} to ${to}`;
   });
 }

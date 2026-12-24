@@ -11,8 +11,8 @@
  * centreline that coincide are one stretch.
  */
 
-import type { Arc, Edge } from "../model/edges.ts";
-import { bulgedArc, segment, stationAt } from "../model/edges.ts";
+import type { Edge } from "../model/edges.ts";
+import { partBetween, segment, stationAt } from "../model/edges.ts";
 import { distanceAlong } from "../model/region.ts";
 import { meetings } from "../model/shape.ts";
 import { coincide, TOLERANCE } from "../model/tolerance.ts";
@@ -52,7 +52,10 @@ export interface Piece {
 export interface GraphStretch {
   start: number;
   end: number;
-  /** The stretch's centreline, from its start node to its end node. */
+  /**
+   * The stretch's centreline, from its start node to its end node. An arc stays on its circle, and
+   * can end beside a node.
+   */
   edge: Edge;
   pieces: Piece[];
 }
@@ -165,10 +168,9 @@ function along(edge: Edge, p: Point): number {
 }
 
 /**
- * The part of an edge between distances `from` and `to`, running from `start` to `end`, which are
- * the nodes the cuts there were taken as. An arc keeps its centre and radius where both nodes lie
- * on its circle. Where a node was snapped off the circle, the arc is refitted through the two
- * nodes with the same sweep, so its ends lie on it and it turns through the same angle.
+ * The part of an edge between distances `from` and `to`, cut at the nodes `start` and `end`. A
+ * segment runs from one node to the other. An arc stays on its circle, concentric with a roof over
+ * it, so where a node was snapped off the circle, the arc ends beside the node.
  */
 export function partOf(
   edge: Edge,
@@ -178,36 +180,10 @@ export function partOf(
   end: Point,
 ): Edge {
   if (edge.shape === "segment") return segment(start, end);
-  const direction = Math.sign(edge.sweep);
-  const sweep = (direction * (to - from)) / edge.radius;
-  const offCircle = (p: Point) =>
-    Math.abs(distance(p, edge.centre) - edge.radius) > 1e-9;
-  if (
-    (offCircle(start) || offCircle(end)) &&
-    Math.abs(sweep) < 2 * Math.PI - 1e-9 &&
-    distance(start, end) > 0
-  ) {
-    const half = distance(start, end) / 2;
-    return bulgedArc(
-      start,
-      end,
-      Math.sign(sweep) * half * Math.tan(Math.abs(sweep) / 4),
-    );
-  }
-  const arc: Arc = {
-    shape: "arc",
-    start,
-    end,
-    centre: edge.centre,
-    radius: edge.radius,
-    startAngle: Math.atan2(
-      start[1] - edge.centre[1],
-      start[0] - edge.centre[0],
-    ),
-    sweep,
-    length: edge.radius * Math.abs(sweep),
-  };
-  return arc;
+  const part = partBetween(edge, from, to);
+  const at = (on: Point, node: Point) =>
+    distance(on, node) > 1e-9 ? on : node;
+  return { ...part, start: at(part.start, start), end: at(part.end, end) };
 }
 
 /** The order owners are taken in: by identifier, then by edge number. */
