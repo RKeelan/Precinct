@@ -1,15 +1,19 @@
 /** Checks random ranges, in the full model and in both exterior drawings. */
 
-import { checkBuilding } from "../check.ts";
+import { describe, test } from "bun:test";
 import type { Vec3 } from "../look.ts";
 import plain from "../looks/plain/index.ts";
 import { cross, sub } from "../mesh/vec3.ts";
 import type { BuildingModel } from "../model/types.ts";
-import { build } from "./build.ts";
+import { buildLayout } from "./build.ts";
 import { contextOf } from "./context.ts";
-import { buildExteriors } from "./exterior.ts";
-import { layOut } from "./index.ts";
 import { trianglesOf } from "./test-closure.ts";
+import {
+  exteriorSteps,
+  fullLayoutOf,
+  once,
+  testExteriorLayouts,
+} from "./test-exteriors.ts";
 import { floodLook, floodOf, levelVaultLook } from "./test-flood.ts";
 import {
   buriedFaces,
@@ -38,7 +42,7 @@ function floodedRooms(
   const angle = (flood.rotation * Math.PI) / 180;
   const [c, s] = [Math.cos(angle), Math.sin(angle)];
   const reached = floodOf(
-    build(model, look, "full"),
+    buildLayout(fullLayoutOf(model), look),
     flood,
     contextOf(model, "full"),
   );
@@ -85,7 +89,7 @@ export function misjudged(range: Range, model = modelOf(range.file)): string[] {
 
 /** The faces of masses with the open space of an arcade's bay behind them. */
 export function hollowMasses(model: BuildingModel): string[] {
-  const shell = layOut(model, "full");
+  const shell = fullLayoutOf(model);
   const inHole = openHoles(contextOf(model, "full"), [], shell.placements, 0);
   return trianglesOf(shell.buffers, shell.pieces).flatMap(
     ({ corners: [a, b, c], piece }) => {
@@ -103,31 +107,56 @@ export function hollowMasses(model: BuildingModel): string[] {
   );
 }
 
-/** Checks both drawings of a random range, and returns false if the range is not a valid building. */
-export function checkRange(range: Range): boolean {
+/**
+ * Tests a random range: which of its rooms are open, its full model, and both drawings. The tests
+ * share what they check, so that none takes long.
+ */
+export function testRange(label: string, range: Range): void {
   const { file, view } = range;
-  if (checkBuilding(JSON.stringify(file)).length > 0) return false;
-  const model = modelOf(file);
-  const pair = buildExteriors(model, plain);
-  const full = build(model, plain, "full");
-  const problems = [
-    ...misjudged(range, model),
-    ...buriedFaces(full, model),
-    ...missingUndersides(full, model),
-    ...faultyMasses(full, model),
-    ...hollowMasses(model),
-    ...[pair.near, pair.mid].flatMap((drawing) => [
-      ...describeProblems(sightlineProblems(model, drawing, { rays: 40 })).map(
-        (line) => `${drawing.lod}: ${line}`,
-      ),
-      ...viewDifferences(full, drawing, view),
-      ...faultyMasses(drawing, model, true),
-    ]),
-    ...overlaps(pair).flat(),
-  ];
-  if (problems.length > 0)
-    throw new Error(
-      `${problems.slice(0, 20).join("\n")}\n${JSON.stringify(file)}`,
-    );
-  return true;
+  const model = once(() => modelOf(file));
+  const full = once(() => buildLayout(fullLayoutOf(model()), plain));
+  const exteriors = exteriorSteps(model);
+  const { pair } = exteriors;
+  const expectNone = (problems: string[]) => {
+    if (problems.length > 0)
+      throw new Error(
+        `${problems.slice(0, 20).join("\n")}\n${JSON.stringify(file)}`,
+      );
+  };
+
+  describe(label, () => {
+    test("is a valid building with its open rooms marked", () => {
+      expectNone(misjudged(range, model()));
+    });
+
+    test("has faces only where they show, and masonry behind each", () => {
+      expectNone([
+        ...buriedFaces(full(), model()),
+        ...missingUndersides(full(), model()),
+        ...faultyMasses(full(), model()),
+        ...hollowMasses(model()),
+      ]);
+    });
+
+    testExteriorLayouts(exteriors);
+
+    test("has sound masses and no overlaps in both drawings", () => {
+      expectNone([
+        ...faultyMasses(pair().near, model(), true),
+        ...faultyMasses(pair().mid, model(), true),
+        ...overlaps(pair()).flat(),
+      ]);
+    });
+
+    for (const level of ["near", "mid"] as const)
+      test(`looks right in the ${level} drawing`, () => {
+        const drawing = pair()[level];
+        expectNone([
+          ...describeProblems(
+            sightlineProblems(model(), drawing, { rays: 40 }),
+          ),
+          ...viewDifferences(full(), drawing, view),
+        ]);
+      });
+  });
 }

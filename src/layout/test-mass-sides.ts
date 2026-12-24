@@ -5,6 +5,7 @@ import plain from "../looks/plain/index.ts";
 import { checkMesh } from "../mesh/data.ts";
 import { build } from "./build.ts";
 import { buildExteriors } from "./exterior.ts";
+import { once } from "./test-exteriors.ts";
 import {
   faultyMasses,
   missingUndersides,
@@ -92,15 +93,6 @@ export function massed(
     ),
     roofs: { roof: { ...roof, outline, eaves: 3.6 } },
   });
-}
-
-/** Makes a value when it is first asked for, and keeps it. */
-function once<T>(make: () => T): () => T {
-  let made: { value: T } | undefined;
-  return () => {
-    made ??= { value: make() };
-    return made.value;
-  };
 }
 
 /** Tests the masses of a building in a full build and in both drawings. */

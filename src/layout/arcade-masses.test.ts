@@ -12,7 +12,7 @@ import { layOut } from "./index.ts";
 import { trianglesOf } from "./test-closure.ts";
 import { randomOf } from "./test-coverage.ts";
 import { buriedFaces, modelOf, overlaps } from "./test-outdoor.ts";
-import { checkRange, hollowMasses, misjudged } from "./test-range-checks.ts";
+import { hollowMasses, misjudged, testRange } from "./test-range-checks.ts";
 import { randomRange, range } from "./test-ranges.ts";
 import { describeProblems, sightlineProblems } from "./test-sightlines.ts";
 
@@ -252,9 +252,8 @@ describe("random masses in an arcade's bays", () => {
 describe("random ranges with masses in the bays of arcades", () => {
   // Among them are masses higher than the openings, masses that give way to a room beside the
   // arcade, and buildings turned on the plot.
-  test.each([11, 71, 151, 239])("range %i", (seed) => {
-    expect(checkRange(randomRange(seed, { inBays: true }))).toBe(true);
-  });
+  for (const seed of [11, 71, 151, 239])
+    testRange(`range ${seed}`, randomRange(seed, { inBays: true }));
 
   test("have their rooms marked as the flood finds them", () => {
     expect(misjudged(randomRange(1148))).toEqual([]);

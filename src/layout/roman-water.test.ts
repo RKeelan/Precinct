@@ -12,6 +12,7 @@ import { buildLayout } from "./build.ts";
 import { buildExteriors } from "./exterior.ts";
 import { layOut } from "./index.ts";
 import { trianglesOf } from "./test-closure.ts";
+import { exteriorSteps, once, testExteriorLayouts } from "./test-exteriors.ts";
 
 function buildingOf(file: unknown) {
   expect(checkBuilding(JSON.stringify(file))).toEqual([]);
@@ -54,8 +55,10 @@ const inside = [
   "cold-door",
 ];
 
+const theBaths = once(() => buildingOf(baths));
+
 test("the baths have their fittings and a pool below the floor at full detail", () => {
-  const { full } = fullModel(buildingOf(baths));
+  const { full } = fullModel(theBaths());
   const features = new Set(full.pieces.map((p) => p.feature));
   for (const name of inside) expect(features.has(name), name).toBe(true);
   const pool = trianglesOf(
@@ -74,8 +77,11 @@ test("the baths have their fittings and a pool below the floor at full detail", 
   ).toBe(true);
 });
 
+const exteriors = exteriorSteps(theBaths);
+testExteriorLayouts(exteriors);
+
 test("the baths retain the open colonnades and roof tank but hide the vaulted rooms", () => {
-  const { near, mid } = buildExteriors(buildingOf(baths), plain);
+  const { near, mid } = exteriors.pair();
   const outside = [
     "fountain",
     "cistern",

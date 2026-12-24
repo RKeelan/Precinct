@@ -1,16 +1,20 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type BuildingFile,
   build,
+  type model as m,
   parseBuilding,
   plainLook,
   resolve,
 } from "precinct";
 import { aloneFile, buildAlone, buildFile } from "./build.ts";
+import * as floorLabels from "./floor-labels.ts";
 
+// The function itself, which the tests that stand in for it still call.
+const { layoutWithLabels } = floorLabels;
 const examples = join(import.meta.dir, "..", "..", "..", "examples");
 const scratch = mkdtempSync(join(tmpdir(), "precinct-viewer-build-"));
 
@@ -47,14 +51,42 @@ describe("buildFile", () => {
     expect(outcome.findings).toEqual([]);
   });
 
-  test("builds the parish church alone and in its churchyard", async () => {
-    const outcome = await buildFile(
-      join(examples, "parish-church.building.json"),
-    );
-    if (!outcome.built) throw new Error(outcome.findings.join("\n"));
-    expect(outcome.glbs.has("")).toBe(true);
-    expect(outcome.glbs.has("church")).toBe(true);
-    expect(outcome.findings).toEqual([]);
+  describe("with the parish church", () => {
+    // Each of its two layouts takes a while, so each is made in a test of its own.
+    const layouts: [m.BuildingModel, ReturnType<typeof layoutWithLabels>][] =
+      [];
+
+    test.each([
+      ["in its churchyard", (file: BuildingFile) => file],
+      ["alone", (file: BuildingFile) => aloneFile(file, "church")],
+    ])("lays it out %s", async (_, change) => {
+      const file = change(await fileOf("parish-church.building.json"));
+      const model = resolve(file).building;
+      const made = layoutWithLabels(model);
+      expect(made.labels.length).toBeGreaterThan(0);
+      layouts.push([model, made]);
+    });
+
+    test("builds it alone and in its churchyard", async () => {
+      const layOut = spyOn(floorLabels, "layoutWithLabels").mockImplementation(
+        (model) => {
+          const made = layouts.find(([of]) => Bun.deepEquals(of, model));
+          return made === undefined ? layoutWithLabels(model) : made[1];
+        },
+      );
+      try {
+        const outcome = await buildFile(
+          join(examples, "parish-church.building.json"),
+        );
+        if (!outcome.built) throw new Error(outcome.findings.join("\n"));
+        expect(outcome.glbs.has("")).toBe(true);
+        expect(outcome.glbs.has("church")).toBe(true);
+        expect(outcome.findings).toEqual([]);
+        expect(layOut).toHaveBeenCalledTimes(2);
+      } finally {
+        layOut.mockRestore();
+      }
+    });
   });
 
   test("lists what the layout does not build yet", async () => {
