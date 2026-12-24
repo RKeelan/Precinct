@@ -703,6 +703,48 @@ describe("a mass against the open edge of a porch", () => {
   });
 });
 
+describe("an open room in a yard of the plot", () => {
+  /** A yard with a pool in it, round a range that has a passage or a loggia at a height. */
+  const inYard = (rise: number, floor?: number) => {
+    const { plot, ...rest } = range(
+      {},
+      floor === undefined ? {} : { levels: { ground: floor } },
+    );
+    const surface = floor === undefined ? undefined : "stone";
+    Object.assign(rest.buildings.range.spaces.passage, { surface });
+    return {
+      ...rest,
+      plot: {
+        ...plot,
+        levels: { ground: 0 },
+        spaces: {
+          yard: {
+            level: "ground",
+            ceiling: "none",
+            outline: { rect: [2, 4, 22, 14] },
+            areas: {
+              pool: {
+                outline: { rect: [2, 4, 22, 14] },
+                rise,
+                surface: "water",
+              },
+            },
+          },
+        },
+      },
+    };
+  };
+  test.each([
+    ["at the height of the yard", inYard(0)],
+    ["below the yard, above the pool in it", inYard(-0.6, -0.3)],
+    ["at the height of the pool", inYard(-0.3, -0.3)],
+  ])("%s, is not enclosed", (_, file) => {
+    const { enclosed } = contextOf(modelOf(file), "full");
+    expect(enclosed.has("passage")).toBe(false);
+    expect(enclosed.has("store")).toBe(true);
+  });
+});
+
 describe("a low wall between a store and an open porch", () => {
   const wall = { construction: "masonry", thickness: 0.4 };
   const { spaces, openings } = range().buildings.range;

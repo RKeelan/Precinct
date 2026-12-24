@@ -157,8 +157,14 @@ export function opennessOf(context: Context): Openness {
       if (!open || sky) continue;
       const from = foot(p);
       const [beneath] = here
-        .filter(({ space }) => floorAt(context, space, p) <= from + leastGap)
-        .sort((a, b) => b.space.floor - a.space.floor);
+        .map(({ space }) => ({ space, floor: floorAt(context, space, p) }))
+        .filter(({ floor }) => floor <= from + leastGap)
+        // A building's space stands over the plot's spaces around it.
+        .sort(
+          (a, b) =>
+            b.floor - a.floor ||
+            Number(a.space.ofPlot) - Number(b.space.ofPlot),
+        );
       if (beneath === undefined) continue;
       const { id, ceilingTop = Number.POSITIVE_INFINITY } = beneath.space;
       // A gap can lie over the roof, beneath masonry that overhangs it.
