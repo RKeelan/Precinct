@@ -116,13 +116,11 @@ export class Shell {
       normal[2] / length,
     ];
     const { mesh, runs } = this.group(owner);
-    const facingOf = ([a, b, c]: readonly [Vec3, Vec3, Vec3]) =>
-      dot(cross(sub(b, a), sub(c, a)), n);
     for (const triangle of triangles) {
       const [a, b, c] = triangle;
-      const facing = facingOf(triangle);
+      const facing = facingOf(a, b, c, n);
       if (!(Math.abs(facing) > 1e-12)) continue;
-      if (!(facing * facingOf([rounded(a), rounded(b), rounded(c)]) > 0))
+      if (!(facing * facingOf(rounded(a), rounded(b), rounded(c), n) > 0))
         continue;
       const last = runs.at(-1);
       if (
@@ -289,6 +287,10 @@ export class Shell {
   }
 }
 
+function facingOf(a: Vec3, b: Vec3, c: Vec3, normal: Vec3): number {
+  return dot(cross(sub(b, a), sub(c, a)), normal);
+}
+
 /** A point as a buffer holds it, in single precision. */
 function rounded([x, y, z]: Vec3): Vec3 {
   return [Math.fround(x), Math.fround(y), Math.fround(z)];
@@ -341,62 +343,100 @@ function divideEdges({ mesh, runs }: Group, points: Vec3[]): void {
       run.start = indices.length;
       next++;
     }
-    const corners = original.slice(i, i + 3);
-    const triangles = [corners];
-    for (const [j, a] of corners.entries()) {
-      const b = corners[(j + 1) % 3] as number;
-      const start = pointOf(mesh, a);
-      const end = pointOf(mesh, b);
-      const direction = sub(end, start);
-      const length = Math.hypot(...direction);
-      const stations = nearby
-        .filter(boundsOf([start, end]))
-        .flatMap((point) => {
-          const offset = sub(point, start);
-          const at = dot(offset, direction) / length;
-          return at > seamTolerance &&
-            at < length - seamTolerance &&
-            Math.hypot(...cross(direction, offset)) < seamTolerance * length
-            ? [at]
-            : [];
-        })
-        .sort((x, y) => x - y);
-      let from = a;
-      let last = 0;
-      for (const at of stations) {
-        if (at - last <= seamTolerance) continue;
-        const vertex = mesh.positions.length / 3;
-        const t = at / length;
-        for (const [values, width] of [
-          [mesh.positions, 3],
-          [mesh.normals, 3],
-          [mesh.uvs, 2],
-          [mesh.colours, 3],
-        ] as const)
-          for (let k = 0; k < width; k++) {
-            const x = values[a * width + k] as number;
-            const y = values[b * width + k] as number;
-            values.push(x + (y - x) * t);
-          }
-        const index = triangles.findIndex(
-          (triangle) => triangle.includes(from) && triangle.includes(b),
-        );
-        const opposite = triangles[index]?.find(
-          (corner) => corner !== from && corner !== b,
-        ) as number;
-        triangles.splice(
-          index,
-          1,
-          [from, vertex, opposite],
-          [vertex, b, opposite],
-        );
-        from = vertex;
-        last = at;
-      }
+    const corners = original.slice(i, i + 3) as Triangle;
+    const start = mesh.positions.length / 3;
+    let triangles = divideTriangle(mesh, corners, nearby, false);
+    // A split on another edge can divide a flat or reversed triangle into two valid ones.
+    // If the final triangles still have a bad face, retry and check each split as we go.
+    if (triangles.length > 1 && !triangles.every((t) => facesOut(mesh, t))) {
+      truncateVertices(mesh, start);
+      triangles = divideTriangle(mesh, corners, nearby, true);
     }
     for (const triangle of triangles) indices.push(...triangle);
   }
   mesh.indices = indices;
+}
+
+type Triangle = [number, number, number];
+
+/** Whether the triangle faces its normal in the single precision of the buffer. */
+function facesOut(mesh: GrowableMesh, [a, b, c]: Triangle): boolean {
+  const normal = rounded(mesh.normals.slice(3 * a, 3 * a + 3) as Vec3);
+  return (
+    facingOf(
+      rounded(pointOf(mesh, a)),
+      rounded(pointOf(mesh, b)),
+      rounded(pointOf(mesh, c)),
+      normal,
+    ) > 0
+  );
+}
+
+function truncateVertices(mesh: GrowableMesh, count: number): void {
+  mesh.positions.length = mesh.normals.length = mesh.colours.length = count * 3;
+  mesh.uvs.length = count * 2;
+}
+
+function divideTriangle(
+  mesh: GrowableMesh,
+  corners: Triangle,
+  nearby: Vec3[],
+  checkEachSplit: boolean,
+): Triangle[] {
+  const triangles = [corners];
+  for (const [j, a] of corners.entries()) {
+    const b = corners[(j + 1) % 3] as number;
+    const start = pointOf(mesh, a);
+    const end = pointOf(mesh, b);
+    const direction = sub(end, start);
+    const length = Math.hypot(...direction);
+    const stations = nearby
+      .filter(boundsOf([start, end]))
+      .flatMap((point) => {
+        const offset = sub(point, start);
+        const at = dot(offset, direction) / length;
+        return at > seamTolerance &&
+          at < length - seamTolerance &&
+          Math.hypot(...cross(direction, offset)) < seamTolerance * length
+          ? [at]
+          : [];
+      })
+      .sort((x, y) => x - y);
+    let from = a;
+    let last = 0;
+    for (const at of stations) {
+      if (at - last <= seamTolerance) continue;
+      const vertex = mesh.positions.length / 3;
+      const t = at / length;
+      for (const [values, width] of [
+        [mesh.positions, 3],
+        [mesh.normals, 3],
+        [mesh.uvs, 2],
+        [mesh.colours, 3],
+      ] as const)
+        for (let k = 0; k < width; k++) {
+          const x = values[a * width + k] as number;
+          const y = values[b * width + k] as number;
+          values.push(x + (y - x) * t);
+        }
+      const index = triangles.findIndex(
+        (triangle) => triangle.includes(from) && triangle.includes(b),
+      );
+      const opposite = triangles[index]?.find(
+        (corner) => corner !== from && corner !== b,
+      ) as number;
+      const left: Triangle = [from, vertex, opposite];
+      const right: Triangle = [vertex, b, opposite];
+      if (checkEachSplit && (!facesOut(mesh, left) || !facesOut(mesh, right))) {
+        truncateVertices(mesh, vertex);
+        continue;
+      }
+      triangles.splice(index, 1, left, right);
+      from = vertex;
+      last = at;
+    }
+  }
+  return triangles;
 }
 
 function compare(a: Owner, b: Owner): number {
