@@ -118,7 +118,10 @@ export function checkSpaceOverlaps(layout: Layout): void {
 export function checkInteriorsClear(layout: Layout): void {
   for (const space of layout.plan.spaces) {
     if (space.space.inWall) continue;
-    const slices = layout.interiors.get(space.id)?.slices ?? [];
+    const slices = (layout.interiors.get(space.id)?.slices ?? []).map((s) => ({
+      ...s,
+      section: boxOf(s.outline),
+    }));
     const hit = new Set<string>();
     const meets = (
       name: string,
@@ -129,14 +132,13 @@ export function checkInteriorsClear(layout: Layout): void {
     ) =>
       !hit.has(name) &&
       slices.some((s) => {
-        const section = boxOf(s.outline);
         const low = Math.max(s.base, base);
         return (
           shared(s.base, topOf(s), base, top) > TOLERANCE &&
-          boxesMeet(section, box) &&
+          boxesMeet(s.section, box) &&
           overlap(s.outline, outline) &&
           (space.space.ceiling !== "roof" ||
-            roofMayReach(layout, outline, box, section, low + TOLERANCE))
+            roofMayReach(layout, outline, box, s.section, low + TOLERANCE))
         );
       });
     for (const [index, body] of layout.bodies.entries()) {

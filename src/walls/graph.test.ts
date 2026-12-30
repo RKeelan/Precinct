@@ -26,6 +26,28 @@ describe("Nodes", () => {
       expect(points).toEqual([[order[0] as number, 0]]);
     }
   });
+
+  test("a point added again is held once, and changes neither its node nor the node's span", () => {
+    const places: Point[] = [
+      [0.0008, 0],
+      [0, 0],
+      [5, 5],
+      [0.0016, 0],
+    ];
+    const nodes = new Nodes();
+    const indices = [1, 2, 3].map(() => places.map((p) => nodes.add([...p])));
+    expect(indices).toEqual(indices.map(() => [0, 1, 2, 3]));
+    // Zero and negative zero are one position.
+    expect(nodes.add([-0, 0])).toBe(1);
+    expect(nodes.resolve()).toEqual({
+      points: [
+        [0.0008, 0],
+        [5, 5],
+      ],
+      nodeOf: [0, 0, 1, 0],
+      spans: [0.0016, 0],
+    });
+  });
 });
 
 describe("buildGraph", () => {

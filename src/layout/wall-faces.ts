@@ -31,6 +31,7 @@ import {
   scale,
   sub,
 } from "../model/vector.ts";
+import { boxesMeet } from "../walls/box.ts";
 import type { Stretch } from "../walls/types.ts";
 import { constructionAt } from "../walls/construction.ts";
 import { heightAt } from "../walls/profiles.ts";
@@ -63,6 +64,12 @@ import {
 import type { Owner } from "./shell.ts";
 
 export const MAX_PROJECTION = 0.06;
+
+/**
+ * How far apart two faces' ranges of heights are before they count as apart, in metres. More than
+ * any margin that `reserveWallFaces` allows between faces.
+ */
+const APART = 0.01;
 
 interface RunMeasure {
   run: WallRun;
@@ -982,6 +989,7 @@ function stacked(context: Context, a: WallFace, b: WallFace): boolean {
         u.floor !== v.floor &&
         !u.ofPlot &&
         !v.ofPlot &&
+        boxesMeet(u.box, v.box) &&
         overlap(u.outline, v.outline)
       );
     }),
@@ -1119,6 +1127,7 @@ export function reserveWallFaces(
     }
     return triangles;
   });
+  const heights = faces.map((f) => Math.max(...f.outline.map((p) => p[1])));
   for (const face of faces) {
     const { origin, rotation } = face.frame;
     const axis: Point = [
@@ -1262,18 +1271,20 @@ export function reserveWallFaces(
     }
     // Sweep adjacent faces outwards. The overlap of the two envelopes is kept flat;
     // the small margin keeps the returns of the relief clear of one another as well.
-    for (const other of faces) {
+    for (const [i, other] of faces.entries()) {
       if (face === other) continue;
+      const [a, b, z] = local(other.frame.origin);
+      const h = heights[i] as number;
+      // A face wholly above or below this one can't meet it.
+      if (z > height + APART || z + h < -APART) continue;
       const angle = (other.frame.rotation * Math.PI) / 180;
       const c = Math.cos(angle),
         s = Math.sin(angle);
-      const [a, b, z] = local(other.frame.origin);
       const dx = dot([c, s], axis),
         dy = dot([c, s], out);
       const nx = dot([s, -c], axis),
         ny = dot([s, -c], out);
       const w = Math.max(...other.outline.map((p) => p[0]));
-      const h = Math.max(...other.outline.map((p) => p[1]));
       if (face.face === other.face && face.run.id === other.run.id) {
         for (const boundary of face.boundaries) {
           if (boundary.kind !== "end") continue;
@@ -1298,10 +1309,13 @@ export function reserveWallFaces(
           a < width &&
           a + w > 0 &&
           z <= height + SNAP &&
-          z + h >= -SNAP &&
-          stacked(context, face, other)
+          z + h >= -SNAP
         ) {
-          for (const boundary of horizontalOffsets(face, other, a, z, b)) {
+          const offsets = horizontalOffsets(face, other, a, z, b);
+          // Comparing storeys takes longer, and few faces have any offsets.
+          const steps =
+            offsets.length > 0 && stacked(context, face, other) ? offsets : [];
+          for (const boundary of steps) {
             face.boundaries.push(boundary);
             // At the recessed face, the return would otherwise coincide with the ledge.
             if (b > 0) {
