@@ -30,6 +30,7 @@ import { deriveWalls } from "../walls/derive.ts";
 import {
   compareMasses,
   cutsMass,
+  hasFloor,
   type Plan,
   type PlanMass,
   type PlanSpace,
@@ -1115,12 +1116,6 @@ export function roomBeneath(
   if (clearedSolidAt(context, p).some(([a, b]) => a <= z && z <= b)) return;
   const below = beyondVertical(context, p, underside, -1);
   return below.is === "space" ? below : undefined;
-}
-
-/** Whether a space has a floor of its own, rather than the plot's floor running on under it. */
-export function hasFloor(space: PlanSpace): boolean {
-  if (space.ofPlot) return true;
-  return !(Math.abs(space.floor) <= 1e-6 && space.space.surface === undefined);
 }
 
 /** Whether something between two heights takes the place of the surface of the ground. */

@@ -803,9 +803,17 @@ describe("the walls a subject may hide", () => {
             "cellar-stair": {
               ...building?.stairs?.["cellar-stair"],
               path: [
-                [4.4, 5.2],
-                [4.4, 8.2],
+                [4.4, 5.3],
+                [4.4, 7.3],
               ],
+            },
+          },
+          shafts: {
+            ...building?.shafts,
+            "cellar-well": {
+              outline: { rect: [3.95, 5.3, 0.9, 2] },
+              from: "basement",
+              to: "ground",
             },
           },
         } as NonNullable<BuildingFile["buildings"]>[string],

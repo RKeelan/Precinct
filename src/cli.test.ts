@@ -364,6 +364,11 @@ describe("precinct validate", () => {
       exits: [270, 90],
       serves: ["ground", "first"],
     };
+    house.buildings.house.shafts["newel-well"] = {
+      outline: { circle: [1.5, 6.5, 0.7] },
+      from: "ground",
+      to: "first",
+    };
     const file = scratchFile("shallow.building.json", JSON.stringify(house));
     const { stdout, code } = await run("validate", file);
     expect(stdout).toContain("/buildings/house/stairs/newel/exits: warning: ");

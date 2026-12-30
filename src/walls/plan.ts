@@ -60,6 +60,20 @@ export function cutsMass(space: PlanSpace, mass: PlanMass): boolean {
   return !space.ofPlot && mass.mode === "subtractive";
 }
 
+/** Whether a space has a floor of its own, rather than the plot's floor running on under it. */
+export function hasFloor(space: PlanSpace): boolean {
+  if (space.ofPlot) return true;
+  return !(Math.abs(space.floor) <= 1e-6 && space.space.surface === undefined);
+}
+
+/** Whether a shaft cuts a floor by its height: above the shaft's foot and no higher than its head. */
+export function shaftCuts(
+  { from, to }: { from: number; to: number },
+  z: number,
+): boolean {
+  return z > from + 1e-6 && z <= to + 1e-6;
+}
+
 export interface PlanWall {
   id: Id;
   wall: FreeWall;

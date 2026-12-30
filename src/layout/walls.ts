@@ -66,7 +66,6 @@ import {
   buildingFor,
   beyondVertical,
   type Context,
-  hasFloor,
   heightBeside,
   heightsOfChange,
   massAt,
@@ -109,7 +108,12 @@ import { unsupportedUnderside } from "../walls/slabs.ts";
 import { arcadeName } from "../bodies/arcades.ts";
 import { sliceAt, topOf } from "../bodies/layout.ts";
 import { topAt } from "../bodies/interiors.ts";
-import { cutsMass, type PlanMass, type PlanSpace } from "../walls/plan.ts";
+import {
+  cutsMass,
+  hasFloor,
+  type PlanMass,
+  type PlanSpace,
+} from "../walls/plan.ts";
 import { boxesMeet } from "../walls/box.ts";
 import { planeHeight } from "../walls/roofs.ts";
 import { cavityRoofLimits, cavityRoofRings } from "./cavity-geometry.ts";
