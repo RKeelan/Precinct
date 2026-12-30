@@ -76,10 +76,19 @@ export class Nodes {
   private readonly parent: number[] = [];
   /** The points added, by the cell of a grid of the tolerance's size that each lies in. */
   private readonly cells = new Map<string, number[]>();
+  /** The index of each point added, by its exact position. */
+  private readonly indices = new Map<string, number>();
 
-  /** Adds a point, returning its index. */
+  /**
+   * Adds a point, returning its index. A point exactly where an earlier one lies takes that one's
+   * index, since the two are always one node.
+   */
   add(p: Point): number {
+    const position = `${p[0]}:${p[1]}`;
+    const known = this.indices.get(position);
+    if (known !== undefined) return known;
     const index = this.points.length;
+    this.indices.set(position, index);
     this.points.push(p);
     this.parent.push(index);
     const cx = Math.floor(p[0] / TOLERANCE);
