@@ -3,7 +3,7 @@
  * Outlines have no holes, so one outline lies within another exactly when its edges do.
  */
 
-import { type Arc, type Edge, stationAt } from "./edges.ts";
+import { type Arc, type Edge, type Station, stationAt } from "./edges.ts";
 import { meetings } from "./shape.ts";
 import { TOLERANCE } from "./tolerance.ts";
 import { cross, distance, dot, type Point, sub } from "./vector.ts";
@@ -132,7 +132,9 @@ function placePieces(
   edges: readonly Edge[],
   other: readonly Edge[],
 ): Set<Placing> {
-  return new Set(pieceMiddles(edges, other).map((p) => placePoint(p, other)));
+  return new Set(
+    pieceStations(edges, other).map(({ point }) => placePoint(point, other)),
+  );
 }
 
 /** Whether some length of an edge lies within an outline or along its edges. */
@@ -142,11 +144,11 @@ export function runsThrough(edge: Edge, outline: readonly Edge[]): boolean {
 }
 
 /** The middle of each piece of the edges, the edges being cut wherever they meet `cutters`. */
-function pieceMiddles(
+export function pieceStations(
   edges: readonly Edge[],
   cutters: readonly Edge[],
-): Point[] {
-  const middles: Point[] = [];
+): Station[] {
+  const middles: Station[] = [];
   for (const edge of edges) {
     const cuts = [0, edge.length];
     for (const against of cutters) {
@@ -158,7 +160,7 @@ function pieceMiddles(
       const from = cuts[i - 1] ?? 0;
       const to = cuts[i] ?? 0;
       if (to - from <= TOLERANCE) continue;
-      middles.push(stationAt(edge, (from + to) / 2).point);
+      middles.push(stationAt(edge, (from + to) / 2));
     }
   }
   return middles;
@@ -179,12 +181,19 @@ export function withinUnion(
 ): boolean {
   const covered = (p: Point, among: readonly (readonly Edge[])[]) =>
     among.some((r) => placePoint(p, r) !== "outside");
-  if (!pieceMiddles(a, regions.flat()).every((p) => covered(p, regions))) {
+  if (
+    !pieceStations(a, regions.flat()).every(({ point }) =>
+      covered(point, regions),
+    )
+  ) {
     return false;
   }
   for (const [k, region] of regions.entries()) {
     const others = regions.filter((_, j) => j !== k);
-    for (const p of pieceMiddles(region, [...a, ...others.flat()])) {
+    for (const { point: p } of pieceStations(region, [
+      ...a,
+      ...others.flat(),
+    ])) {
       if (placePoint(p, a) === "inside" && !covered(p, others)) return false;
     }
   }

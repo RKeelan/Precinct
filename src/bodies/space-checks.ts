@@ -209,7 +209,7 @@ function roofMayReach(
  * Whether a stretch is a centreline of the plot's alone: the path of a free-standing wall of the
  * plot, or an edge of the plot's spaces alone.
  */
-function ofPlot(layout: Layout, stretch: number): boolean {
+export function ofPlot(layout: Layout, stretch: number): boolean {
   const s = layout.walls.stretches[stretch];
   if (s === undefined) return false;
   if (s.freeWall !== undefined) {

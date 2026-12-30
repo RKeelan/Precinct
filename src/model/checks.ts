@@ -20,16 +20,15 @@
  * with no span, an opening off its wall, two openings whose cuts meet, an opening that overlaps an
  * attached support, an inset or recess depth against a thickness the edge entry does not state,
  * an entrance whose inward or outward side is wrong, a precinct with no entrance, a course above
- * the top or below the base of its wall, and a support or fixture whose footprint lies outside
- * the space that contains it.
+ * the top or below the base of its wall, a support or fixture whose footprint lies outside
+ * the space that contains it, a stair that does not arrive at each height it serves, and a floor
+ * that is not open over the whole footprint of a stair that rises through it.
  *
  * These rules of building.md's Consistency section are not checked:
  *
  * - a space over an oculus;
  * - a dormer beyond its slope;
- * - a shaft that passes through a vault;
- * - a stair that does not arrive at each height it serves, and a floor that is not open over
- *   the whole footprint of a stair that rises through it.
+ * - a shaft that passes through a vault.
  */
 
 import type * as File from "../format/building.ts";

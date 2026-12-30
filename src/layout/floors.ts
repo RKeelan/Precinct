@@ -28,7 +28,12 @@ import {
   sub,
 } from "../model/vector.ts";
 import { boxesMeet } from "../walls/box.ts";
-import { cutsMass, type PlanSpace } from "../walls/plan.ts";
+import {
+  cutsMass,
+  hasFloor,
+  type PlanSpace,
+  shaftCuts,
+} from "../walls/plan.ts";
 import { unsupportedUnderside } from "../walls/slabs.ts";
 import { covers, type Plane, planeHeight } from "../walls/roofs.ts";
 import {
@@ -55,7 +60,6 @@ import {
   clearOfGround,
   displacingRings,
   floorAt,
-  hasFloor,
   holdsAt,
   roomBeneath,
   markOf,
@@ -99,9 +103,7 @@ export function planShafts(context: Context): PlanShaft[] {
 /** Whether a shaft cuts the floor of a space: its floor lies above the shaft's foot and no higher than its head. */
 export function cutsFloor(shaft: PlanShaft, space: PlanSpace): boolean {
   if (space.ofPlot) return false;
-  if (!(space.floor > shaft.from + 1e-6 && space.floor <= shaft.to + 1e-6)) {
-    return false;
-  }
+  if (!shaftCuts(shaft, space.floor)) return false;
   return (
     shaft.ring.some((p) => inRing(p, outlinePoints(space.outline, "full"))) ||
     overlap(space.outline, ringEdges(shaft.ring))

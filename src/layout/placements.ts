@@ -40,9 +40,7 @@ import {
   thicknessAt,
 } from "../bodies/spots.ts";
 import {
-  circleEdge,
   type Edge,
-  partBetween,
   pathEdges,
   segment,
   stationAt,
@@ -61,6 +59,7 @@ import { baseKind } from "../model/holders.ts";
 import { allHolders } from "../model/queries.ts";
 import { distanceAlong, distanceTo, within } from "../model/region.ts";
 import { sharedLength } from "../model/shape.ts";
+import { exitOf, flightEnd, HALF_EXIT } from "../model/stairs.ts";
 import { near, TOLERANCE } from "../model/tolerance.ts";
 import type {
   Ceiling,
@@ -2120,9 +2119,6 @@ function offsetPath(points: Point[], d: number, closed: boolean): Point[] {
   });
 }
 
-/** Half the angle of a newel's exit, in radians (building.md, Stairs). */
-const HALF_EXIT = Math.PI / 6;
-
 /**
  * Where stairs arrive at a height, in the plot's frame: the line across the end of each flight or
  * ladder, square to its path there, and the part of each newel's exit that its treads reach.
@@ -2145,23 +2141,16 @@ function stairEnds(context: Context, z: number): Edge[] {
  * beyond, so at each of those it arrives only over the half of the exit that has treads.
  */
 function stairEnd(stair: Stair, index: number): Edge[] {
-  if ("exits" in stair) {
-    const exit = stair.exits[index];
-    if (exit === undefined) return [];
-    const rim = circleEdge(stair.position, stair.diameter / 2);
-    const middle = (exit * Math.PI) / 180;
-    const below = index === 0 ? 0 : HALF_EXIT;
-    const above = index === stair.exits.length - 1 ? 0 : HALF_EXIT;
-    const startAngle = middle - (stair.clockwise ? above : below);
-    const length = (below + above) * rim.radius;
-    return [partBetween({ ...rim, startAngle }, 0, length)];
-  }
-  const { edges } = stair.centreline;
-  const edge = index === 0 ? edges[0] : edges[edges.length - 1];
-  if (edge === undefined) return [];
-  const { point, tangent } = stationAt(edge, index === 0 ? 0 : edge.length);
-  const across = scale(left(tangent), stair.width / 2);
-  return [segment(sub(point, across), add(point, across))];
+  const end =
+    "exits" in stair
+      ? exitOf(
+          stair,
+          index,
+          index === 0 ? 0 : HALF_EXIT,
+          index === stair.exits.length - 1 ? 0 : HALF_EXIT,
+        )
+      : flightEnd(stair, index);
+  return end === undefined ? [] : [end];
 }
 
 /**

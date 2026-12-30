@@ -18,7 +18,7 @@ import {
   sub,
 } from "../model/vector.ts";
 import { boxesMeet } from "../walls/box.ts";
-import type { PlanSpace } from "../walls/plan.ts";
+import { hasFloor, type PlanSpace } from "../walls/plan.ts";
 import {
   adjoiningCells,
   arrange,
@@ -40,7 +40,6 @@ import {
   clearedSolidAt,
   floorAt,
   floorOnGround,
-  hasFloor,
   heightsOfChange,
   holdsAt,
   markOf,

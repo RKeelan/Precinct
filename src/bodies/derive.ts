@@ -26,6 +26,7 @@ import { allHolders } from "../model/queries.ts";
 import { roofCuts } from "./roof-abutments.ts";
 import { checkInteriorsClear, checkSpaceOverlaps } from "./space-checks.ts";
 import { masonryAt } from "./spots.ts";
+import { checkStairs } from "./stair-checks.ts";
 import type { Bodies } from "./types.ts";
 import { checkBodyOverlaps, checkHeads, checkSpans } from "./wall-checks.ts";
 
@@ -85,6 +86,7 @@ export function deriveBodies(
     checkOpenings(layout, placed, all("support"));
     checkEntrances(layout, placed);
   }
+  if (all("opening", "area", "shaft")) checkStairs(layout, placed);
   if (all("course")) checkCourses(layout);
   if (all("opening", "support", "fixture")) checkFootprints(layout, placed);
   return {
