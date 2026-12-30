@@ -8,11 +8,73 @@ import {
   roofs,
   testMassesBeneath,
 } from "./test-mass-sides.ts";
-import { faultyMasses, modelOf } from "./test-outdoor.ts";
+import {
+  buriedFaces,
+  faultyMasses,
+  missingUndersides,
+  modelOf,
+} from "./test-outdoor.ts";
+import { overlappingFaces } from "./test-overlaps.ts";
 import { onPlot, range } from "./test-ranges.ts";
 
 // Building both drawings and following the sightlines can take several seconds on a busy machine.
 setDefaultTimeout(60_000);
+
+describe("a pier beneath masonry that closes a room at the roof", () => {
+  function checkPier(
+    roof: keyof typeof roofs,
+    x: number,
+    width: number,
+    bottom: number,
+    top: number,
+  ) {
+    const file = massed(roofs[roof], "roof", 6, 0);
+    file.buildings.range.masses = {
+      cap: {
+        outline: { rect: [2, 1, 2, 1] },
+        bottom: 0,
+        top: 6,
+        construction: "masonry",
+        mode: "subtractive",
+      },
+      pier: {
+        outline: { rect: [x, 1, width, 1] },
+        bottom,
+        top,
+        construction: "masonry",
+        mode: "additive",
+      },
+    };
+    const model = modelOf(file);
+    const full = build(model, plain, "full");
+    expect(missingUndersides(full, model)).toEqual([]);
+    expect(buriedFaces(full, model)).toEqual([]);
+    expect(
+      overlappingFaces(full).filter(({ parts }) =>
+        parts.every((part) => part.startsWith("mass/")),
+      ),
+    ).toEqual([]);
+  }
+
+  for (const [roof, width, top] of [
+    ["a flat roof", 1.5, 6],
+    ["a roof of one slope", 2, 4.6],
+    ["a cone", 0.6, 6],
+    ["a cone", 1.5, 6],
+  ] as const) {
+    test(`under ${roof}, with a pier ${width} m wide and ${top} m high`, () => {
+      checkPier(roof, 2, width, 0, top);
+    });
+  }
+
+  test("the foot of a pier that starts at the flat roof inside the cap is drawn once", () => {
+    checkPier("a flat roof", 2, 1, 3.6, 6);
+  });
+
+  test("the foot of a pier that starts at the flat roof beside the cap is drawn once", () => {
+    checkPier("a flat roof", 4.5, 1, 3.6, 6);
+  });
+});
 
 describe("masses that end partway along walls that rise to the roof are closed", () => {
   testMassesBeneath("a roof with gables", "a roof of one slope", "a flat roof");

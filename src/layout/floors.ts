@@ -64,6 +64,7 @@ import {
   roomBeneath,
   markOf,
   massAt,
+  massHolds,
   solidAt,
   slabBearing,
   slabSupportRings,
@@ -842,11 +843,11 @@ export function makeMassUndersides(context: Context, shell: Shell): void {
   };
   for (const space of plan.spaces) {
     if (space.space.ceiling !== "roof") continue;
-    const masses = plan.masses.filter(
-      (mass) => cutsMass(space, mass) && boxesMeet(mass.box, space.box),
-    );
-    if (masses.length === 0) continue;
+    const masses = plan.masses.filter((mass) => boxesMeet(mass.box, space.box));
+    if (!masses.some((mass) => cutsMass(space, mass))) continue;
     const roofs = plan.roofs.filter((roof) => boxesMeet(roof.box, space.box));
+    // An additive mass can hide part of the underside. Divide it at the mass's sides
+    // and where the roof crosses its top or bottom before sampling each part.
     const levels = [
       ...masses.flatMap(({ outline, bottom, top }) =>
         [bottom, top].map((z) => level(outline, z)),
@@ -869,14 +870,26 @@ export function makeMassUndersides(context: Context, shell: Shell): void {
         .flatMap(({ planes = [] }) => planes)
         .find((of) => Math.abs(planeHeight(of, p) - z) <= 1e-6);
       if (plane === undefined) continue;
-      const mass = massAt(context, p, heightBeside(context, p, z, 1));
-      const below = mass && roomBeneath(context, p, z);
+      const above = heightBeside(context, p, z, 1);
+      const mass = massAt(context, p, above);
+      if (!mass || !cutsMass(space, mass)) continue;
+      // writeLevel draws the foot of a mass that starts at the roof, even
+      // where another mass extends through it.
+      if (
+        masses.some(
+          (other) =>
+            Math.abs(other.bottom - z) <= 1e-6 &&
+            massHolds(context, other, p, above),
+        )
+      )
+        continue;
+      const below = roomBeneath(context, p, z);
       if (below?.space.id !== space.id) continue;
       writeFlat(
         shell,
         {
-          buffer: `construction:${mass?.construction}`,
-          feature: mass?.id as Id,
+          buffer: `construction:${mass.construction}`,
+          feature: mass.id,
           part: "mass",
           side: below.side,
         },
