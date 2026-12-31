@@ -22,7 +22,7 @@ import {
 } from "../bodies/spots.ts";
 import { stationAt } from "../model/edges.ts";
 import { add, dot, scale, sub } from "../model/vector.ts";
-import type { BuildingModel } from "../model/types.ts";
+import type { BuildingModel, Id } from "../model/types.ts";
 import {
   type Context,
   contextOf,
@@ -224,7 +224,15 @@ function makeLayout(
     placements.filter((p) => p.group === "arcade"),
     look === undefined || dressesWalls(look),
   );
-  makeFloors(context, shell, shafts, visitFloor, openAir?.lofts);
+  makeFloors(
+    context,
+    shell,
+    shafts,
+    visitFloor,
+    openAir
+      ? { spaces: openAir.lofts, part: "cap" }
+      : { spaces: ceilingsAtOpenings(context, cuts), part: "ceiling" },
+  );
   makeMassUndersides(context, shell);
   const ground = makeGround(context, shell, shafts, visitFloor);
   makeGroundSides(
@@ -248,6 +256,35 @@ function makeLayout(
     unbuilt: context.unbuilts,
     openAir,
   };
+}
+
+/** A hole across a flat ceiling exposes its upper face from the loft. */
+function ceilingsAtOpenings(
+  context: Context,
+  cuts: readonly HoleFrame[],
+): Set<Id> {
+  const { spaceById } = context.bodies.plan;
+  const ceilings = new Set<Id>();
+  for (const { placed, front, back } of cuts) {
+    for (const band of placed.stretch.bands) {
+      for (const side of ["left", "right"] as const) {
+        const id = band[side];
+        if (id === undefined || ceilings.has(id)) continue;
+        const space = spaceById.get(id);
+        if (space?.ceilingTop === undefined) continue;
+        const { ceiling } = space.space;
+        if (typeof ceiling !== "object" || ceiling.vault) continue;
+        const profile = side === placed.front ? front : back;
+        const z = space.ceilingTop - placed.sill;
+        if (
+          profile?.some(([, h]) => h < z - 1e-6) &&
+          profile.some(([, h]) => h > z + 1e-6)
+        )
+          ceilings.add(id);
+      }
+    }
+  }
+  return ceilings;
 }
 
 /** The openings through walls that nothing fills. */

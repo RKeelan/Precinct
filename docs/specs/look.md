@@ -604,7 +604,7 @@ A ceiling kind is made in its holder's frame.
 
 The bounds of a vault are the clear interior from `springing` to `top`. The builder makes the walls round that volume and the slab or mass over it. The kind makes the underside, which meets the walls and spans the whole clear interior, and a face over each edge in `open`, from the underside up to `top`. Together these close the volume above the underside.
 
-The builder makes a flat ceiling, and places a `flat` kind only when the file names a variant. The kind adds what hangs below the ceiling, within the bounds the building format gives a variant of `flat`.
+The builder makes a flat ceiling, and places a `flat` kind only when the file names a variant. The kind adds what hangs below the ceiling, within the bounds the building format gives a variant of `flat`. Where a wall opening crosses the ceiling on the room side, the full model includes the upper face of the ceiling, visible from the loft.
 
 ### Roofs
 
