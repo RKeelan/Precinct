@@ -14,15 +14,20 @@ import type {
   Vec3,
 } from "../../look.ts";
 import type { RoofBaseKind } from "../../format/building.ts";
-import { newell } from "../../mesh/vec3.ts";
+import { cross, dot, newell, sub } from "../../mesh/vec3.ts";
+import { type Box, boxesMeet } from "../../walls/box.ts";
 import {
   clearOfCuts,
   clearOfWalls,
   clipFace,
+  crossesCell,
   eavesOf,
   facetPlane,
+  outsideCell,
   overhangEdge,
   type Masonry,
+  type PlaneDistance,
+  planBox,
   ROOF_COVER_HEIGHT,
   roofMasonry,
   type WallCuts,
@@ -92,6 +97,7 @@ function cover(
   context: Context,
   cuts: WallCuts,
   flashingLift: number,
+  flashing: Sink,
   masonry: Masonry,
   penetrations: NonNullable<RoofPlacement["penetrations"]>,
 ): void {
@@ -114,7 +120,7 @@ function cover(
     };
   const outside = clipped(into(material(context.outside, name)));
   const soffit = clipped(into(material(context.outside, "timber")));
-  const lead = clipped(into(material(context.outside, "lead")));
+  const lead = clipped(flashing);
   const underside = (side: Side) =>
     plane(
       clipped(into(material(context[side], "timber"))),
@@ -225,6 +231,58 @@ function upstand(
         : [];
     lead([a, b, cap(b), ...bend, cap(a)], [x, y, 0]);
   });
+}
+
+/**
+ * Aprons from nearby joints can overlap, and two facets can both put an
+ * upstand on a ridge. Keep the flashing for the whole roof together.
+ * Subtract the lead already laid in the same plane, so a taller upstand
+ * still covers the part above its neighbour.
+ */
+function flashOnce(lead: Sink): Sink {
+  const laid: {
+    box: Box;
+    facing: Vec3;
+    offset: PlaneDistance;
+    planes: PlaneDistance[];
+  }[] = [];
+  return (points, facing) => {
+    // At the top of a short pier the bend and the cap can coincide to
+    // rounding error. A reversed edge there would cut away the upstand.
+    const face = points.filter(
+      (p, i) => Math.hypot(...sub(p, at(points, i - 1))) > tiny,
+    );
+    if (face.length < 3) return;
+    const normal = newell(face);
+    const area = Math.hypot(...normal);
+    if (area <= tiny * tiny) return;
+    const box = planBox(face);
+    const origin = face[0] as Vec3;
+    const offset = (p: Vec3) => dot(normal, sub(p, origin)) / area;
+    const planes: PlaneDistance[] = [];
+    for (const [i, a] of face.entries()) {
+      const inward = cross(normal, sub(at(face, i + 1), a));
+      const length = Math.hypot(...inward);
+      if (length > 0) planes.push((p) => dot(inward, sub(p, a)) / length);
+    }
+    let uncovered = [face];
+    for (const other of laid) {
+      if (
+        !boxesMeet(box, other.box) ||
+        dot(facing, other.facing) < 1 - tiny ||
+        !face.every((p) => Math.abs(other.offset(p)) < tiny)
+      )
+        continue;
+      uncovered = uncovered.flatMap((part) =>
+        crossesCell(part, other.planes, 1e-9)
+          ? outsideCell(part, other.planes)
+          : [part],
+      );
+      if (!uncovered.length) return;
+    }
+    laid.push({ box, facing, offset, planes });
+    for (const part of uncovered) lead(part, facing);
+  };
 }
 
 function flashPenetrations(
@@ -365,6 +423,7 @@ function covering(p: RoofPlacement, context: Context): void {
         "unsupported roof abutment: the wall has insufficient solid height for flashing",
       );
   }
+  const flashing = flashOnce(into(material(context.outside, "lead")));
   for (const facet of p.facets) {
     cover(
       facet,
@@ -374,6 +433,7 @@ function covering(p: RoofPlacement, context: Context): void {
       context,
       cuts,
       flashingLift,
+      flashing,
       masonry,
       penetrations,
     );
