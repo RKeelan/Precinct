@@ -249,6 +249,46 @@ function trianglesIn(drawing: Model, start: string): number {
     .reduce((sum, { count }) => sum + count / 3, 0);
 }
 
+test("the middle drawing keeps the bend in both rims of a gate's head and sill", () => {
+  // The gate straddles the bend at x = 2. Dividing each rim at the other
+  // rim's corners puts two vertices less than 0.01 mm apart on each side.
+  const { file } = curvedPlot(
+    [
+      [-20, 0],
+      [20, 0],
+      [20, 30],
+      [-20, 30],
+    ],
+    {
+      walls: {
+        precinct: {
+          path: [
+            [12, 14, 5],
+            [-8, 14],
+          ],
+          thickness: 0.5,
+          top: 2.4,
+        },
+      },
+      gate: { on: "precinct", at: 11.591 },
+    },
+  );
+  expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+  const [, { mid }] = drawn(file);
+  const lining = trianglesOf(
+    mid.buffers,
+    mid.pieces.filter((p) => p.feature === "gate" && p.part === "reveal"),
+  ).flatMap((t) => t.corners);
+  for (const y of [18.75, 19.25]) {
+    for (const z of [0, 1.8]) {
+      const distances = lining.map(([a, b, c]) =>
+        Math.hypot(a - 2, b - y, c - z),
+      );
+      expect(Math.min(...distances)).toBeLessThan(1e-5);
+    }
+  }
+});
+
 test("a gate in a wall around a circular plot fits the standard budget", () => {
   const shape = shapes["a circle with a short frontage"];
   if (!shape) throw new Error("Missing circular plot");

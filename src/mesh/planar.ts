@@ -11,6 +11,18 @@ export function vertex(data: ArrayLike<number>, index: number): Vec3 {
   ];
 }
 
+/** Whether a boundary vertex lies on the segment that would replace it. */
+function onSegment(a: Vec3, point: Vec3, b: Vec3): boolean {
+  const ab = sub(b, a);
+  const offset = sub(point, a);
+  const along = dot(offset, ab);
+  return (
+    along >= 0 &&
+    along <= dot(ab, ab) &&
+    Math.hypot(...cross(offset, ab)) <= 0.000005 * Math.hypot(...ab)
+  );
+}
+
 // Drop the dominant normal component. A common projection keeps adjacent triangles in register.
 export function planarIndices(mesh: MeshData, indices: number[]): number[] {
   if (indices.length <= 6) return indices;
@@ -65,16 +77,27 @@ export function planarIndices(mesh: MeshData, indices: number[]): number[] {
       at = to;
     } while (at !== start);
     // Collinear divisions come from the wall, its neighbours and the floor levels.
-    const corners = loop.filter((v, i) => {
-      const a = p(loop[(i + loop.length - 1) % loop.length] as number),
-        b = p(loop[(i + 1) % loop.length] as number);
-      const ab = sub(b, a);
-      return (
-        Math.hypot(...cross(sub(p(v), a), ab)) > 0.000005 * Math.hypot(...ab)
-      );
-    });
+    const n = loop.length;
+    const point = (i: number) => p(loop[(i + n) % n] as number);
+    const corners: number[] = [];
+    for (let i = 0; i < n; i++) {
+      if (!onSegment(point(i - 1), point(i), point(i + 1))) corners.push(i);
+    }
     if (corners.length < 3) return indices;
-    loops.push(corners);
+    // Two close vertices can each look collinear with their neighbours but
+    // together carry a bend. Check each run against its final edge.
+    let from = (corners.at(-1) as number) - n;
+    for (const to of corners) {
+      if (to - from > 2) {
+        const a = point(from),
+          b = point(to);
+        for (let i = from + 1; i < to; i++) {
+          if (!onSegment(a, point(i), b)) return indices;
+        }
+      }
+      from = to;
+    }
+    loops.push(corners.map((i) => loop[i] as number));
   }
   const positive = (normal[axis] as number) > 0;
   const outers = loops.filter((r) => ringArea(r.map(project)) > 0 === positive);
