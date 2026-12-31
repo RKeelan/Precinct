@@ -1501,8 +1501,18 @@ function roofPlacements(
     })),
   );
   if (penetrations.length) placement.penetrations = penetrations;
-  const wallBodies = solids(
-    context.bodies.pieces.flatMap((pieces) =>
+  // Junctions follow the order of the incident walls in the file. Clip in
+  // geometric order so that reordering the rooms preserves the roof mesh.
+  const junctions = context.bodies.fills.toSorted(
+    (a, b) =>
+      a.box.min[0] - b.box.min[0] ||
+      a.box.min[1] - b.box.min[1] ||
+      a.box.max[0] - b.box.max[0] ||
+      a.box.max[1] - b.box.max[1] ||
+      a.base - b.base,
+  );
+  const wallBodies = solids([
+    ...context.bodies.pieces.flatMap((pieces) =>
       pieces.map((piece) =>
         roofWallBody(
           piece,
@@ -1512,7 +1522,12 @@ function roofPlacements(
         ),
       ),
     ),
-  );
+    ...junctions.flatMap(({ outline, base, top }) =>
+      top === undefined
+        ? []
+        : [{ outline: outlinePoints(outline, context.lod), bottom: base, top }],
+    ),
+  ]);
   if (wallBodies.length) placement.wallBodies = wallBodies;
   if (cuts.length > 0)
     placement.abutments = cuts.map(

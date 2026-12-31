@@ -656,14 +656,7 @@ function classifyRegion(
   const cut = massCutAt(context, p, z, undefined, heightPoint);
   const contains =
     from !== undefined || plan.masses.length > 0 ? insideAt : holdsAt;
-  for (const range of masonryAtPoint(
-    context,
-    p,
-    contains,
-    cut,
-    z,
-    heightPoint,
-  )) {
+  for (const range of solidAtPoint(context, p, heightPoint, contains, cut, z)) {
     if (range[0] < z - 1e-6 && z < range[1] - 1e-6) return { is: "hidden" };
   }
   /** What lies at the point in a space that holds it, if anything. */
@@ -957,16 +950,16 @@ function onRing(ring: Ring, p: Point): boolean {
 }
 
 /**
- * The heights through which masonry stands at a point, as the shell facets it: the bodies of walls
- * and masses, without the fills of junctions.
+ * The heights through which masonry stands at a point, as the shell facets it. A passage cut
+ * through a wall also cuts the fill between that wall and the next.
  */
-function masonryAtPoint(
+function solidAtPoint(
   context: Context,
   p: Point,
-  contains: typeof holdsAt,
+  heightPoint = p,
+  contains = holdsAt,
   cut?: PlanSpace,
   z?: number,
-  heightPoint = p,
 ): [number, number][] {
   const ranges: [number, number][] = [];
   for (const pieces of cut?.space.inWall ? [] : context.bodies.pieces) {
@@ -992,6 +985,12 @@ function masonryAtPoint(
       (z === undefined || !massCutAt(context, p, z, mass, heightPoint))
     ) {
       ranges.push(...outsideBays(context, p, [mass.bottom, mass.top], mass));
+    }
+  }
+  for (const fill of cut?.space.inWall ? [] : context.bodies.fills) {
+    if (contains(context, fill.outline, p)) {
+      const top = fill.top ?? Number.POSITIVE_INFINITY;
+      ranges.push(...outsideBays(context, p, [fill.base, top]));
     }
   }
   return ranges;
@@ -1029,29 +1028,6 @@ function outsideBays(
 /** The heights through which masonry stands at a point: the bodies of walls, junction fills and masses. */
 export function solidAt(context: Context, p: Point): [number, number][] {
   return solidAtPoint(context, p);
-}
-
-function solidAtPoint(
-  context: Context,
-  p: Point,
-  heightPoint = p,
-  contains = holdsAt,
-): [number, number][] {
-  const ranges = masonryAtPoint(
-    context,
-    p,
-    contains,
-    undefined,
-    undefined,
-    heightPoint,
-  );
-  for (const fill of context.bodies.fills) {
-    if (contains(context, fill.outline, p)) {
-      const top = fill.top ?? Number.POSITIVE_INFINITY;
-      ranges.push(...outsideBays(context, p, [fill.base, top]));
-    }
-  }
-  return ranges;
 }
 
 /** The heights at which spaces keep clear of a mass that gives way to them. */

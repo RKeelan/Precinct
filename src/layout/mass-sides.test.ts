@@ -4,7 +4,7 @@ import { cross, sub } from "../mesh/vec3.ts";
 import { build, buildLayout } from "./build.ts";
 import { buildExteriors } from "./exterior.ts";
 import { layOut } from "./index.ts";
-import { openEdges, trianglesOf } from "./test-closure.ts";
+import { openEdges, shellGaps, trianglesOf } from "./test-closure.ts";
 import {
   massed,
   type Rect,
@@ -87,6 +87,10 @@ describe("a pier beneath masonry that closes a room at the roof", () => {
 
   test("the aprons meet across a narrow gap between a pier and a cap", () => {
     checkPier("a flat roof", 4.1, 1, 0, 3.74);
+  });
+
+  test("the cap's upstand does not duplicate the face of a pier 5 mm wider", () => {
+    checkPier("a flat roof", 2, 2.005, 0, 6);
   });
 
   test("a bend along a ridge has a single upstand", () => {
@@ -186,6 +190,48 @@ describe("a narrow strip of masonry at the roof", () => {
       });
     }
   }
+});
+
+describe("a lower roof and its masonry against a wall corner", () => {
+  const { store } = range().buildings.range.spaces;
+  const model = modelOf(
+    onPlot({
+      ...range().buildings.range,
+      spaces: { store },
+      openings: {},
+      masses: {
+        block: {
+          outline: { rect: [-3, 0, 3, 6.2] },
+          bottom: 0,
+          top: 2.5,
+          construction: "masonry",
+        },
+      },
+      roofs: {
+        low: { kind: "flat", over: "block", eaves: 2.5 },
+        high: { kind: "flat", over: "store", eaves: 3.5 },
+      },
+    }),
+  );
+  const full = build(model, plain, "full");
+
+  test("the top of the mass stops at the corner", () => {
+    expect(shellGaps(full, 1e-4, ({ part }) => part === "mass")).toEqual([]);
+  });
+
+  test("the covering clears the corner and covers the exposed masonry", () => {
+    expect(overlappingFaces(full)).toEqual([]);
+    let area = 0;
+    for (const {
+      piece,
+      corners: [a, b, c],
+    } of trianglesOf(full.buffers, full.pieces)) {
+      if (piece.feature === "low")
+        area += Math.max(0, cross(sub(b, a), sub(c, a))[2]) / 2;
+    }
+    // The 0.4 m wall covers 0.2 m of the block, right to the end of the return.
+    expect(area).toBeCloseTo(2.8 * 6.2, 4);
+  });
 });
 
 describe("a mass across the end of a partition at the eaves", () => {
