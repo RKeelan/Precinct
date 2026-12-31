@@ -726,7 +726,11 @@ export function revealTriangles(
 }
 
 /** Whether a hole has one size from face to face. */
-function isEven({ front, filling, back = filling }: HoleShape): boolean {
+export function hasUniformProfile({
+  front,
+  filling,
+  back = filling,
+}: HoleShape): boolean {
   return [front, back].every((profile) =>
     profile.every(
       ([x, z], i) => x === filling[i]?.[0] && z === filling[i]?.[1],
@@ -774,7 +778,7 @@ export function liningTriangles(
   const crosses =
     back !== undefined &&
     frame.through &&
-    isEven(frame) &&
+    hasUniformProfile(frame) &&
     (Math.max(...depthsOf(front, frame.front)) > inset ||
       Math.min(...depthsOf(back, frame.front)) < inset);
   if (crosses) for (const mouth of [front, back]) divide(mouth, [a, b], inset);
