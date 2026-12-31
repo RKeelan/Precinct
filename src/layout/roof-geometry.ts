@@ -221,18 +221,27 @@ export function clearOfMasonry(face: Vec3[], masonry: Masonry): Vec3[][] {
       clear.push(polygon);
       continue;
     }
-    const outside: Vec3[][] = [];
-    let inside = polygon;
-    for (const signed of masonry.cells[at] as PlaneDistance[]) {
-      if (inside.some((p) => signed(p) < -1e-9))
-        outside.push(clipFace(inside, (p) => -signed(p)));
-      inside = clipFace(inside, signed);
-      if (inside.length < 3) break;
-    }
+    const outside = outsideCell(polygon, masonry.cells[at] as PlaneDistance[]);
     for (const rest of outside.reverse())
       if (rest.length >= 3) parts.push({ polygon: rest, from: at + 1 });
   }
   return clear;
+}
+
+/** Splits a convex face at the inward planes of a cell and keeps the parts outside. */
+export function outsideCell(
+  polygon: Vec3[],
+  planes: PlaneDistance[],
+): Vec3[][] {
+  const outside: Vec3[][] = [];
+  let inside = polygon;
+  for (const signed of planes) {
+    if (inside.some((p) => signed(p) < -1e-9))
+      outside.push(clipFace(inside, (p) => -signed(p)));
+    inside = clipFace(inside, signed);
+    if (inside.length < 3) break;
+  }
+  return outside;
 }
 
 /** Whether a triangle has positive area inside any of a few masonry cells. */
@@ -245,7 +254,7 @@ export function crossesMasonry(
 }
 
 /** Whether a face has positive area inside a masonry cell. */
-function crossesCell(
+export function crossesCell(
   triangle: Vec3[],
   planes: PlaneDistance[],
   tolerance = 1e-5,

@@ -14,6 +14,8 @@ import { layOut } from "./index.ts";
 import { clipFace, roofPointToPlot } from "./roof-geometry.ts";
 import { trianglesOf } from "./test-closure.ts";
 import { coplanarOverlap } from "./test-intersections.ts";
+import { checkRoofMasonry } from "./test-masonry.ts";
+import { overlappingFaces } from "./test-overlaps.ts";
 
 type Triangle = [Vec3, Vec3, Vec3];
 const down: Vec3 = [0, 0, -1];
@@ -270,6 +272,25 @@ test("covering and flashing meet the wall along every marked edge", () => {
       5,
     );
   }
+});
+
+test("a pier and a wall 100 mm apart share a single apron", () => {
+  const input = file();
+  const range = input.buildings?.range;
+  if (!range) throw new Error("expected a range");
+  range.masses = {
+    pier: {
+      outline: { rect: [4.6, 2, 1, 1] },
+      bottom: 0,
+      top: 6,
+      construction: "masonry",
+      mode: "additive",
+    },
+  };
+  const model = resolved(input).building;
+  const layout = layOut(model, "full");
+  expect(overlappingFaces(buildLayout(layout, plain))).toEqual([]);
+  expect(checkRoofMasonry(model, layout, [])).toHaveLength(4);
 });
 
 test("every building example and fixture with abutments has clear flashing", async () => {

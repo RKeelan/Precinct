@@ -1,8 +1,9 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import plain from "../looks/plain/index.ts";
 import { cross, sub } from "../mesh/vec3.ts";
-import { build } from "./build.ts";
+import { build, buildLayout } from "./build.ts";
 import { buildExteriors } from "./exterior.ts";
+import { layOut } from "./index.ts";
 import { openEdges, trianglesOf } from "./test-closure.ts";
 import {
   massed,
@@ -10,6 +11,7 @@ import {
   roofs,
   testMassesBeneath,
 } from "./test-mass-sides.ts";
+import { checkRoofMasonry } from "./test-masonry.ts";
 import {
   buriedFaces,
   faultyMasses,
@@ -47,15 +49,21 @@ describe("a pier beneath masonry that closes a room at the roof", () => {
         mode: "additive",
       },
     };
+    checkJoint(file);
+  }
+
+  function checkJoint(file: ReturnType<typeof massed>) {
     const model = modelOf(file);
-    const full = build(model, plain, "full");
+    const layout = layOut(model, "full");
+    const full = buildLayout(layout, plain);
     expect(missingUndersides(full, model)).toEqual([]);
     expect(buriedFaces(full, model)).toEqual([]);
     expect(
       overlappingFaces(full).filter(({ parts }) =>
-        parts.every((part) => part.startsWith("mass/")),
+        parts.every((part) => part.startsWith("mass/") || part === "roof/roof"),
       ),
     ).toEqual([]);
+    expect(checkRoofMasonry(model, layout, []).length).toBeGreaterThan(0);
   }
 
   for (const [roof, width, top] of [
@@ -75,6 +83,74 @@ describe("a pier beneath masonry that closes a room at the roof", () => {
 
   test("the foot of a pier that starts at the flat roof beside the cap is drawn once", () => {
     checkPier("a flat roof", 4.5, 1, 3.6, 6);
+  });
+
+  test("the aprons meet across a narrow gap between a pier and a cap", () => {
+    checkPier("a flat roof", 4.1, 1, 0, 3.74);
+  });
+
+  test("a bend along a ridge has a single upstand", () => {
+    const file = massed(roofs["a roof with gables"], "roof", 7, 0);
+    // The north face is 5 mm from the ridge at y = 3.
+    file.buildings.range.masses = {
+      pier: {
+        outline: { rect: [2, 1.995, 2, 1] },
+        bottom: 0,
+        top: 7,
+        construction: "masonry",
+        mode: "additive",
+      },
+    };
+    checkJoint(file);
+  });
+
+  test("a sloping bend meets the top of a short pier without duplicating the upstand", () => {
+    const steep = { kind: "pitched", slopes: [50, null, null, null] };
+    const file = massed(steep, "roof", 7, 0);
+    const block = {
+      outline: { rect: [2, 1, 2, 4] as Rect },
+      bottom: 0,
+      construction: "masonry",
+    };
+    file.buildings.range.masses = {
+      low: { ...block, top: 7.5, mode: "additive" },
+      tall: { ...block, top: 11, mode: "subtractive" },
+    };
+    checkJoint(file);
+  });
+
+  test("the full height of the flashing shows above a shorter pier", () => {
+    const file = massed(roofs["a flat roof"], "roof", 6, 0);
+    const block = {
+      outline: { rect: [2, 1, 2, 1] as Rect },
+      bottom: 0,
+      construction: "masonry",
+    };
+    file.buildings.range.masses = {
+      low: { ...block, top: 3.76, mode: "additive" },
+      tall: { ...block, top: 6, mode: "subtractive" },
+    };
+    const model = modelOf(file);
+    const full = build(model, plain, "full");
+    let apron = 0;
+    let upstand = 0;
+    for (const {
+      piece,
+      corners: [a, b, c],
+    } of trianglesOf(full.buffers, full.pieces)) {
+      if (
+        piece.feature !== "roof" ||
+        piece.material !== "lead" ||
+        Math.min(a[2], b[2], c[2]) < 3.6 + 0.08 + 0.005 - 1e-5
+      )
+        continue;
+      const normal = cross(sub(b, a), sub(c, a));
+      if (Math.abs(normal[2]) < 1e-8) upstand += Math.hypot(...normal) / 2;
+      else apron += Math.abs(normal[2]) / 2;
+    }
+    // Six metres of joint, with the bend 5 mm from the masonry.
+    expect(apron).toBeCloseTo(6 * (0.15 - 0.005), 4);
+    expect(upstand).toBeCloseTo(6 * 0.15, 4);
   });
 });
 
