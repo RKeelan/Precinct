@@ -210,13 +210,17 @@ export function penetrationCells({
 }
 
 /** Subtracts convex solid cells from a convex face. Planes include the boundary in both halves. */
-export function clearOfMasonry(face: Vec3[], masonry: Masonry): Vec3[][] {
+export function clearOfMasonry(
+  face: Vec3[],
+  masonry: Masonry,
+  tolerance = 1e-9,
+): Vec3[][] {
   const clear: Vec3[][] = [];
   // The parts still to compare with the cells from a place on, the next one last.
   const parts = [{ polygon: face, from: 0 }];
   for (let part = parts.pop(); part !== undefined; part = parts.pop()) {
     const { polygon, from } = part;
-    const at = masonry.firstCrossed(polygon, 1e-9, from);
+    const at = masonry.firstCrossed(polygon, tolerance, from);
     if (at === undefined) {
       clear.push(polygon);
       continue;
@@ -364,8 +368,11 @@ export function clearOfWalls(
   cuts: WallCuts,
   masonry: Masonry,
 ): Vec3[][] {
+  // A vertical edge flush with a wall duplicates its face. A roof resting on
+  // the top of the wall, however, needs to keep its covering.
+  const vertical = Math.abs(newell(face)[2]) <= planeRoundoff;
   return clearOfCuts(face, cuts).flatMap((part) =>
-    clearOfMasonry(part, masonry),
+    clearOfMasonry(part, masonry, vertical ? 0 : undefined),
   );
 }
 

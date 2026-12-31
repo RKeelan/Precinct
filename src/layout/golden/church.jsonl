@@ -232,11 +232,11 @@
 {"feature":"choir","material":"plaster","part":"ceiling","side":"inside","occurrence":1,"triangles":168,"digest":"d90787e8e7119aa074c4fcbbe34aaa7f0ee821ba5676f59f43b3782fe0e26b22"}
 {"feature":"sacristy","material":"plaster","part":"ceiling","side":"inside","occurrence":1,"triangles":56,"digest":"f72ed2b3df19d0ac365e2ef43180fb8d5a026f1bff8bd92b0444c154b516303c"}
 {"feature":"tower-stair","material":"plaster","part":"ceiling","side":"inside","occurrence":1,"triangles":750,"digest":"e798165f4d2880331cb1de6c0b6b6a905a4b2808c9fe4e59f97d817c4221f195"}
-{"feature":"main-roof","material":"roof-tile","part":"roof","side":"outside","occurrence":1,"triangles":30,"digest":"06d4c112a34d2ad4c639a41b22dab6a6fce012e286575c230e54b55b2a809c7d"}
-{"feature":"south-aisle-roof","material":"roof-tile","part":"roof","side":"outside","occurrence":1,"triangles":8,"digest":"ccae4b2e9b1ae22e226b255f52517be802c6f9f91ffe3b0e5dfb67024638711c"}
-{"feature":"north-aisle-roof","material":"roof-tile","part":"roof","side":"outside","occurrence":1,"triangles":12,"digest":"d76e83a09f2df605479d2e382688dfb015157ab5a3f000717b6709f2c840d6fd"}
+{"feature":"main-roof","material":"roof-tile","part":"roof","side":"outside","occurrence":1,"triangles":29,"digest":"df2ab60e9bef5c5e455b3e3f959c6c5700be771c2fda9b2206e53ae59c64736e"}
+{"feature":"south-aisle-roof","material":"roof-tile","part":"roof","side":"outside","occurrence":1,"triangles":10,"digest":"40036c52bfde17152abc4cdf63aa9c202956b50bc093795b1011bf0a2211ac67"}
+{"feature":"north-aisle-roof","material":"roof-tile","part":"roof","side":"outside","occurrence":1,"triangles":16,"digest":"f89e1319dbc05d8bdbc28508b8a04e43c67040120930bd7c608691840add7b64"}
 {"feature":"tower-spire","material":"slate","part":"roof","side":"outside","occurrence":1,"triangles":12,"digest":"02c8c3d20c0da95f7f907a0c918d70de1be6681386f3450e96e63da092f8774c"}
-{"feature":"turret-cap","material":"slate","part":"roof","side":"outside","occurrence":1,"triangles":18,"digest":"d034edc1ea2d2b401d35debf11f9fd386b7e5434ba4eed73b9890174042dc089"}
+{"feature":"turret-cap","material":"slate","part":"roof","side":"outside","occurrence":1,"triangles":16,"digest":"690e775990ed97a80e6402655fd29501c68f9d49867c0c756ff52b54a3f64b94"}
 {"feature":"churchyard-gate","material":"timber","part":"opening","side":"outside","occurrence":1,"triangles":144,"digest":"7c99d944e24d4b7a5f385a4b1c1b80694db3f769722821d9263cca01e741184f"}
 {"feature":"belfry-louvre-south","material":"timber","part":"opening","side":"inside","occurrence":1,"triangles":36,"digest":"a448e50a990713e310dab67899b9619dc7fb1db478139528fb8ac641e25ea14f"}
 {"feature":"belfry-louvre-south","material":"timber","part":"opening","side":"outside","occurrence":1,"triangles":132,"digest":"e1188f23fa7348da9e0bbb28a42f60fc553d6d7bd7da9d5d902b40ef79b614b7"}

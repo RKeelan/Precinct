@@ -87,6 +87,17 @@ export function checkRoofMasonry(
   );
   const solids = [
     ...walls,
+    ...bodies.fills.flatMap(({ outline, base, top }) =>
+      top === undefined
+        ? []
+        : [
+            penetrationCells({
+              outline: outlinePoints(outline, layout.lod),
+              bottom: base,
+              top,
+            }),
+          ],
+    ),
     ...bodies.plan.masses.map(({ outline, bottom, top }) =>
       penetrationCells({
         outline: outlinePoints(outline, layout.lod),
@@ -231,6 +242,18 @@ function checkPenetrationCoverage(
             planes.map((signed) => (p) => signed(p) - 1e-7),
           ),
         );
+        // An apron can reach a pier exactly at the bend. The pier's face
+        // then takes the place of the upstand, but the apron must still meet it.
+        const flush = masonry.cells.flatMap((planes) =>
+          intervalOn(
+            span,
+            (u) => {
+              const [x, y, z] = bend(u);
+              return [x, y, z + 1e-7];
+            },
+            planes.map((signed) => (p) => signed(p) + 1e-12),
+          ),
+        );
         const withinHeight = intervalOn(span, bend, [
           ([, , z]) => z - lift - bottom,
           ([, , z]) => top - z - 1e-7,
@@ -251,6 +274,7 @@ function checkPenetrationCoverage(
               )
             : [],
         );
+        const upright = [...upstands, ...flush];
         const aprons = flashing.flatMap(({ corners }) =>
           corners.every(
             ([x, y, z]) =>
@@ -288,7 +312,7 @@ function checkPenetrationCoverage(
               joints.push({ roof: roof.feature, facet, face: i });
             for (const joint of exposed)
               for (const [part, covered] of [
-                ["upstand", upstands],
+                ["upstand", upright],
                 ["apron", aprons],
               ] as const)
                 for (const [from, to] of uncovered(joint, covered))

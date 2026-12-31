@@ -380,6 +380,10 @@ function wallTop(
   metres: number,
 ) {
   const z = vertex(data.positions, ids[0] as number)[2];
+  // The panel key rounds heights to millimetres. Flattening a higher corner
+  // onto a lower wall can hide the corner's top inside its own masonry.
+  if (ids.some((id) => Math.abs(vertex(data.positions, id)[2] - z) > 1e-5))
+    return undefined;
   const rings = plates
     .filter((plate) => Math.abs(plate.z - z) < 1e-5)
     .map((plate) => plate.outline);
