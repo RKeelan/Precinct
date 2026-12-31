@@ -618,6 +618,65 @@ describe("the checks that need the bodies", () => {
     );
   });
 
+  describe("an arcade on one storey of an edge", () => {
+    const arcade = (wall?: string) => ({
+      arcade: {
+        kind: "colonnade" as const,
+        support: { kind: "column" as const, diameter: 0.4 },
+        height: 2.4,
+        pattern: [3, 3],
+        ...(wall !== undefined && { wall }),
+      },
+    });
+    /** Two storeys, one with an arcade on its north edge, and an opening on that edge. */
+    const storeys = (
+      arcaded: "room" | "upper",
+      opening: { on: "room" | "upper"; sill: number; height: number },
+      wall?: string,
+    ) => {
+      const storey = (id: string, floor: number) => ({
+        level: "ground",
+        floor,
+        outline: { rect: [0, 0, 6, 4] as [number, number, number, number] },
+        ceiling: { kind: "flat" as const, top: floor + 2.8 },
+        ...(id === arcaded && {
+          edges: ["stone", "stone", arcade(wall), "stone"],
+        }),
+      });
+      return bodyFindings(
+        room({
+          spaces: { room: storey("room", 0), upper: storey("upper", 3) },
+          roofs: { roof: { kind: "flat", over: "upper", eaves: 6 } },
+          openings: { hole: { edge: 2, at: 1.5, width: 1, ...opening } },
+        }),
+      );
+    };
+    const cut =
+      "/buildings/house/openings/hole: the opening cuts the openings of the arcade on its edge (hole)";
+
+    test.each([undefined, "stone"])(
+      "allows an opening in the storey below, with %p on the arcade",
+      (wall) => {
+        const door = { on: "room", sill: 0, height: 2 } as const;
+        expect(storeys("upper", door, wall)).toEqual([]);
+      },
+    );
+
+    test.each([undefined, "stone"])(
+      "allows an opening in the storey above, with %p on the arcade",
+      (wall) => {
+        const window = { on: "upper", sill: 4, height: 1 } as const;
+        expect(storeys("room", window, wall)).toEqual([]);
+      },
+    );
+
+    test("reports an opening in the arcade's own storey", () => {
+      const own = { on: "upper", sill: 4, height: 1 } as const;
+      expect(storeys("upper", own)).toContain(cut);
+      expect(storeys("upper", own, "stone")).toContain(cut);
+    });
+  });
+
   /** The room with a floor area in front of its door, and the area's rise. */
   function dais(outline: [number, number, number, number], rise: number) {
     return bodyFindings(

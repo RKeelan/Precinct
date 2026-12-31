@@ -35,8 +35,8 @@ import {
   sub,
 } from "../model/vector.ts";
 import { boxOf } from "../walls/box.ts";
-import { heightAt, lowest } from "../walls/profiles.ts";
-import type { Side, Stretch } from "../walls/types.ts";
+import { heightAt, knotsOfBoth, lowest } from "../walls/profiles.ts";
+import type { Band, Side, Stretch } from "../walls/types.ts";
 import { thicknessOf } from "../walls/extensions.ts";
 import { boxesMeet, type Layout, shared, topOf } from "./layout.ts";
 import {
@@ -504,10 +504,30 @@ function blockedByArea(layout: Layout, p: Placed): boolean {
   return false;
 }
 
-/** Whether an opening on an arcade's edge reaches down into the arcade's openings or supports. */
+/** Whether an opening's cut shares heights with a band of its stretch, somewhere along the cut. */
+function reachesBand(p: Placed, { base, top }: Band): boolean {
+  const [from, to] = [p.spot.at - p.half, p.spot.at + p.half];
+  const between = knotsOfBoth(base, top ?? []).filter(
+    (at) => from < at && at < to,
+  );
+  return [from, ...between, to].some(
+    (at) =>
+      shared(
+        p.low,
+        p.high,
+        heightAt(base, at),
+        top === undefined ? Number.POSITIVE_INFINITY : heightAt(top, at),
+      ) > TOLERANCE,
+  );
+}
+
+/**
+ * Whether an opening on an arcade's edge reaches down into the arcade's openings or supports. An
+ * opening in the storey above or below the arcade does not.
+ */
 function cutsArcade(layout: Layout, p: Placed): boolean {
   for (const band of p.stretch.bands) {
-    if (band.stands.is !== "arcade") continue;
+    if (band.stands.is !== "arcade" || !reachesBand(p, band)) continue;
     const { source, arcade } = band.stands;
     const bays = layout.arcades.find(
       (a) => a.space === source.space && a.edge === source.edge,
