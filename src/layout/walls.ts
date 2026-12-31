@@ -96,6 +96,7 @@ import { bayLining } from "./bay-lining.ts";
 import { alongFace, edgePoints, outlinePoints } from "./facet.ts";
 import {
   type HoleFrame,
+  hasUniformProfile,
   holePoint,
   faceDepth,
   holeFaces,
@@ -2659,6 +2660,19 @@ function makeReveals(context: Context, shell: Shell, frame: HoleFrame): void {
           "recess-back",
         );
     }
+    return;
+  }
+  // The two faces of a curved wall divide the lining at different points along the
+  // filling. If the profile stays the same, draw across it so the coplanar triangles
+  // share edges and can be simplified together.
+  if (
+    context.lod.level === "reduced" &&
+    frame.mouths?.back &&
+    frame.frontMark === "outside" &&
+    frame.backMark === "outside" &&
+    hasUniformProfile(frame)
+  ) {
+    lining({ ...near, toY: frame.depth }, "outside");
     return;
   }
   const filled = placed.opening.kind !== undefined;

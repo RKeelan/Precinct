@@ -21,6 +21,7 @@ import { contextOf } from "../layout/context.ts";
 import { edgePoints } from "../layout/facet.ts";
 import { build } from "../layout/build.ts";
 import type { PathPoint } from "../format/building.ts";
+import type { LandmarkClass } from "../format/landmark.ts";
 import type { ExteriorPair, Model, Vec3 } from "../look.ts";
 import plain from "../looks/plain/index.ts";
 import { type Frame, pointOut } from "../model/frames.ts";
@@ -29,6 +30,7 @@ import type { BuildingModel } from "../model/types.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
 import type { Point } from "../model/vector.ts";
 import { placementRecord } from "./index.ts";
+import { checkLimits, landmarkReport } from "./budget.ts";
 import { offRing } from "./rings.ts";
 import {
   along,
@@ -124,9 +126,14 @@ function boundsOf(model: Model): { min: Vec3; max: Vec3 } {
   return { min: limit(Math.min), max: limit(Math.max) };
 }
 
-function check({ file, request }: ReturnType<typeof curvedPlot>) {
+function check(
+  { file, request }: ReturnType<typeof curvedPlot>,
+  budget?: LandmarkClass,
+) {
   expect(checkBuilding(JSON.stringify(file))).toEqual([]);
   const [model, pair] = drawn(file);
+  if (budget)
+    expect(checkLimits(landmarkReport(model, pair, budget))).toEqual([]);
   // The corners of the plot's curved sides, as the near drawing divides them.
   const outline = model.plot.outline.edges
     .filter(({ shape }) => shape === "arc")
@@ -241,6 +248,20 @@ function trianglesIn(drawing: Model, start: string): number {
     .filter(({ feature }) => feature.startsWith(start))
     .reduce((sum, { count }) => sum + count / 3, 0);
 }
+
+test("a gate in a wall around a circular plot fits the standard budget", () => {
+  const shape = shapes["a circle with a short frontage"];
+  if (!shape) throw new Error("Missing circular plot");
+  const { curve, outline } = shape;
+  check(
+    curvedPlot(
+      outline,
+      { ...wall(curve, 0.25), gate: { on: "precinct", at: 6 } },
+      turned,
+    ),
+    "standard",
+  );
+});
 
 describe("a plot with a round corner", () => {
   // The corner at the back is a quarter of a circle, 4 m in radius.
