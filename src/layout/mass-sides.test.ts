@@ -1,5 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import plain from "../looks/plain/index.ts";
+import { cross, sub } from "../mesh/vec3.ts";
 import { build } from "./build.ts";
 import { buildExteriors } from "./exterior.ts";
 import { openEdges, trianglesOf } from "./test-closure.ts";
@@ -109,6 +110,242 @@ describe("a narrow strip of masonry at the roof", () => {
       });
     }
   }
+});
+
+describe("a mass crossing a sloping wall", () => {
+  for (const roof of ["a cone", "a dome"] as const) {
+    test(`the partition meets the mass under ${roof}`, () => {
+      const file = massed(roofs[roof], "roof", 6, 0);
+      file.buildings.range.masses = {
+        block: {
+          outline: { rect: [3, 1, 2, 2] },
+          bottom: 0,
+          top: 4.7,
+          mode: "subtractive",
+          construction: "masonry",
+        },
+      };
+      const full = build(modelOf(file), plain, "full");
+      expect(
+        openEdges(
+          trianglesOf(full.buffers, full.pieces),
+          1e-4,
+          (edge) => edge.part === "mass",
+        ),
+      ).toEqual([]);
+    });
+  }
+
+  function crossing(
+    fence: object,
+    block: object,
+    adjoining: object = {},
+    rooms: object = {},
+  ) {
+    const { store } = range().buildings.range.spaces;
+    const model = modelOf(
+      onPlot({
+        ...range().buildings.range,
+        origin: [16, 14],
+        spaces: { store: { ...store, edges: ["open", null, null, null] } },
+        openings: {},
+        walls: {
+          fence: { construction: "masonry", thickness: 0.4, ...fence },
+          ...adjoining,
+        },
+        masses: {
+          block: { construction: "masonry", mode: "subtractive", ...block },
+        },
+        roofs: { roof: { kind: "flat", outline: store.outline, eaves: 3.3 } },
+        ...rooms,
+      }),
+    );
+    return build(model, plain, "full");
+  }
+
+  function exposedArea(full: ReturnType<typeof crossing>) {
+    let area = 0;
+    for (const {
+      piece,
+      corners: [a, b, c],
+    } of trianglesOf(full.buffers, full.pieces)) {
+      if (piece.feature !== "fence") continue;
+      const [x, y, z] = cross(sub(b, a), sub(c, a));
+      if (Math.hypot(x, y) > 1e-6) area += Math.abs(z) / 2;
+    }
+    return area;
+  }
+
+  function checkClosed(full: ReturnType<typeof crossing>) {
+    expect(
+      openEdges(
+        trianglesOf(full.buffers, full.pieces),
+        1e-4,
+        ({ feature }) => feature === "fence" || feature === "block",
+      ),
+    ).toEqual([]);
+  }
+
+  for (const [end, bottom, top] of [
+    ["top", 0, 3],
+    ["top", 3, 4.5],
+    ["foot", 0, 1.5],
+    ["foot", 1.5, 4.5],
+  ] as const) {
+    test(`the sloping ${end} meets a mass from ${bottom} to ${top} m`, () => {
+      const full = crossing(
+        {
+          path: [
+            [1, -4],
+            [9, -4],
+          ],
+          base: end === "foot" ? [2.5, 0.5] : 0,
+          top: end === "foot" ? 4 : [2, 4],
+        },
+        { outline: { rect: [3, -4.6, 4, 1.2] }, bottom, top },
+      );
+      checkClosed(full);
+      // The block hides 2 m of the 8 m slope. Measure its exposed area in plan.
+      expect(exposedArea(full)).toBeCloseTo(6 * 0.4, 4);
+    });
+  }
+
+  test("a room cuts the mass along part of the wall's width", () => {
+    const full = crossing(
+      {
+        path: [
+          [1, -0.1],
+          [4, -0.1],
+        ],
+        base: 0,
+        top: [1, 2],
+      },
+      { outline: { rect: [1.5, -0.6, 2, 1.2] }, bottom: 0, top: 2.5 },
+    );
+    checkClosed(full);
+    expect(exposedArea(full)).toBeCloseTo(3 * 0.4 - 2 * 0.3, 4);
+  });
+
+  test("the slope enters masonry at the ceiling of a room cut from it", () => {
+    const full = crossing(
+      {
+        path: [
+          [1, 3],
+          [4, 3],
+        ],
+        base: 0,
+        top: [2, 4],
+      },
+      { outline: { rect: [1.5, 2.4, 2, 1.2] }, bottom: 0, top: 5 },
+    );
+    expect(exposedArea(full)).toBeCloseTo(2 * 0.4, 4);
+  });
+
+  test("an upper floor limits which roof cuts the mass", () => {
+    const { store } = range().buildings.range.spaces;
+    const full = crossing(
+      {
+        path: [
+          [1, 2.9],
+          [4, 2.9],
+        ],
+        base: 0,
+        top: [2.4, 2.8],
+      },
+      { outline: { rect: [1.5, 2.4, 2, 1.2] }, bottom: 0, top: 3.1 },
+      {},
+      {
+        spaces: {
+          store: { ...store, ceiling: "roof" },
+          loft: {
+            level: "upper",
+            outline: { rect: [0.5, 0.5, 4, 2.5] },
+            edges: ["open", "open", "open", "open"],
+            ceiling: "roof",
+          },
+        },
+        roofs: {
+          low: { kind: "flat", outline: store.outline, eaves: 2 },
+          high: { kind: "flat", outline: store.outline, eaves: 4.2 },
+        },
+      },
+    );
+    expect(exposedArea(full)).toBeCloseTo(3 * 0.4 - 2 * 0.3, 4);
+  });
+
+  function mitre(bottom: number, top: number) {
+    return crossing(
+      {
+        path: [
+          [1, -4],
+          [9, -4],
+        ],
+        base: [2, 4],
+        top: 5,
+      },
+      { outline: { rect: [0.5, -4.6, 2, 1.2] }, bottom, top },
+      {
+        neighbour: {
+          path: [
+            [1, -4],
+            [-1, -1],
+          ],
+          construction: "masonry",
+          thickness: 0.1,
+          base: bottom,
+          top: 5,
+        },
+      },
+    );
+  }
+
+  test("the mitre beyond the sloping foot rests on the mass", () => {
+    checkClosed(mitre(0, 2));
+  });
+
+  test("a mitre and a mass with the same foot have one underside", () => {
+    expect(
+      overlappingFaces(mitre(2, 3)).filter(
+        ({ parts }) =>
+          parts.includes("mass/block") && parts.includes("wall/fence"),
+      ),
+    ).toEqual([]);
+  });
+
+  test("where the wall levels off at the top of the mass, the top is drawn once", () => {
+    const { store } = range().buildings.range.spaces;
+    const outline = { rect: [0, -6, 10, 4] };
+    const full = crossing(
+      {
+        path: [
+          [1, -4],
+          [9, -4],
+        ],
+        base: 0,
+      },
+      { outline: { rect: [3, -4.6, 4, 1.2] }, bottom: 0, top: 3.1 },
+      {},
+      {
+        roofs: {
+          roof: { kind: "flat", outline: store.outline, eaves: 3.3 },
+          pitched: {
+            kind: "pitched",
+            outline,
+            eaves: 1,
+            slopes: [null, null, null, 21],
+          },
+          flat: { kind: "flat", outline, eaves: 3.1 },
+        },
+      },
+    );
+    checkClosed(full);
+    expect(
+      overlappingFaces(full).filter(
+        ({ parts }) =>
+          parts.includes("mass/block") && parts.includes("wall/fence"),
+      ),
+    ).toEqual([]);
+  });
 });
 
 describe("masses that end partway along walls that rise to the roof are closed", () => {

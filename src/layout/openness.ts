@@ -314,7 +314,11 @@ export function bends(
 }
 
 /** The parts within some rings of the line along which two planes meet. */
-function lineWithin(one: Plane, other: Plane, rings: Ring[]): [Point, Point][] {
+export function lineWithin(
+  one: Plane,
+  other: Plane,
+  rings: Ring[],
+): [Point, Point][] {
   const across = sub(one.gradient, other.gradient);
   const steepness = Math.hypot(...across);
   if (steepness < SNAP) return [];
