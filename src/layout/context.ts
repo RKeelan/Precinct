@@ -647,11 +647,12 @@ function classifyRegion(
   // A side sample lies in the adjoining cell. Expanding masonry by the plan tolerance can
   // let the wall occupy that cell when another boundary lies close to its face.
   const cut = massCutAt(context, p, z, undefined, heightPoint);
-  const faceted = from !== undefined || plan.masses.length > 0;
+  const contains =
+    from !== undefined || plan.masses.length > 0 ? insideAt : holdsAt;
   for (const range of masonryAtPoint(
     context,
     p,
-    faceted,
+    contains,
     cut,
     z,
     heightPoint,
@@ -895,6 +896,15 @@ function facetedOutline(context: Context, outline: readonly Edge[]): Faceted {
   return found;
 }
 
+/** Whether a sample is inside the outline as drawn, without extending its edges by the plan tolerance. */
+function insideAt(
+  context: Context,
+  outline: readonly Edge[],
+  p: Point,
+): boolean {
+  return inRing(p, facetedOutline(context, outline).ring);
+}
+
 /**
  * Whether an outline holds a point, inside it or within the tolerance of its edge, as the shell
  * facets it at the context's level of detail. The faces of a curved wall are its facets, so what
@@ -946,19 +956,15 @@ function onRing(ring: Ring, p: Point): boolean {
 function masonryAtPoint(
   context: Context,
   p: Point,
-  oneSided = false,
+  contains: typeof holdsAt,
   cut?: PlanSpace,
   z?: number,
   heightPoint = p,
 ): [number, number][] {
   const ranges: [number, number][] = [];
-  const holds = (outline: readonly Edge[]) =>
-    oneSided
-      ? inRing(p, facetedOutline(context, outline).ring)
-      : holdsAt(context, outline, p);
   for (const pieces of cut?.space.inWall ? [] : context.bodies.pieces) {
     for (const piece of pieces) {
-      if (holds(piece.outline)) {
+      if (contains(context, piece.outline, p)) {
         // A piece's bounds span its whole length. At a sloping junction the
         // shorter wall hides its neighbour only up to the local roof line.
         const { body } = piece;
@@ -975,7 +981,7 @@ function masonryAtPoint(
   }
   for (const mass of context.bodies.plan.masses) {
     if (
-      holds(mass.outline) &&
+      contains(context, mass.outline, p) &&
       (z === undefined || !massCutAt(context, p, z, mass, heightPoint))
     ) {
       ranges.push(...outsideBays(context, p, [mass.bottom, mass.top], mass));
@@ -1022,17 +1028,18 @@ function solidAtPoint(
   context: Context,
   p: Point,
   heightPoint = p,
+  contains = holdsAt,
 ): [number, number][] {
   const ranges = masonryAtPoint(
     context,
     p,
-    false,
+    contains,
     undefined,
     undefined,
     heightPoint,
   );
   for (const fill of context.bodies.fills) {
-    if (holdsAt(context, fill.outline, p)) {
+    if (contains(context, fill.outline, p)) {
       const top = fill.top ?? Number.POSITIVE_INFINITY;
       ranges.push(...outsideBays(context, p, [fill.base, top]));
     }
@@ -1067,6 +1074,7 @@ export function clearedSolidAt(
   context: Context,
   p: Point,
   heightPoint = p,
+  contains = holdsAt,
 ): [number, number][] {
   const { bodies } = context;
   const { plan } = bodies;
@@ -1074,9 +1082,9 @@ export function clearedSolidAt(
     ...context,
     bodies: { ...bodies, plan: { ...plan, masses: [] } },
   };
-  const parts = solidAtPoint(walls, p, heightPoint);
+  const parts = solidAtPoint(walls, p, heightPoint, contains);
   for (const mass of plan.masses) {
-    if (!holdsAt(context, mass.outline, p)) continue;
+    if (!contains(context, mass.outline, p)) continue;
     let from = mass.bottom;
     for (const [low, high] of cutsAt(context, mass, p).sort(
       (a, b) => a[0] - b[0],
@@ -1088,6 +1096,14 @@ export function clearedSolidAt(
     if (mass.top > from) parts.push([from, mass.top]);
   }
   return parts;
+}
+
+/**
+ * Masonry at an interior sample of a face. Even a strip narrower than the plan tolerance can
+ * have an exposed underside beside a wall or a pier.
+ */
+export function solidInRegion(context: Context, p: Point) {
+  return clearedSolidAt(context, p, p, insideAt);
 }
 
 /**
@@ -1113,7 +1129,7 @@ export function roomBeneath(
   underside: number,
 ) {
   const z = heightBeside(context, p, underside, -1);
-  if (clearedSolidAt(context, p).some(([a, b]) => a <= z && z <= b)) return;
+  if (solidInRegion(context, p).some(([a, b]) => a <= z && z <= b)) return;
   const below = beyondVertical(context, p, underside, -1);
   return below.is === "space" ? below : undefined;
 }

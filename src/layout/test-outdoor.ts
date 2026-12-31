@@ -20,6 +20,7 @@ import {
   contextOf,
   holderFor,
   holdsAt,
+  solidInRegion,
 } from "./context.ts";
 import type { buildExteriors } from "./exterior.ts";
 import {
@@ -66,9 +67,9 @@ export function overlaps({ near, mid }: ReturnType<typeof buildExteriors>) {
  * vaults are said to leave open though masonry closes the whole of them.
  */
 export function buriedFaces(full: Model, model: BuildingModel): string[] {
-  const context = contextOf(model, "full");
+  const context = drawnContextOf(model, "full");
   const hidden = (p: Point, low: number, top: number) =>
-    clearedSolidAt(context, p).some(([a, b]) => a <= low && top <= b);
+    solidInRegion(context, p).some(([a, b]) => a <= low && top <= b);
   const undersides = trianglesOf(full.buffers, full.pieces).flatMap(
     ({ corners: [a, b, c], piece }) => {
       if (piece.part !== "slab" && piece.part !== "mass") return [];
