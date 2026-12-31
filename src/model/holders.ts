@@ -60,6 +60,12 @@ export function defaultRise(
   return undefined;
 }
 
+/** The arch has the same shape at each face as at the filling. */
+export function riseAtWidth(hole: Hole, width: number): number {
+  if (hole.head === "flat" || hole.head === "circle") return 0;
+  return (hole.rise ?? 0) * (width / hole.width);
+}
+
 /** A hole with its defaults applied. */
 export function resolveHole(hole: File.Hole): Hole {
   const head = hole.head ?? "flat";

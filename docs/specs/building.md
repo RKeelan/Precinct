@@ -631,7 +631,7 @@ The hole is the file's. It is the same whatever fills it.
     - `segmental`: one arc of less than a semicircle, of the stated `rise`.
     - `pointed`: two arcs that meet at a point, each centred on the springing line. `rise` is the height of the point above the springing. The default is 0.866 of the width, which makes each arc's radius equal to the width.
     - `circle`: the whole hole is a circle. `width` and `height` are both its diameter.
-- `rise`: the height of the head, from its springing to its crown.
+- `rise`: the height of the head, from its springing to its crown. At each face of a splayed opening, the rise scales in proportion to the width. The arch must fit above that face's sill.
 - `front`, `back`: the size of the hole at its front face and at its back face, where either differs from the size above. Each has `width`, `height` and `drop`, the distance its sill lies below the hole's sill, which defaults to 0. It is centred on the hole and has a head of the same shape. With either, `width` and `height` are the size at the filling, and the builder cuts the wall evenly from the filling to each face: a splayed window has a larger `back`, and a portal in stepped orders a larger `front`. With neither, the hole is the same size through the wall, and any splay or orders are part of the kind, made within the hole.
 - `inset`: the distance from the front face to the filling's reference plane. The filling closes the hole at this plane and may extend in depth within the hole. The default is 0 with a `back` alone, the wall's thickness with a `front` alone, and half the thickness otherwise. It is greater than 0 with a `front`, and less than the wall's thickness with a `back`.
 - `depth`: the depth of a recess. With `depth`, the opening is a recess cut into one face, and does not pass through the wall. A recess is the same size through its depth, and takes no `front`, `back` or `inset`.
@@ -1154,7 +1154,7 @@ Openings and placements:
 - An entrance that is a recess, or a building's entrance whose inward side is not a space of the building or whose outward side is.
 - A lock on an opening without a filling across it, including an empty opening, a niche or a fireplace.
 - A precinct with no entrance: the plot holds none, and no entrance of a building counts as one.
-- A head whose `rise` is greater than the hole's `height`, including the rise that an arcade takes from its widest opening, a `segmental` head with no `rise`, or a `circle` whose `width` and `height` differ.
+- A head whose `rise` exceeds the available height at the filling or either face, including the rise that an arcade takes from its widest opening, a `segmental` head with no `rise`, or a `circle` whose `width` and `height` differ.
 - A recess as deep as its wall or deeper, or a `front` or `back` smaller than the hole.
 - A course above the top or below the base of its wall.
 - A support or fixture whose footprint lies outside the space that contains it.

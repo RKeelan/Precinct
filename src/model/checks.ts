@@ -35,7 +35,7 @@ import type * as File from "../format/building.ts";
 import type { Finding } from "../findings.ts";
 import { round } from "./divisions.ts";
 import { circleEdge, type Edge, pathEdges } from "./edges.ts";
-import { baseKind, openingFillingKind } from "./holders.ts";
+import { baseKind, openingFillingKind, riseAtWidth } from "./holders.ts";
 import { LEAST_GOING, leastGoing, TURN_CLIMB, windingOf } from "./newel.ts";
 import { pointer, valueAt } from "./pointer.ts";
 import { allHolders, isBuilt } from "./queries.ts";
@@ -325,7 +325,6 @@ const fillingDimensions: Record<string, readonly string[]> = {
   drawbridge: ["length"],
 };
 
-/** Checks a hole's head, its face sizes, its inset and its filling's dimensions. */
 /**
  * Whether the hole written at `path` states its `rise`, rather than taking it from its head.
  */
@@ -333,6 +332,7 @@ function riseWritten(file: File.BuildingFile, path: string): boolean {
   return valueAt(file, `${path}/rise`) !== undefined;
 }
 
+/** Checks a hole's head, its face sizes, its inset and its filling's dimensions. */
 function checkHole(
   hole: Hole,
   riseStated: boolean,
@@ -352,12 +352,19 @@ function checkHole(
   }
   for (const face of ["front", "back"] as const) {
     const size = hole[face];
+    if (size === undefined) continue;
     if (
-      size !== undefined &&
-      (size.width < hole.width - TOLERANCE ||
-        size.height < hole.height - TOLERANCE)
+      size.width < hole.width - TOLERANCE ||
+      size.height < hole.height - TOLERANCE
     ) {
       report(`/${face}`, `the ${face} is smaller than the hole`);
+    }
+    const rise = riseAtWidth(hole, size.width);
+    if (above(rise, size.height)) {
+      report(
+        `/${face}/height`,
+        `the head's rise of ${round(rise)} at the ${face} is greater than its height of ${size.height}`,
+      );
     }
   }
   if (

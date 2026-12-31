@@ -12,6 +12,7 @@ import {
 } from "../bodies/opening-checks.ts";
 import { topOf } from "../bodies/layout.ts";
 import type { Edge } from "../model/edges.ts";
+import { riseAtWidth } from "../model/holders.ts";
 import { across, opposite, masonryReach } from "../bodies/spots.ts";
 import type { Hole } from "../model/types.ts";
 import {
@@ -149,15 +150,14 @@ function profileOf(
   lod: Lod,
 ): Vec2[] {
   const width = size?.width ?? hole.width;
-  const rise = hole.rise ?? 0;
   return profile(
     hole.head,
     width,
     size?.height ?? hole.height,
-    rise * (width / hole.width),
+    riseAtWidth(hole, width),
     size?.drop ?? 0,
     lod,
-    rise > 1e-9,
+    (hole.rise ?? 0) > 1e-9,
   );
 }
 

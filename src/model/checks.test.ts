@@ -702,6 +702,42 @@ describe("spaces, walls and placements", () => {
 describe("openings", () => {
   check([
     [
+      "a pointed arch whose wider back puts its springing below the sill",
+      (_, h) => {
+        h.openings = {
+          arch: {
+            on: "hall",
+            edge: 0,
+            at: 4,
+            sill: 0.3,
+            width: 1.5,
+            height: 1.6,
+            head: "pointed",
+            back: { width: 2, height: 1.7, drop: 0.1 },
+          },
+        };
+      },
+      `${H}/openings/arch/back/height: the head's rise of 1.732 at the back is greater than its height of 1.7 (arch)`,
+    ],
+    [
+      "an opening type whose stated rise scales with the front's width",
+      (file) => {
+        file.types = {
+          ...file.types,
+          openings: {
+            arch: {
+              width: 1,
+              height: 1.1,
+              head: "pointed",
+              rise: 0.75,
+              front: { width: 2, height: 1.4 },
+            },
+          },
+        };
+      },
+      "/types/openings/arch/front/height: the head's rise of 1.5 at the front is greater than its height of 1.4 (arch)",
+    ],
+    [
       "a head whose rise is greater than the hole's height",
       (_, h) => {
         h.openings = {

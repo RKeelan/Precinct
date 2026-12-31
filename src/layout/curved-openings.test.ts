@@ -653,10 +653,14 @@ describe("an opening in a round room", () => {
     expect(valid).toBeGreaterThan(4);
   });
 
-  test.each(["flat", "segmental", "round"])(
+  test.each(["flat", "segmental", "round", "pointed"])(
     "is cut whole where it has a %s head and is splayed towards both faces",
     (head) => {
-      const size = { width: 3.2, height: 2.2, drop: 0.1 };
+      // At both faces the pointed arch springs from the sill.
+      const size =
+        head === "pointed"
+          ? { width: 2.5, height: 2.165, drop: 0.1 }
+          : { width: 3.2, height: 2.2, drop: 0.1 };
       const opening = {
         at: 5,
         width: 2,
