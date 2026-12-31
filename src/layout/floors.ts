@@ -536,7 +536,8 @@ export function makeFloors(
       }
     }
     const underside = context.undersides.get(space.id) ?? space.floor;
-    for (const shaft of cutting) {
+    // `makeGround` cuts the shafts through a floor that the ground carries.
+    for (const shaft of hasFloor(space) ? cutting : []) {
       const centre = shaft.ring.reduce<Point>(
         (sum, p) => [
           sum[0] + p[0] / shaft.ring.length,
@@ -1224,7 +1225,7 @@ function groundShafts(
   const { plan } = context.bodies;
   const holes: Ring[] = [];
   for (const shaft of shafts) {
-    if (!(shaft.from < -1e-6 && shaft.to > 1e-6)) continue;
+    if (!shaftCuts(shaft, 0)) continue;
     const centre = shaft.ring.reduce<Point>(
       (sum, p) => [
         sum[0] + p[0] / shaft.ring.length,
