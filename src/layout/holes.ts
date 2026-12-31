@@ -150,11 +150,14 @@ function profileOf(
   lod: Lod,
 ): Vec2[] {
   const width = size?.width ?? hole.width;
+  const height = size?.height ?? hole.height;
+  // A rise within the 1 mm tolerance can put the springing just below the sill.
+  const rise = Math.min(riseAtWidth(hole, width), height);
   return profile(
     hole.head,
     width,
-    size?.height ?? hole.height,
-    riseAtWidth(hole, width),
+    height,
+    rise,
     size?.drop ?? 0,
     lod,
     (hole.rise ?? 0) > 1e-9,

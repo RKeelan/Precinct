@@ -1667,6 +1667,17 @@ describe("the plain look", () => {
     }
   });
 
+  test("keeps the frame symmetric where a round window springs from the sill", () => {
+    const window = opening("window", round(1, 0.5));
+    const glass = faces(make(window, "full"))
+      .filter((face) => face.material === "glass")
+      .flatMap((face) => face.corners);
+    const xs = glass.map(([x]) => x);
+    expect(Math.max(...xs)).toBeCloseTo(-Math.min(...xs), 6);
+    expect(Math.max(...xs)).toBeLessThan(0.44);
+    expect(Math.min(...glass.map(([, , z]) => z))).toBeCloseTo(0.06, 6);
+  });
+
   test("meets the reveals with a leaf where the front and the filling differ in their points", () => {
     const p = cases.find(
       (c) =>
