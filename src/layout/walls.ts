@@ -117,9 +117,11 @@ import {
 import { boxesMeet } from "../walls/box.ts";
 import { planeHeight } from "../walls/roofs.ts";
 import { cavityRoofLimits, cavityRoofRings } from "./cavity-geometry.ts";
+import { lineWithin } from "./openness.ts";
 import {
   clipFace,
   penetrationCells,
+  planBox,
   type PlaneDistance,
   roofWallBody,
   wallCells,
@@ -684,6 +686,7 @@ function standing(
  */
 function cap(
   gathered: Gathered,
+  masses: readonly PlanMass[],
   stretch: Segment,
   ring: Ring,
   profile: Profile,
@@ -719,9 +722,19 @@ function cap(
     }
   }
   const sorted = [...cuts].sort((x, y) => x - y);
+  const box = planBox(ring);
+  const atMass = (z: number) =>
+    masses.some(
+      (m) => m.bottom <= z + 1e-9 && z <= m.top + 1e-9 && boxesMeet(m.box, box),
+    );
+  // A mitre past the end of the slope stays at the endpoint's height.
+  // Keep it separate where it can meet the flat top or foot of a mass.
   const edges = [
     Number.NEGATIVE_INFINITY,
-    ...sorted.slice(1, -1),
+    ...sorted.filter(
+      (at, i) =>
+        (i > 0 && i < sorted.length - 1) || atMass(heightAt(profile, at)),
+    ),
     Number.POSITIVE_INFINITY,
   ];
   for (let k = 1; k < edges.length; k++) {
@@ -734,6 +747,12 @@ function cap(
     const middle = (lo + hi) / 2;
     if (beyondBound(heightAt(profile, middle))) {
       flat(part, bound);
+      continue;
+    }
+    // The level owns coincident faces, including a flat span between slopes.
+    const z = heightAt(profile, lo);
+    if (Math.abs(z - heightAt(profile, hi)) <= 1e-9 && atMass(z)) {
+      flat(part, z);
       continue;
     }
     gathered.slopes.push({
@@ -761,6 +780,84 @@ function inOnePlane(a: SlopingFace, b: SlopingFace): boolean {
   );
 }
 
+/** Where a mass or a room cut from it starts or ends on a wall's top or foot. */
+function massesAcrossSlope(
+  context: Context,
+  { ring, profile, from, to }: SlopingFace,
+  axis: Point,
+  origin: number,
+  slope: number,
+): [Point, Point][] {
+  const { cavityPlan: plan, lod } = context;
+  if (!plan.masses.length) return [];
+  const box = planBox(ring);
+  const a = heightAt(profile, from);
+  const b = heightAt(profile, to);
+  const low = Math.min(a, b) - 1e-9;
+  const high = Math.max(a, b) + 1e-9;
+  const masses = plan.masses.filter(
+    (mass) =>
+      mass.top >= low && mass.bottom <= high && boxesMeet(box, mass.box),
+  );
+  if (!masses.length) return [];
+  const plane = {
+    gradient: scale(axis, slope),
+    constant: a - slope * (origin + from),
+  };
+  const segments: [Point, Point][] = [];
+  const divide = (outline: readonly Edge[], base: number, top: number) => {
+    if (top < low || base > high) return;
+    const boundary = outlinePoints(outline, lod);
+    segments.push(...ringSegments([boundary]));
+    for (const z of [base, top]) {
+      // The wall can run past the end of its slope at a mitred corner.
+      if (low <= z && z <= high)
+        segments.push(
+          ...lineWithin(plane, { gradient: [0, 0], constant: z }, [
+            ring,
+            boundary,
+          ]),
+        );
+    }
+  };
+  for (const mass of masses) divide(mass.outline, mass.bottom, mass.top);
+  const limits = new Set<number>();
+  for (const space of plan.spaces) {
+    if (!boxesMeet(space.box, box) || !masses.some((m) => cutsMass(space, m)))
+      continue;
+    for (const slice of context.bodies.interiors.get(space.id)?.slices ?? [])
+      divide(slice.outline, slice.base, topOf(slice));
+    if (space.space.ceiling === "roof")
+      for (const z of cavityRoofLimits(plan, space)) limits.add(z);
+  }
+  if (limits.size) {
+    // The floor above a room can put a roof beyond the room's reach.
+    for (const space of plan.spaces)
+      if (
+        !space.ofPlot &&
+        limits.has(space.floor + TOLERANCE) &&
+        boxesMeet(space.box, box)
+      )
+        segments.push(...ringSegments([outlinePoints(space.outline, lod)]));
+    for (const roof of plan.roofs) {
+      if (!boxesMeet(roof.box, box)) continue;
+      const boundary = outlinePoints(roof.outline, lod);
+      segments.push(...ringSegments([boundary]));
+      for (const surface of roof.planes ?? []) {
+        segments.push(...lineWithin(plane, surface, [ring, boundary]));
+        for (const z of limits)
+          segments.push(
+            ...lineWithin(surface, { gradient: [0, 0], constant: z }, [
+              ring,
+              boundary,
+            ]),
+          );
+      }
+    }
+  }
+  return segments;
+}
+
 /**
  * Writes the sloping tops and feet of walls. Where a wall stands on another's sloping top, as where
  * one of two houses that share a wall is the taller, neither the top nor the foot on it shows.
@@ -781,33 +878,45 @@ function writeSlopes(
     const against = (along.get(stretch) ?? []).filter(
       (other) => other.up !== up && inOnePlane(face, other),
     );
+    const axis = normalise(sub(stretch.end, stretch.start));
+    const origin = dot(stretch.start, axis);
+    const slope =
+      (heightAt(profile, to) - heightAt(profile, from)) /
+      Math.max(to - from, 1e-9);
+    const cuts = massesAcrossSlope(context, face, axis, origin, slope);
     // The parts that show, each with a point inside it, away from its edges.
     const parts =
-      against.length === 0
+      against.length === 0 && cuts.length === 0
         ? [{ triangles: trianglesIn(ring), sample: undefined }]
-        : arrange(
-            ringSegments([ring, ...against.map((other) => other.ring)]),
-          ).filter(
+        : arrange([
+            ...ringSegments([ring, ...against.map((other) => other.ring)]),
+            ...cuts,
+          ]).filter(
             ({ sample }) =>
               inRing(sample, ring) &&
               !against.some((other) => inRing(sample, other.ring)),
           );
-    const axis = normalise(sub(stretch.end, stretch.start));
-    const origin = dot(stretch.start, axis);
     const z = (p: Point) =>
       heightAt(
         profile,
         Math.max(0, Math.min(stretch.length, dot(p, axis) - origin)),
       );
-    const slope =
-      (heightAt(profile, to) - heightAt(profile, from)) /
-      Math.max(to - from, 1e-9);
     const normal: Vec3 = up
       ? [-slope * axis[0], -slope * axis[1], 1]
       : [slope * axis[0], slope * axis[1], -1];
     for (const { triangles, sample } of parts) {
       const [first] = triangles;
       if (first === undefined) continue;
+      if (
+        sample &&
+        cuts.length &&
+        massAt(
+          context,
+          sample,
+          heightBeside(context, sample, z(sample), up ? 1 : -1),
+        )
+      )
+        continue;
       let side: Side = "outside";
       if (!up) {
         const p = sample ?? middleOf(first);
@@ -1004,6 +1113,7 @@ export function makeWalls(
           for (const up of [true, false]) {
             cap(
               gathered,
+              bodies.plan.masses,
               stretch.edge,
               part,
               up ? profiles.top : profiles.base,
