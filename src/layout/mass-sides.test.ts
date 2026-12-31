@@ -2,6 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import plain from "../looks/plain/index.ts";
 import { build } from "./build.ts";
 import { buildExteriors } from "./exterior.ts";
+import { openEdges, trianglesOf } from "./test-closure.ts";
 import {
   massed,
   type Rect,
@@ -74,6 +75,40 @@ describe("a pier beneath masonry that closes a room at the roof", () => {
   test("the foot of a pier that starts at the flat roof beside the cap is drawn once", () => {
     checkPier("a flat roof", 4.5, 1, 3.6, 6);
   });
+});
+
+describe("a narrow strip of masonry at the roof", () => {
+  for (const beside of ["partition", "pier"]) {
+    for (const mm of [1, 2]) {
+      test(`the underside projects ${mm} mm past a ${beside}`, () => {
+        const file = massed(roofs["a flat roof"], "roof", 6, 0);
+        // The partition is 400 mm thick, centred on x = 7.
+        const edge = beside === "partition" ? 6.8 : 4;
+        const mass = (x: number, mode: string) => ({
+          outline: { rect: [x, 1, 1, 1] as Rect },
+          bottom: 0,
+          top: 6,
+          construction: "masonry",
+          mode,
+        });
+        file.buildings.range.masses = {
+          cap: mass(edge - mm / 1000, "subtractive"),
+        };
+        if (beside === "pier")
+          file.buildings.range.masses.pier = mass(edge, "additive");
+        const model = modelOf(file);
+        const full = build(model, plain, "full");
+        expect(
+          openEdges(
+            trianglesOf(full.buffers, full.pieces),
+            1e-4,
+            (edge) => edge.part === "mass",
+          ),
+        ).toEqual([]);
+        expect(buriedFaces(full, model)).toEqual([]);
+      });
+    }
+  }
 });
 
 describe("masses that end partway along walls that rise to the roof are closed", () => {
