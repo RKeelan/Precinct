@@ -240,6 +240,27 @@ export class Shell {
     };
   }
 
+  /** The upward-facing triangles already drawn at a given height, projected onto the plan. */
+  upwardAt(height: number): Ring[] {
+    const rings: Ring[] = [];
+    for (const { mesh } of this.groups.values()) {
+      for (let i = 0; i < mesh.indices.length; i += 3) {
+        const first = mesh.indices[i] as number;
+        if (
+          (mesh.normals[3 * first + 2] as number) <= 0 ||
+          Math.abs((mesh.positions[3 * first + 2] as number) - height) > 1e-6
+        )
+          continue;
+        const corners = mesh.indices
+          .slice(i, i + 3)
+          .map((index) => pointOf(mesh, index));
+        if (corners.every(([, , z]) => Math.abs(z - height) <= 1e-6))
+          rings.push(corners.map(([x, y]) => [x, y]));
+      }
+    }
+    return rings;
+  }
+
   /** The buffers and pieces, each piece one run of triangles in its buffer. */
   finish(): {
     buffers: Record<string, MeshData>;

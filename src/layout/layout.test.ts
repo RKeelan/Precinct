@@ -46,6 +46,8 @@ const layOutAsFarAsBuilt = (model: BuildingModel, lod: Lod) =>
 import { seedOf } from "./placements.ts";
 import { shellGaps } from "./test-closure.ts";
 import { exteriorSteps, testExteriorLayouts } from "./test-exteriors.ts";
+import { overlappingFaces } from "./test-overlaps.ts";
+import { range } from "./test-ranges.ts";
 
 function modelOf(json: unknown): BuildingModel {
   const parsed = parseBuilding(json);
@@ -535,6 +537,81 @@ describe("the house's shell", () => {
     );
   });
 });
+
+test.each([
+  ["a floor at the same height", 3, 3, 3.6 ** 2],
+  ["a floor above it", 3, 3.2, 0],
+  ["a sunken area in the ground floor", -0.3, 0, 2 ** 2],
+  ["a door threshold at ground level", 0, 0, 1 * 0.4],
+] as const)(
+  "a ceiling exposed by a window beneath %s",
+  (_, top, upper, covered) => {
+    const outline = { rect: [0, 0, 8, 8] };
+    const cellar = upper === 0;
+    const file = range(
+      {},
+      {
+        levels: { lower: cellar ? -3 : 0, upper },
+        spaces: {
+          hall: { level: "lower", outline, ceiling: { kind: "flat", top } },
+          store: {
+            level: "upper",
+            outline: { rect: [2, 2, 4, 4] },
+            ceiling: { kind: "flat", top: cellar ? 3 : 6 },
+            ...(top < 0 && {
+              areas: { basin: { outline: { rect: [3, 3, 2, 2] }, rise: top } },
+            }),
+          },
+        },
+        openings: {
+          door: {
+            on: cellar ? "store" : "hall",
+            edge: 2,
+            at: cellar ? 2 : 4,
+            width: 1,
+            height: 2,
+            kind: "door",
+            entrance: true,
+          },
+          window: {
+            on: "hall",
+            edge: 0,
+            at: 4,
+            width: 1,
+            height: cellar ? 1.2 : 2.1,
+            sill: cellar ? -1 : 1,
+          },
+        },
+        roofs: { roof: { kind: "flat", outline, eaves: cellar ? 3.3 : 6.3 } },
+      },
+    );
+    const model = modelOf(file);
+    const layout = checkedLayout(model, "full");
+    const built = buildLayout(layout, plain);
+    expect(overlappingFaces(built)).toEqual([]);
+    const ceiling = 7.6 ** 2;
+    for (const drawing of [layout, built]) {
+      const face = (z: number) =>
+        area(
+          drawing,
+          (piece, normal) =>
+            piece.feature === "hall" &&
+            piece.part === "ceiling" &&
+            normal[2] === z,
+        );
+      expect(face(-1)).toBeCloseTo(ceiling, 4);
+      expect(face(1)).toBeCloseTo(ceiling - covered, 4);
+      if (!cellar)
+        expect(
+          area(drawing, (p) => p.feature === "store" && p.part === "floor"),
+        ).toBeCloseTo(3.6 ** 2, 4);
+    }
+    const visited = partialLayout(model, "full", (region) => {
+      region.height *= 1000;
+    });
+    expect(visited.layout.buffers).toEqual(layout.buffers);
+  },
+);
 
 describe("the house's placements", () => {
   test("place the front door on the wall's front face at the middle of its sill", () => {

@@ -42,6 +42,7 @@ import {
   adjoiningCells,
   arrange,
   boundaryStations,
+  inFace,
   inRing,
   isSliverThroughout,
   type Ring,
@@ -463,6 +464,32 @@ function makeSidesUnderWalls(
   }
 }
 
+type ExposedCeiling = [owner: Owner, face: Face, top: number];
+
+/** Draw the tops exposed by wall openings once all floors, thresholds and ground are in place. */
+export function makeCeilingTops(shell: Shell, exposed: ExposedCeiling[]): void {
+  const byHeight = new Map<number, Ring[]>();
+  for (const [owner, face, top] of exposed) {
+    const surfaces = byHeight.get(top) ?? shell.upwardAt(top);
+    byHeight.set(top, surfaces);
+    const box = boxOfRing(face.outer);
+    const covering = surfaces.filter((ring) =>
+      boxesOverlap(box, boxOfRing(ring)),
+    );
+    const triangles =
+      covering.length === 0
+        ? face.triangles
+        : arrange(ringSegments([face.outer, ...face.holes, ...covering]))
+            .filter(
+              ({ sample }) =>
+                inFace(sample, face) &&
+                !covering.some((ring) => inRing(sample, ring)),
+            )
+            .flatMap((cell) => cell.triangles);
+    if (triangles.length > 0) writeFlat(shell, owner, triangles, top, true);
+  }
+}
+
 /** Makes the floors, flat ceilings, risers, shaft cuts and slab undersides of the buildings' spaces. */
 export function makeFloors(
   context: Context,
@@ -470,10 +497,11 @@ export function makeFloors(
   shafts: PlanShaft[],
   visit?: VisitFloor,
   tops?: { spaces: ReadonlySet<Id>; part: "ceiling" | "cap" },
-): void {
+): ExposedCeiling[] {
   const { plan } = context.bodies;
   const undersides: [PlanSpace, PlanShaft[], number][] = [];
   const decks: [PlanSpace, Ring][] = [];
+  const exposed: ExposedCeiling[] = [];
   for (const space of plan.spaces) {
     if (space.ofPlot) continue;
     const interior = context.bodies.interiors.get(space.id);
@@ -534,14 +562,11 @@ export function makeFloors(
               top,
               false,
             );
-          if (upper !== undefined)
-            writeFlat(
-              shell,
-              { ...owner, part: upper, side: "outside" },
-              face.triangles,
-              top,
-              true,
-            );
+          if (upper !== undefined) {
+            const above: Owner = { ...owner, part: upper, side: "outside" };
+            if (upper === "ceiling") exposed.push([above, face, top]);
+            else writeFlat(shell, above, face.triangles, top, true);
+          }
         }
       }
     }
@@ -599,6 +624,7 @@ export function makeFloors(
   // A riser stands for the edge of the slab behind it.
   const made = shell.uprights();
   for (const slab of undersides) makeUnderside(context, shell, made, ...slab);
+  return exposed;
 }
 
 /** The distances along a segment, from `a` in direction `along`, at which a ring meets it. */
