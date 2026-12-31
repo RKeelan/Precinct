@@ -7,6 +7,7 @@
 
 import { topAt } from "../bodies/interiors.ts";
 import { distanceAlong } from "../model/region.ts";
+import type { Edge } from "../model/edges.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
 import type { Id } from "../model/types.ts";
 import {
@@ -18,10 +19,12 @@ import {
   scale,
   sub,
 } from "../model/vector.ts";
+import type { Box } from "../walls/box.ts";
+import { finderOf } from "../walls/extent-index.ts";
 import type { PlanMass, PlanSpace } from "../walls/plan.ts";
 import type { ArcadeStanding } from "../walls/types.ts";
 import { givesWay } from "./bays.ts";
-import { heightAt } from "../walls/profiles.ts";
+import { heightAt, highest, lowest, type Profile } from "../walls/profiles.ts";
 import {
   adjoiningCells,
   arrange,
@@ -43,6 +46,7 @@ import {
   facetedRoofs,
   floorAt,
   slabBearing,
+  spacesAt,
 } from "./context.ts";
 import { covers, type Plane, type RoofSurface } from "../walls/roofs.ts";
 import { outlinePoints } from "./facet.ts";
@@ -64,7 +68,23 @@ export interface Openness {
   at(p: RegionSample, z: number): boolean;
 }
 
-type Height = (p: Point) => number;
+/** A height that is the same everywhere, or one that varies over the plan. */
+type Height = number | ((p: Point) => number);
+
+const heightOver = (height: Height, p: Point) =>
+  typeof height === "number" ? height : height(p);
+
+/** The height that `choose` picks from some heights at each point: the most or the least of them. */
+function chosen(
+  choose: (...heights: number[]) => number,
+  heights: readonly Height[],
+): Height {
+  const flat = choose(...heights.filter((h) => typeof h === "number"));
+  const varying = heights.filter((h) => typeof h !== "number");
+  return varying.length === 0
+    ? flat
+    : (p) => choose(flat, ...varying.map((height) => height(p)));
+}
 
 /** The clear heights between two surfaces in one cell. */
 interface Clear {
@@ -88,12 +108,22 @@ interface Cell {
   thin: boolean;
 }
 
+/** The height of a profile along the edge that it runs over. */
+function heightAlong(profile: Profile, edge: Edge): Height {
+  const height = lowest(profile);
+  return height === highest(profile)
+    ? height
+    : (p) => heightAt(profile, distanceAlong(edge, p));
+}
+
 /** An outline that something fills between two heights, or a surface where they are the same. */
 interface Layer {
   ring: Ring;
   box: ReturnType<typeof boxOfRing>;
   low: Height;
   high: Height;
+  /** Whether it is a surface. */
+  flat?: boolean;
   /** The highest that the top reaches, which is its height wherever it is flat. */
   top?: number;
   mass?: PlanMass;
@@ -101,10 +131,15 @@ interface Layer {
   bays?: { arcade: ArcadeStanding; open: [number, number] };
 }
 
-const always =
-  (z: number): Height =>
-  () =>
-    z;
+/** The things of a list that may meet a box, in order. */
+function nearby<T extends { box: Cell["box"] }>(list: readonly T[]) {
+  const extentOf = ([x0, y0, x1, y1]: Cell["box"]): Box => ({
+    min: [x0, y0],
+    max: [x1, y1],
+  });
+  const find = finderOf(list, ({ box }) => extentOf(box));
+  return (box: Cell["box"]) => find(extentOf(box));
+}
 
 export function opennessOf(context: Context): Openness {
   const { plan } = context.bodies;
@@ -126,6 +161,8 @@ export function opennessOf(context: Context): Openness {
     ]),
     ...bends(context, roofs, layers),
   ]);
+  const layersNear = nearby(layers);
+  const spacesNear = nearby(spaces);
   const cells = new Map<Face, Cell>();
   for (const face of faces) {
     const box = boxOfRing(face.outer);
@@ -137,8 +174,10 @@ export function opennessOf(context: Context): Openness {
       clear: clearHeights(
         context,
         face.sample,
-        layers.filter(holds),
-        spaces.filter(holds).map(({ space }) => space),
+        layersNear(box).filter(holds),
+        spacesNear(box)
+          .filter(holds)
+          .map(({ space }) => space),
       ),
       thin: isThin(face),
     });
@@ -149,13 +188,13 @@ export function opennessOf(context: Context): Openness {
   for (const { face, box, clear, thin } of cells.values()) {
     if (thin) continue;
     const p = face.sample;
-    const here = spaces.filter(
+    const here = spacesNear(box).filter(
       (s) => boxesOverlap(s.box, box) && inRing(p, s.ring),
     );
     for (const { foot, head, sky, open } of clear) {
       // The top of a wall or a roof stands in the sky, within the outline of the space beneath.
       if (!open || sky) continue;
-      const from = foot(p);
+      const from = heightOver(foot, p);
       const [beneath] = here
         .map(({ space }) => ({ space, floor: floorAt(context, space, p) }))
         .filter(({ floor }) => floor <= from + leastGap)
@@ -178,18 +217,30 @@ export function opennessOf(context: Context): Openness {
         .filter((z) => z > above + SNAP);
       if (from >= Math.min(...over) - SNAP) continue;
       if (ceilingTop - from >= leastGap) rooms.add(id);
-      if (head(p) - ceilingTop >= leastGap) lofts.add(id);
+      if (heightOver(head, p) - ceilingTop >= leastGap) lofts.add(id);
     }
   }
+  // Only the outlines of the cells and their open heights are kept.
+  const cellsNear = nearby(
+    [...cells.values()].map(({ face: { outer, holes }, box, clear }) => ({
+      face: { outer, holes },
+      box,
+      clear: clear
+        .flatMap((c) => (c.parts ? [...c.parts.values()] : [c]))
+        .filter(({ open }) => open)
+        .map(({ foot, head }) => ({ foot, head })),
+    })),
+  );
   return {
     rooms,
     lofts,
     at: (p, z) => {
-      for (const { face, box, clear } of cells.values()) {
+      for (const { face, box, clear } of cellsNear([p[0], p[1], p[0], p[1]])) {
         if (holdsPoint(box, p) && inFace(p, face))
-          return clear
-            .flatMap((c) => (c.parts ? [...c.parts.values()] : [c]))
-            .some((c) => c.open && c.foot(p) < z && z < c.head(p));
+          return clear.some(
+            ({ foot, head }) =>
+              heightOver(foot, p) < z && z < heightOver(head, p),
+          );
       }
       return true;
     },
@@ -212,18 +263,18 @@ function layersOf(context: Context, roofs: readonly RoofSurface[]): Layer[] {
     outline: Parameters<typeof outlinePoints>[0],
     low: number,
     top: number,
-  ): Layer => ({ ...layer(outline, always(low), always(top)), top });
+  ): Layer => ({ ...layer(outline, low, top), top });
   return [
     ...pieces.flat().flatMap(({ body, base, top, outline }) => {
       const stretch = walls.stretches[body.stretch];
       const edge = stretch?.edge;
       const sloping = edge?.shape === "segment" && body.top;
       const low: Height = sloping
-        ? (p) => Math.max(base, heightAt(body.base, distanceAlong(edge, p)))
-        : always(base);
+        ? chosen(Math.max, [base, heightAlong(body.base, edge)])
+        : base;
       const high: Height = sloping
-        ? (p) => Math.min(top, heightAt(sloping, distanceAlong(edge, p)))
-        : always(top);
+        ? chosen(Math.min, [top, heightAlong(sloping, edge)])
+        : top;
       const stands = stretch?.bands[body.band]?.stands;
       if (stands?.is !== "arcade")
         return [{ ...layer(outline, low, high), top }];
@@ -231,13 +282,13 @@ function layersOf(context: Context, roofs: readonly RoofSurface[]): Layer[] {
       const crown = crownOf(context, stands);
       return [
         {
-          ...layer(outline, low, (p) => Math.min(high(p), sill)),
+          ...layer(outline, low, chosen(Math.min, [high, sill])),
           bays: {
             arcade: stands,
             open: [sill, crown] as [number, number],
           },
         },
-        { ...layer(outline, (p) => Math.max(low(p), crown), high), top },
+        { ...layer(outline, chosen(Math.max, [low, crown]), high), top },
       ];
     }),
     ...fills.map(({ outline, base, top }) =>
@@ -251,12 +302,11 @@ function layersOf(context: Context, roofs: readonly RoofSurface[]): Layer[] {
       const top = space.ofPlot ? undefined : space.ceilingTop;
       const slice = ceilingSlice(context, space);
       if (top === undefined || slice === undefined) return [];
-      const height = always(top);
-      return [{ ...layer(slice.outline, height, height), top }];
+      return [{ ...layer(slice.outline, top, top), flat: true, top }];
     }),
     ...roofs.map((roof) => {
       const height: Height = (p) => roof.heightAt(p);
-      return layer(roof.outline, height, height);
+      return { ...layer(roof.outline, height, height), flat: true };
     }),
   ];
 }
@@ -349,17 +399,19 @@ function clearHeights(
   const fill = (low: Height, high: Height, kept: [number, number][]) => {
     let from = low;
     for (const [base, top] of kept.sort((a, b) => a[0] - b[0])) {
-      if (base >= high(p)) break;
-      if (base > from(p)) solids.push({ low: from, high: always(base) });
-      if (top > from(p)) from = always(top);
+      if (base >= heightOver(high, p)) break;
+      if (base > heightOver(from, p)) solids.push({ low: from, high: base });
+      if (top > heightOver(from, p)) from = top;
     }
-    if (high(p) > from(p)) solids.push({ low: from, high });
+    if (heightOver(high, p) > heightOver(from, p))
+      solids.push({ low: from, high });
   };
   const own = spaces.filter((space) => !space.ofPlot);
+  const around = spacesAt(context, p);
   const court = spaces.find((space) => space.ofPlot);
   fill(
-    always(Number.NEGATIVE_INFINITY),
-    always(court && own.length === 0 ? floorAt(context, court, p) : 0),
+    Number.NEGATIVE_INFINITY,
+    court && own.length === 0 ? floorAt(context, court, p) : 0,
     own
       .filter((space) => floorAt(context, space, p) < 0)
       .map((space) => [
@@ -368,10 +420,10 @@ function clearHeights(
       ]),
   );
   for (const space of own) {
-    const under = slabBearing(context, space, p);
+    const under = slabBearing(context, space, p, around);
     const floor = floorAt(context, space, p);
     if (typeof under === "number" && under < floor)
-      solids.push({ low: always(under), high: always(floor) });
+      solids.push({ low: under, high: floor });
   }
   const { plan, walls } = context.bodies;
   const bays = layers.flatMap((layer) => (layer.bays ? [layer.bays] : []));
@@ -379,9 +431,9 @@ function clearHeights(
     bays
       .filter(({ arcade }) => givesWay(plan, walls, arcade, mass))
       .map(({ open }) => open);
-  for (const { low, high, mass } of layers) {
-    if (low === high) surfaces.push(low);
-    else if (high(p) > low(p))
+  for (const { low, high, flat, mass } of layers) {
+    if (flat) surfaces.push(low);
+    else if (heightOver(high, p) > heightOver(low, p))
       fill(
         low,
         high,
@@ -395,27 +447,40 @@ function clearHeights(
   const bounds = [
     ...solids.flatMap(({ low, high }) => [low, high]),
     ...surfaces,
-  ].map((height) => ({ height, z: height(p) }));
+  ].map((height) => ({ height, z: heightOver(height, p) }));
+  const levels = bounds
+    .filter(({ height }) => typeof height === "number")
+    .map(({ z }) => z)
+    .sort((a, b) => a - b);
+  const varying = bounds.filter(({ height }) => typeof height !== "number");
   const between = (from: number, to: number): Clear => {
-    const below = bounds.filter(({ z }) => z <= from + SNAP);
-    const above = bounds.filter(({ z }) => z >= to - SNAP && z < Infinity);
+    const below = varying.filter(({ z }) => z <= from + SNAP);
+    const above = varying.filter(({ z }) => z >= to - SNAP && z < Infinity);
     return {
-      foot: (q) => Math.max(...below.map(({ height }) => height(q))),
-      head: (q) => Math.min(...above.map(({ height }) => height(q))),
+      foot: chosen(Math.max, [
+        levels.findLast((z) => z <= from + SNAP) ?? Number.NEGATIVE_INFINITY,
+        ...below.map(({ height }) => height),
+      ]),
+      head: chosen(Math.min, [
+        levels.find((z) => z >= to - SNAP) ?? Number.POSITIVE_INFINITY,
+        ...above.map(({ height }) => height),
+      ]),
       sky: to === Number.POSITIVE_INFINITY,
       open: false,
     };
   };
-  solids.sort((a, b) => a.low(p) - b.low(p));
+  solids.sort((a, b) => heightOver(a.low, p) - heightOver(b.low, p));
   const clear: Clear[] = [];
   let foot = Number.NEGATIVE_INFINITY;
   for (const [low, high] of [
-    ...solids.map((s) => [s.low(p), s.high(p)] as const),
+    ...solids.map(
+      (s) => [heightOver(s.low, p), heightOver(s.high, p)] as const,
+    ),
     [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY] as const,
   ]) {
     if (low > foot + SNAP && foot > Number.NEGATIVE_INFINITY) {
       const inside = surfaces
-        .map((height) => height(p))
+        .map((height) => heightOver(height, p))
         .filter((z) => z > foot + SNAP && z < low - SNAP)
         .sort((a, b) => a - b);
       [foot, ...inside].forEach((from, i) => {
@@ -432,6 +497,7 @@ function neighboursOf(
   cells: ReadonlyMap<Face, Cell>,
 ): (a: Point, b: Point) => Face | undefined {
   const adjoining = adjoiningCells([...cells.keys()]);
+  const cellsNear = nearby([...cells.values()]);
   return (a, b) => {
     const beside = adjoining(a, b);
     const length = distance(a, b);
@@ -439,7 +505,7 @@ function neighboursOf(
     // The arrangement leaves out cells of almost no area, so look for the cell beyond one.
     const past = scale(right(sub(b, a)), (10 * SNAP) / length);
     const p = add(scale(add(a, b), 0.5), past);
-    for (const { face, box } of cells.values())
+    for (const { face, box } of cellsNear([...p, ...p]))
       if (holdsPoint(box, p) && inFace(p, face)) return face;
     return undefined;
   };
@@ -455,8 +521,8 @@ function flood(
   across: (a: Point, b: Point) => Face | undefined,
 ): void {
   const outdoors: Clear = {
-    foot: always(0),
-    head: always(Number.POSITIVE_INFINITY),
+    foot: 0,
+    head: Number.POSITIVE_INFINITY,
     sky: true,
     open: true,
   };
@@ -472,47 +538,66 @@ function flood(
     to.parts ??= new Map();
     if (to.parts.has(source)) return;
     const part: Clear = {
-      foot: (p) => Math.max(from.foot(p), to.foot(p)),
-      head: (p) => Math.min(from.head(p), to.head(p)),
+      foot: chosen(Math.max, [from.foot, to.foot]),
+      head: chosen(Math.min, [from.head, to.head]),
       sky: from.sky && to.sky,
       open: true,
     };
     to.parts.set(source, part);
     queue.push([face, part, source]);
   };
-  const edgesOf = ({ outer, holes }: Face) =>
-    [outer, ...holes].flatMap((ring) =>
-      ring.map((a, i) => [a, ring[(i + 1) % ring.length] as Point] as const),
-    );
+  // The edges of a cell that are long enough for a gap, each with points along it and what is beyond.
+  const edges = new Map<Face, { points: Point[]; beside?: Face }[]>();
+  const edgesOf = (face: Face) => {
+    let found = edges.get(face);
+    if (found === undefined) {
+      found = [face.outer, ...face.holes]
+        .flatMap((ring) =>
+          ring.map((a, i): [Point, Point] => [
+            a,
+            ring[(i + 1) % ring.length] as Point,
+          ]),
+        )
+        .filter(([a, b]) => distance(a, b) >= leastGap)
+        .map(([a, b]) => ({
+          points: [0.02, 0.25, 0.5, 0.75, 0.98].map((t) =>
+            add(a, scale(sub(b, a), t)),
+          ),
+          beside: across(a, b),
+        }));
+      edges.set(face, found);
+    }
+    return found;
+  };
   for (const { face, clear, thin } of cells.values())
     for (const c of clear)
       if (
         (c.sky && !thin) ||
         edgesOf(face).some(
-          ([a, b]) => across(a, b) === undefined && meet(c, outdoors, a, b),
+          ({ points, beside }) =>
+            beside === undefined && meet(c, outdoors, points),
         )
       )
         reach(face, c, outdoors, outdoors);
   for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
     const [face, from, source] = next;
-    for (const [a, b] of edgesOf(face)) {
-      const beside = across(a, b);
+    for (const { points, beside } of edgesOf(face)) {
       if (beside === undefined) continue;
       for (const to of cells.get(beside)?.clear ?? [])
-        if (!to.open && meet(from, to, a, b)) reach(beside, to, from, source);
+        if (!to.open && meet(from, to, points)) reach(beside, to, from, source);
     }
   }
 }
 
-/**
- * Whether two clear heights have a gap between them anywhere along the edge they share. An edge
- * shorter than the least gap, such as the end of a strip, is too narrow for one.
- */
-function meet(one: Clear, other: Clear, a: Point, b: Point): boolean {
-  if (distance(a, b) < leastGap) return false;
-  return [0.02, 0.25, 0.5, 0.75, 0.98].some((t) => {
-    const p = add(a, scale(sub(b, a), t));
-    const foot = Math.max(one.foot(p), other.foot(p));
-    return Math.min(one.head(p), other.head(p)) - foot >= leastGap;
-  });
+/** Whether two clear heights have a gap between them at any of some points along the edge they share. */
+function meet(one: Clear, other: Clear, points: readonly Point[]): boolean {
+  const apart = (p: Point) => {
+    const foot = Math.max(heightOver(one.foot, p), heightOver(other.foot, p));
+    const head = Math.min(heightOver(one.head, p), heightOver(other.head, p));
+    return head - foot >= leastGap;
+  };
+  const varies = [one.foot, other.foot, one.head, other.head].some(
+    (height) => typeof height !== "number",
+  );
+  return varies ? points.some(apart) : apart(points[0] as Point);
 }

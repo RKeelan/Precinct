@@ -27,7 +27,8 @@ import {
   scale,
   sub,
 } from "../model/vector.ts";
-import { boxesMeet } from "../walls/box.ts";
+import { type Box, boxesMeet, boxOfPoints, pointBox } from "../walls/box.ts";
+import { type Extent, finderOf } from "../walls/extent-index.ts";
 import {
   cutsMass,
   hasFloor,
@@ -68,7 +69,10 @@ import {
   solidAt,
   slabBearing,
   slabSupportRings,
-  regionRings,
+  partsNear,
+  piecesOf,
+  pointInRegionBeside,
+  spacesNear,
   markBeyondBoundary,
   heightBeside,
   onSegment,
@@ -390,9 +394,14 @@ function makeSidesUnderWalls(
   clear: Ring,
 ): void {
   const areas = areasOf(space, context.lod);
-  const { pieces, plan } = context.bodies;
+  const { plan } = context.bodies;
   const box = boxOfRing(clear);
-  const masonry = [...pieces.flat(), ...plan.masses]
+  const [x0, y0, x1, y1] = box;
+  const near: Box = { min: [x0, y0], max: [x1, y1] };
+  const masonry = [
+    ...partsNear(context, piecesOf(context.bodies), near),
+    ...partsNear(context, plan.masses, near),
+  ]
     .map(({ outline }) => outlinePoints(outline, context.lod))
     .filter((ring) => boxesOverlap(box, boxOfRing(ring)));
   const boundaries = [clear, ...areas.map(({ ring }) => ring), ...masonry];
@@ -419,10 +428,11 @@ function makeSidesUnderWalls(
         const length = distance(a, b);
         if (length <= 1e-9) continue;
         const inward = scale(right(sub(b, a)), -1 / length);
-        const beside = pointBeside(
+        const beside = pointInRegionBeside(
+          context,
           scale(add(a, b), 0.5),
           scale(inward, -1),
-          regionRings(context, space.floor),
+          space.floor,
         );
         if (inRing(beside, clear)) continue;
         const underWall = solidAt(context, beside).some(
@@ -618,16 +628,19 @@ function makeUnderside(
   underside: number,
 ): void {
   const { lod } = context;
-  const { plan, pieces, fills } = context.bodies;
+  const { plan } = context.bodies;
   const lowest = Math.min(underside, unsupportedUnderside(space));
   if (!(space.floor - lowest > 1e-6)) return;
   const ring = outlinePoints(space.outline, lod);
   const box = boxOfRing(ring);
+  const [x0, y0, x1, y1] = box;
+  const around: Box = { min: [x0, y0], max: [x1, y1] };
+  const near: Extent = { ...around, low: lowest - 0.02, high: space.floor };
   const meets = (other: Ring) => boxesOverlap(box, boxOfRing(other));
   const rings: Ring[] = [
     ring,
     ...cutting.map((s) => s.ring),
-    ...slabSupportRings(context, space).filter(meets),
+    ...slabSupportRings(context, space, around).filter(meets),
   ];
   // The areas that are sunk through the slab, or into the part of it that is deeper than the rest.
   const highest = Math.max(underside, unsupportedUnderside(space));
@@ -642,7 +655,7 @@ function makeUnderside(
     );
     if (clear !== undefined) rings.push(outlinePoints(clear.outline, lod));
   }
-  for (const other of plan.spaces) {
+  for (const other of spacesNear(context, around)) {
     if (other === space) continue;
     const r = outlinePoints(other.outline, lod);
     if (!meets(r)) continue;
@@ -665,14 +678,12 @@ function makeUnderside(
   }
   const spans = (base: number, top: number) =>
     base < space.floor - 1e-6 && top > lowest - 0.02;
-  for (const list of pieces) {
-    for (const piece of list) {
-      if (!spans(piece.base, piece.top)) continue;
-      const r = outlinePoints(piece.outline, lod);
-      if (meets(r)) rings.push(r);
-    }
+  for (const piece of partsNear(context, piecesOf(context.bodies), near)) {
+    if (!spans(piece.base, piece.top)) continue;
+    const r = outlinePoints(piece.outline, lod);
+    if (meets(r)) rings.push(r);
   }
-  for (const fill of fills) {
+  for (const fill of partsNear(context, context.bodies.fills, near)) {
     if (!spans(fill.base, fill.top ?? Number.POSITIVE_INFINITY)) continue;
     const r = outlinePoints(fill.outline, lod);
     if (meets(r)) rings.push(r);
@@ -683,28 +694,29 @@ function makeUnderside(
     if (meets(r)) rings.push(r);
   }
   const bearingAt = (p: RegionSample) => slabBearing(context, space, p);
-  const openBelow = (p: RegionSample, underside: number): Side | undefined => {
-    if (!inRing(p, ring) || cutting.some((s) => inRing(p, s.ring))) {
-      return undefined;
-    }
-    const inSlab = heightBeside(context, p, underside, 1);
-    if (solidAt(context, p).some(([a, b]) => a <= inSlab && inSlab <= b)) {
-      return undefined;
-    }
+  /**
+   * Which side of the underside shows at a point of the slab, over an open space or over a wall
+   * beside a vault. `open` is left out over such a wall.
+   */
+  const seenBelow = (
+    p: RegionSample,
+    underside: number,
+  ): { open?: Side; seen?: Side } => {
     const below = beyondVertical(context, p, underside, -1);
-    if (below.is === "air") return "outside";
-    if (below.is !== "space") return undefined;
-    const closes =
-      below.space.ceilingTop !== undefined &&
-      below.space.ceilingTop >= underside - 1e-6;
-    return closes ? undefined : below.side;
-  };
-  const overWall = (p: RegionSample, underside: number) => {
+    let open: Side | undefined;
+    if (below.is === "air") open = "outside";
+    else if (below.is === "space") {
+      const { ceilingTop } = below.space;
+      const closes = ceilingTop !== undefined && ceilingTop >= underside - 1e-6;
+      if (!closes) open = below.side;
+    }
+    const seen = open ?? besideVault(context, p, underside, below);
+    if (seen === undefined) return {};
     // A wall or a mass that stands on the underside, or through it, has a foot of its own.
-    const z = heightBeside(context, p, underside, 1);
-    return solidAt(context, p).some(([a, b]) => a <= z && z <= b)
-      ? undefined
-      : besideVault(context, p, underside);
+    const inSlab = heightBeside(context, p, underside, 1);
+    return solidAt(context, p).some(([a, b]) => a <= inSlab && inSlab <= b)
+      ? {}
+      : { open, seen };
   };
   /** The ground beside an area. There is none beneath the rest of a floor that takes its place. */
   const groundBeside = (p: Point) =>
@@ -712,7 +724,7 @@ function makeUnderside(
   /** The slab of another space beside this one. */
   const deckAt = (middle: Point, out: Point) => {
     const p = pointBeside(middle, out, rings) as RegionSample;
-    const other = plan.spaces.find(
+    const other = spacesNear(context, pointBox(p)).find(
       (s) =>
         s !== space &&
         !s.ofPlot &&
@@ -747,9 +759,9 @@ function makeUnderside(
       beyondVertical(context, face.sample, surface, -1).is === "hidden";
     const inGround = surface <= 1e-6;
     const sunk = !inSlab && underside > 1e-6 && inGround;
-    const side = through ? undefined : openBelow(face.sample, underside);
-    const seen =
-      side ?? (through ? undefined : overWall(face.sample, underside));
+    const { open: side, seen } = through
+      ? {}
+      : seenBelow(face.sample, underside);
     if (seen !== undefined)
       writeFlat(
         shell,
@@ -1142,9 +1154,10 @@ export function makeGround(
   const holes = groundShafts(context, shell, shafts, covered);
   const inPlot = (p: Point) =>
     inRing(p, plot) && !covered(p) && !holes.some((r) => inRing(p, r));
+  const carriedNear = finderOf(carried, ({ ring }) => boxOfPoints(ring));
   const carrierOf = (p: Point) => {
     let best: (typeof carried)[number] | undefined;
-    for (const c of carried) {
+    for (const c of carriedNear(pointBox(p))) {
       if (!inRing(p, c.ring)) continue;
       // A building's space stands over the plot's spaces around it.
       if (

@@ -43,6 +43,29 @@ export function sideOf(spot: Spot, face: Face): Side {
   return face === "inside" || face === "left" ? spot.near : opposite(spot.near);
 }
 
+const keyOf = (on: Id, edge: number) => `${edge} ${on}`;
+
+const stretchesByEdge = new WeakMap<Stretch[], Map<string, number[]>>();
+
+/** The stretches, in order, that an edge of a space or a segment of a free-standing wall runs over. */
+function stretchesOn(stretches: Stretch[], on: Id, edge: number): number[] {
+  let byEdge = stretchesByEdge.get(stretches);
+  if (byEdge === undefined) {
+    byEdge = new Map();
+    for (const [index, { edges, freeWall }] of stretches.entries()) {
+      const keys = new Set(edges.map((e) => keyOf(e.space, e.edge)));
+      if (freeWall !== undefined) keys.add(keyOf(freeWall.wall, freeWall.edge));
+      for (const key of keys) {
+        const list = byEdge.get(key);
+        if (list === undefined) byEdge.set(key, [index]);
+        else list.push(index);
+      }
+    }
+    stretchesByEdge.set(stretches, byEdge);
+  }
+  return byEdge.get(keyOf(on, edge)) ?? [];
+}
+
 /** Where a distance along an edge of a space, or a segment of a free-standing wall's path, lies. */
 export function spotOf(
   layout: Layout,
@@ -55,7 +78,9 @@ export function spotOf(
   const edge = space?.outline[edgeNumber] ?? wall?.edges[edgeNumber];
   if (edge === undefined) return undefined;
   const clamped = Math.max(0, Math.min(edge.length, at));
-  for (const [index, stretch] of layout.walls.stretches.entries()) {
+  const { stretches } = layout.walls;
+  for (const index of stretchesOn(stretches, on, edgeNumber)) {
+    const stretch = stretches[index] as Stretch;
     const along =
       space !== undefined
         ? stretch.edges.find((e) => e.space === on && e.edge === edgeNumber)

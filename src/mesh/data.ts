@@ -194,10 +194,9 @@ export function checkPieces(model: {
         `${name(i, piece)} ends at ${start + count}, past the ${buffer.indices.length} indices of ${piece.material}`,
       );
     } else {
-      byBuffer.set(piece.material, [
-        ...(byBuffer.get(piece.material) ?? []),
-        i,
-      ]);
+      const places = byBuffer.get(piece.material);
+      if (places === undefined) byBuffer.set(piece.material, [i]);
+      else places.push(i);
     }
   });
   for (const [material, buffer] of Object.entries(model.buffers)) {

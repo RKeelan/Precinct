@@ -2,12 +2,14 @@
 import { arcadeName } from "../bodies/arcades.ts";
 import type { Body } from "../bodies/types.ts";
 import { bodyHeightsAt } from "../bodies/junctions.ts";
-import { topAt } from "../bodies/interiors.ts";
+import { reachesOver, topAt } from "../bodies/interiors.ts";
+import { bodiesOn } from "../bodies/layout.ts";
 import { newell } from "../mesh/vec3.ts";
 import { type Edge, stationAt } from "../model/edges.ts";
-import { overlap } from "../model/region.ts";
 import type {
   Layout,
+  MeshData,
+  Piece,
   Placement,
   RoofPlacement,
   Side,
@@ -24,6 +26,7 @@ import {
   add,
   cross,
   degreesOf,
+  direction,
   dot,
   left,
   normalise,
@@ -31,7 +34,8 @@ import {
   scale,
   sub,
 } from "../model/vector.ts";
-import { boxesMeet } from "../walls/box.ts";
+import { type Box, boxesMeet, boxOfPoints, pointBox } from "../walls/box.ts";
+import { type Extent, ExtentIndex, finderOf } from "../walls/extent-index.ts";
 import type { Stretch } from "../walls/types.ts";
 import { constructionAt } from "../walls/construction.ts";
 import { heightAt } from "../walls/profiles.ts";
@@ -156,11 +160,23 @@ function join(cells: Face[]): Face[] {
       if (!edges.delete(edgeKey(b, a))) edges.set(edgeKey(a, b), [a, b]);
     }
   }
+  const cellsNear = finderOf(cells, (cell) => boxOfPoints(cell.outer));
   return arrange([...edges.values()]).filter(
     (face) =>
-      cells.some((cell) => inFace(face.sample, cell)) ||
-      cells.some((cell) => inFace(cell.sample, face)),
+      cellsNear(pointBox(face.sample)).some((cell) =>
+        inFace(face.sample, cell),
+      ) ||
+      cellsNear(boxOfPoints(face.outer)).some((cell) =>
+        inFace(cell.sample, face),
+      ),
   );
+}
+
+/** The faces of the walls, which are numbered in order. */
+export interface WallFaces {
+  count: number;
+  /** The description of each face, left out where nothing needs them. */
+  described?: WallFace[];
 }
 
 /** Groups visibility cells while keeping the ordinary shell's triangulation and attribution. */
@@ -170,7 +186,7 @@ export function describeFaces(
   offset: number,
   holes: PlaneHole[],
   visible: VisibleFace[],
-  result: WallFace[],
+  result: WallFaces,
 ): (region: VisibleFace, buffer: string, points: Ring) => number | undefined {
   const across = left(direction);
   const onPlane = (u: number) =>
@@ -238,15 +254,16 @@ export function describeFaces(
     groups.set(key, group);
   }
   for (const group of groups.values()) {
+    const itemsNear = finderOf(group, ({ face }) => boxOfPoints(face.outer));
     for (const outline of join(group.map((item) => item.face))) {
-      const included = group.filter((item) =>
+      const included = itemsNear(boxOfPoints(outline.outer)).filter((item) =>
         inFace(item.face.sample, outline),
       );
       const first = included[0];
       if (first === undefined) continue;
-      const id = result.length;
+      const id = result.count++;
       const buffer = bufferAt(first.region, first.face.sample[1]);
-      result.push(
+      result.described?.push(
         describe(
           context,
           direction,
@@ -546,7 +563,7 @@ function runOf(
   origin: Point,
   facet: CurvedFacet | undefined,
 ): RunMeasure {
-  const { walls, bodies } = context.bodies;
+  const { walls } = context.bodies;
   const { edge } = walls.stretches[body.stretch] as Stretch;
   if (facet !== undefined) return curvedRun(context, body, axis, origin, facet);
   const indices = new Set([body.stretch]);
@@ -561,8 +578,8 @@ function runOf(
           continue;
         if (
           walls.stretches[end.stretch]?.edge.shape === "segment" &&
-          bodies.some(
-            (b) => b.stretch === end.stretch && b.thickness === body.thickness,
+          bodiesOn(context.bodies, end.stretch).some(
+            (b) => b.thickness === body.thickness,
           )
         )
           indices.add(end.stretch);
@@ -577,8 +594,10 @@ function runOf(
       pointKey(left.edge.start).localeCompare(pointKey(right.edge.start))
     );
   });
-  const [first] = bodies
-    .filter((b) => indices.has(b.stretch) && b.thickness === body.thickness)
+  const [first] = [...indices]
+    .sort((a, b) => a - b)
+    .flatMap((i) => bodiesOn(context.bodies, i))
+    .filter((b) => b.thickness === body.thickness)
     .flatMap((b) => {
       const stretch = walls.stretches[b.stretch] as Stretch;
       const owner = owningEdge(stretch, b);
@@ -757,7 +776,7 @@ function junctionsOf(
   top: number,
   width: number,
 ): WallJunction[] {
-  const { walls, bodies } = context.bodies;
+  const { walls } = context.bodies;
   const nodes = new Set(
     stretches.flatMap((i) => {
       const s = walls.stretches[i] as Stretch;
@@ -771,12 +790,10 @@ function junctionsOf(
     const incident = (walls.adjacency[node] ?? []).flatMap((end) => {
       const s = walls.stretches[end.stretch] as Stretch;
       const at = end.outgoing ? 0 : s.edge.length;
-      return bodies
-        .filter((b) => b.stretch === end.stretch)
-        .map((b) => {
-          const { base: low, top: high } = bodyHeightsAt(b, at);
-          return { end, s, b, low, high };
-        });
+      return bodiesOn(context.bodies, end.stretch).map((b) => {
+        const { base: low, top: high } = bodyHeightsAt(b, at);
+        return { end, s, b, low, high };
+      });
     });
     const oblique = incident
       .map((i) => Math.abs(cross(axis, i.end.tangent)))
@@ -990,7 +1007,7 @@ function stacked(context: Context, a: WallFace, b: WallFace): boolean {
         !u.ofPlot &&
         !v.ofPlot &&
         boxesMeet(u.box, v.box) &&
-        overlap(u.outline, v.outline)
+        reachesOver(u, v)
       );
     }),
   );
@@ -1093,6 +1110,111 @@ function roofSoffits(
   }));
 }
 
+/** The groups of placements that stand against walls. */
+const OBSTACLES: ReadonlySet<Placement["group"]> = new Set([
+  "support",
+  "course",
+  "fixture",
+  "construction",
+  "ceiling",
+  "stair",
+] as const);
+
+/** The box round some points in plan. */
+function planOf(points: readonly (Point | Vec3)[]): Box {
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  return {
+    min: [Math.min(...xs), Math.min(...ys)],
+    max: [Math.max(...xs), Math.max(...ys)],
+  };
+}
+
+function extentOf(points: readonly Vec3[]): Extent {
+  const zs = points.map((p) => p[2]);
+  return { ...planOf(points), low: Math.min(...zs), high: Math.max(...zs) };
+}
+
+/** The extent of a face and of the space that its relief can take up in front of it. */
+function envelopeOf({ frame, outline }: WallFace, height: number): Extent {
+  const { origin, rotation } = frame;
+  const axis = direction(rotation);
+  const width = Math.max(...outline.map((p) => p[0]));
+  const from: Point = [origin[0], origin[1]];
+  const to = add(from, scale(axis, width));
+  const out = scale(left(axis), -MAX_PROJECTION);
+  return {
+    ...planOf([from, to, add(from, out), add(to, out)]),
+    low: origin[2],
+    high: origin[2] + height,
+  };
+}
+
+/** An extent that holds the box round a placement, whichever way the box is turned in plan. */
+function roundPlacement({ bounds: { min, max }, frame }: Placement): Extent {
+  const { origin, rotation } = frame;
+  const middle = scale(add([min[0], min[1]], [max[0], max[1]]), 1 / 2);
+  const along = direction(rotation);
+  const centre = add(
+    [origin[0], origin[1]],
+    add(scale(along, middle[0]), scale(left(along), middle[1])),
+  );
+  // Turned any way, the box lies in a circle through its corners, and so in every square round it.
+  // The square's corners are farthest from the centre, by half the box's diagonal times root two.
+  const reach = Math.SQRT1_2 * Math.hypot(max[0] - min[0], max[1] - min[1]);
+  return {
+    min: sub(centre, [reach, reach]),
+    max: add(centre, [reach, reach]),
+    low: origin[2] + min[2],
+    high: origin[2] + max[2],
+  };
+}
+
+/**
+ * Finds faces turned the same way that have a level foot at the height of the other's level top, or
+ * the other way round, over a shared length, however far apart they are.
+ */
+function levelEdgesOf(faces: readonly WallFace[]) {
+  const edgesOf = ({ frame, boundaries }: WallFace) => {
+    const { origin, rotation } = frame;
+    const start = dot([origin[0], origin[1]], direction(rotation));
+    return boundaries.flatMap(({ kind, points }) => {
+      const [a, b] = points;
+      if ((kind !== "foot" && kind !== "top") || !a || !b) return [];
+      if (Math.abs(a[1] - b[1]) > SNAP) return [];
+      const z = origin[2] + a[1];
+      const [from, to] = a[0] < b[0] ? [a[0], b[0]] : [b[0], a[0]];
+      return [{ kind, z, from: start + from, to: start + to }];
+    });
+  };
+  const edges = faces.flatMap((face, place) =>
+    edgesOf(face).map((edge) => ({ ...edge, place, face })),
+  );
+  const turnOf = ({ frame }: WallFace) => ((frame.rotation % 360) + 360) % 360;
+  // Each edge is filed by the way its face is turned, in degrees, and its stations.
+  const extentOfEdge = (
+    turn: number,
+    { from, to, z }: { from: number; to: number; z: number },
+  ): Extent => ({ min: [turn, from], max: [turn, to], low: z, high: z });
+  const index = new ExtentIndex(edges.length, (i) => {
+    const edge = edges[i] as (typeof edges)[number];
+    return extentOfEdge(turnOf(edge.face), edge);
+  });
+  return {
+    /** The places in the list of the faces that stand so to `face`, and perhaps others. */
+    offsetFrom(face: WallFace): number[] {
+      const turn = turnOf(face);
+      return edgesOf(face).flatMap((edge) =>
+        [turn - 360, turn, turn + 360]
+          .flatMap((t) => index.meeting(extentOfEdge(t, edge)))
+          .map((i) => edges[i] as (typeof edges)[number])
+          .filter(({ kind }) => kind !== edge.kind)
+          .map(({ place }) => place),
+      );
+    },
+  };
+}
+
 /** A conservative reservation for each placement intersecting the wall's relief envelope. */
 export function reserveWallFaces(
   context: Context,
@@ -1104,31 +1226,59 @@ export function reserveWallFaces(
     p.group === "roof" && "facets" in p ? roofSoffits(p) : [],
   );
   const masses = new Set(context.bodies.plan.masses.map((mass) => mass.id));
-  const obstructions = shell.pieces.flatMap((piece) => {
-    if (
-      piece.wallPart === undefined &&
-      (piece.part === "wall" || piece.part === "party") &&
-      !masses.has(piece.feature)
-    )
-      return [];
-    const buffer = shell.buffers[piece.material];
-    if (buffer === undefined) return [];
-    const triangles: { ground: boolean; points: Vec3[] }[] = [];
-    for (let i = piece.start; i < piece.start + piece.count; i += 3) {
-      const points = [i, i + 1, i + 2].map((j): Vec3 => {
-        const v = 3 * (buffer.indices[j] as number);
-        return [
-          buffer.positions[v] as number,
-          buffer.positions[v + 1] as number,
-          buffer.positions[v + 2] as number,
-        ];
-      });
-      triangles.push({ ground: piece.part === "ground", points });
+  // The first index of each triangle that can stand in the way of a face's relief, and its piece.
+  const triangles: number[] = [];
+  const piecesOf: number[] = [];
+  if (faces.some(({ projection }) => projection > 0))
+    for (const [k, piece] of shell.pieces.entries()) {
+      if (
+        piece.wallPart === undefined &&
+        (piece.part === "wall" || piece.part === "party") &&
+        !masses.has(piece.feature)
+      )
+        continue;
+      if (shell.buffers[piece.material] === undefined) continue;
+      for (let i = piece.start; i < piece.start + piece.count; i += 3) {
+        triangles.push(i);
+        piecesOf.push(k);
+      }
     }
-    return triangles;
-  });
+  const pieceOf = (triangle: number) =>
+    shell.pieces[piecesOf[triangle] as number] as Piece;
+  const pointsOf = (triangle: number): Vec3[] => {
+    const { indices, positions } = shell.buffers[
+      pieceOf(triangle).material
+    ] as MeshData;
+    const first = triangles[triangle] as number;
+    return [first, first + 1, first + 2].map((j): Vec3 => {
+      const v = 3 * (indices[j] as number);
+      return [
+        positions[v] as number,
+        positions[v + 1] as number,
+        positions[v + 2] as number,
+      ];
+    });
+  };
+  const triangleIndex = new ExtentIndex(triangles.length, (i) =>
+    extentOf(pointsOf(i)),
+  );
+  // A strip that covers a roof reserves the heights that it has over a face, whatever the face's.
+  const soffitIndex = new ExtentIndex(soffits.length, (i) =>
+    planOf((soffits[i] as (typeof soffits)[number]).polygon),
+  );
+  const obstacles = placements.filter(({ group }) => OBSTACLES.has(group));
+  const obstacleIndex = new ExtentIndex(obstacles.length, (i) =>
+    roundPlacement(obstacles[i] as Placement),
+  );
   const heights = faces.map((f) => Math.max(...f.outline.map((p) => p[1])));
-  for (const face of faces) {
+  const envelopes = faces.map((face, i) => envelopeOf(face, heights[i] ?? 0));
+  const faceIndex = new ExtentIndex(
+    faces.length,
+    (i) => envelopes[i] as Extent,
+  );
+  const levelEdges = levelEdgesOf(faces);
+  for (const [place, face] of faces.entries()) {
+    const envelope = envelopes[place] as Extent;
     const { origin, rotation } = face.frame;
     const axis: Point = [
       Math.cos((rotation * Math.PI) / 180),
@@ -1150,7 +1300,8 @@ export function reserveWallFaces(
       return [dot(d, axis), dot(d, out), p[2] - origin[2]];
     };
     if (face.projection > 0) {
-      for (const { ground, points } of obstructions) {
+      for (const triangle of triangleIndex.meeting(envelope)) {
+        const points = pointsOf(triangle);
         // Whether every point lies beyond each side of the envelope. Few triangles come near a face.
         let before = true;
         let after = true;
@@ -1179,13 +1330,15 @@ export function reserveWallFaces(
           -1,
         );
         if (clipped.length === 0) continue;
-        const margin = ground ? 4 * SNAP : 0.002;
+        const margin = pieceOf(triangle).part === "ground" ? 4 * SNAP : 0.002;
         reserve(
           clipped.flatMap(([x]) => [x - margin, x + margin]),
           clipped.flatMap(([, , z]) => [z - margin, z + margin]),
         );
       }
-      for (const { polygon, overhang } of soffits) {
+      const { min, max } = envelope;
+      for (const i of soffitIndex.meeting({ min, max })) {
+        const { polygon, overhang } = soffits[i] as (typeof soffits)[number];
         let clipped = polygon.map(local);
         clipped = clipCover(clipped, 0, 0, 1);
         clipped = clipCover(clipped, 0, width, -1);
@@ -1217,16 +1370,8 @@ export function reserveWallFaces(
         );
       }
     }
-    for (const p of placements) {
-      if (
-        p.group !== "support" &&
-        p.group !== "course" &&
-        p.group !== "fixture" &&
-        p.group !== "construction" &&
-        p.group !== "ceiling" &&
-        p.group !== "stair"
-      )
-        continue;
+    for (const i of obstacleIndex.meeting(envelope)) {
+      const p = obstacles[i] as Placement;
       const { min, max } = p.bounds;
       const angle = (p.frame.rotation * Math.PI) / 180;
       const points = [min[0], max[0]].flatMap((x) =>
@@ -1271,7 +1416,12 @@ export function reserveWallFaces(
     }
     // Sweep adjacent faces outwards. The overlap of the two envelopes is kept flat;
     // the small margin keeps the returns of the relief clear of one another as well.
-    for (const [i, other] of faces.entries()) {
+    const others = new Set([
+      ...faceIndex.meeting(envelope),
+      ...levelEdges.offsetFrom(face),
+    ]);
+    for (const i of [...others].sort((a, b) => a - b)) {
+      const other = faces[i] as WallFace;
       if (face === other) continue;
       const [a, b, z] = local(other.frame.origin);
       const h = heights[i] as number;

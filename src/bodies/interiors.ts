@@ -44,6 +44,18 @@ import { thicknessOf } from "../walls/extensions.ts";
 import type { ClearInterior, InteriorSlice } from "./types.ts";
 import { sliceAt } from "./layout.ts";
 
+const inWalls = new WeakMap<readonly PlanSpace[], PlanSpace[]>();
+
+/** The spaces within walls, in order. */
+function spacesInWalls({ spaces }: Plan): PlanSpace[] {
+  let found = inWalls.get(spaces);
+  if (found === undefined) {
+    found = spaces.filter(({ space }) => space.inWall);
+    inWalls.set(spaces, found);
+  }
+  return found;
+}
+
 /** The clear interior that removes masonry at this point and height. */
 export function cavityAt(
   plan: Plan,
@@ -57,9 +69,9 @@ export function cavityAt(
   ) => placePoint(point, outline) === "inside",
   heightPoint = p,
 ): PlanSpace | undefined {
-  return plan.spaces.find((space) => {
-    if (!(mass === undefined ? space.space.inWall : cutsMass(space, mass)))
-      return false;
+  const spaces = mass === undefined ? spacesInWalls(plan) : plan.spaces;
+  return spaces.find((space) => {
+    if (mass !== undefined && !cutsMass(space, mass)) return false;
     const slice = sliceAt(interiors.get(space.id), z);
     return (
       slice !== undefined &&
@@ -111,7 +123,7 @@ export function lengthsOf(
 const roomsOver = new WeakMap<PlanSpace, Map<PlanSpace, boolean>>();
 
 /** Whether a room stands over part of another in plan, rather than only against its edge. */
-function reachesOver(upper: PlanSpace, lower: PlanSpace): boolean {
+export function reachesOver(upper: PlanSpace, lower: PlanSpace): boolean {
   let found = roomsOver.get(lower);
   if (found === undefined) {
     found = new Map();

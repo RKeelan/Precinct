@@ -18,8 +18,13 @@ import { distanceAlong, placePoint, within } from "../model/region.ts";
 import { centroid, meetings } from "../model/shape.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
 import { add, distance, type Point, scale, sub } from "../model/vector.ts";
-import { type Box, holds } from "./box.ts";
-import type { Plan, PlanMass, PlanSpace } from "./plan.ts";
+import { type Box, holds, pointBox } from "./box.ts";
+import {
+  type Plan,
+  type PlanMass,
+  type PlanSpace,
+  spacesNear,
+} from "./plan.ts";
 import type { Report } from "./report.ts";
 import { ceilingBeneath } from "./slabs.ts";
 
@@ -148,7 +153,7 @@ function checkSlab(plan: Plan, space: PlanSpace, report: Report): void {
     const below = pointsInsideBoth(space.outline, roof.outline).some((p) => {
       const underside = ceilingBeneath(
         space,
-        plan.spaces.filter((s) => holds(s.outline, s.box, p)),
+        spacesNear(plan, pointBox(p)).filter((s) => holds(s.outline, s.box, p)),
         plan.masses.filter((m) => holds(m.outline, m.box, p)),
       );
       if (underside === undefined) return false;

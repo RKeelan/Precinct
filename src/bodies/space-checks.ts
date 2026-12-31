@@ -19,10 +19,19 @@ import { overlap, placePoint } from "../model/region.ts";
 import { meetings } from "../model/shape.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
 import { type Box, boxOf } from "../walls/box.ts";
+import { type Extent, ExtentIndex } from "../walls/extent-index.ts";
 import type { PlanSpace } from "../walls/plan.ts";
 import { planeHeight } from "../walls/roofs.ts";
 import { pointsOver, topAt } from "./interiors.ts";
-import { boxesMeet, type Layout, shared, topOf } from "./layout.ts";
+import {
+  boxesMeet,
+  fillsNear,
+  type Layout,
+  piecesNear,
+  shared,
+  topOf,
+} from "./layout.ts";
+import type { Body } from "./types.ts";
 
 /** Whether the top of a space is the same everywhere over it. */
 function levelTop(space: PlanSpace): boolean {
@@ -88,9 +97,17 @@ export function checkSpaceOverlaps(layout: Layout): void {
   const spaces = [...layout.plan.spaces].sort((a, b) =>
     a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
   );
+  const extents = spaces.map((space) => {
+    const { box, floor } = space;
+    // The top of a space open to its roofs differs from place to place.
+    if (space.space.inWall || !levelTop(space)) return box;
+    return { ...box, low: floor, high: topAt(layout.plan, space, [0, 0]) };
+  });
+  const index = ExtentIndex.of(extents);
   for (const [i, a] of spaces.entries()) {
-    for (const b of spaces.slice(i + 1)) {
-      if (a.ofPlot !== b.ofPlot) continue;
+    for (const j of index.meeting(extents[i] as Extent)) {
+      const b = spaces[j] as PlanSpace;
+      if (j <= i || a.ofPlot !== b.ofPlot) continue;
       if (!boxesMeet(a.box, b.box)) continue;
       const path = `${b.space.path}/outline`;
       if (a.space.inWall || b.space.inWall) {
@@ -141,18 +158,25 @@ export function checkInteriorsClear(layout: Layout): void {
             roofMayReach(layout, outline, box, s.section, low + TOLERANCE))
         );
       });
-    for (const [index, body] of layout.bodies.entries()) {
+    const near = slices.map((s) => ({
+      ...s.section,
+      low: s.base,
+      high: s.top,
+    }));
+    for (const { body: index, piece } of near.flatMap((extent) =>
+      piecesNear(layout, extent),
+    )) {
+      const body = layout.bodies[index] as Body;
       const plots = ofPlot(layout, body.stretch);
       if (body.derived ? space.ofPlot !== plots : space.ofPlot || !plots) {
         continue;
       }
-      for (const piece of layout.pieces[index] ?? []) {
-        if (meets(body.name, piece.base, piece.top, piece.outline, piece.box)) {
-          hit.add(body.name);
-        }
+      if (meets(body.name, piece.base, piece.top, piece.outline, piece.box)) {
+        hit.add(body.name);
       }
     }
-    for (const fill of layout.fills) {
+    for (const place of near.flatMap((extent) => fillsNear(layout, extent))) {
+      const fill = layout.fills[place] as Layout["fills"][number];
       if (!fill.derived) continue;
       if (fill.stretches.some((s) => ofPlot(layout, s) !== space.ofPlot)) {
         continue;

@@ -19,6 +19,7 @@ import {
   highest,
   lower,
   lowerOf,
+  lowest,
   type Profile,
   somewhereAbove,
   upper,
@@ -219,9 +220,17 @@ export function bandsOf(
   const left = sideRanges(spaces.filter((s) => s.side === "left"));
   const right = sideRanges(spaces.filter((s) => s.side === "right"));
   const bands: RawBand[] = [];
+  const spanOf = ({ range: { base, top } }: { range: Range }) => ({
+    low: base === undefined ? Number.NEGATIVE_INFINITY : lowest(base),
+    high: top === undefined ? Number.POSITIVE_INFINITY : highest(top),
+  });
+  const rightSpans = right.map(spanOf);
   for (const l of left) {
-    for (const r of right) {
+    const { low: from, high: to } = spanOf(l);
+    for (const [i, r] of right.entries()) {
       if (!all && l.space === undefined && r.space === undefined) continue;
+      const span = rightSpans[i] as { low: number; high: number };
+      if (from >= span.high || span.low >= to) continue;
       const range = intersect(l.range, r.range);
       if (range === undefined) continue;
       const band: RawBand = { ...range };

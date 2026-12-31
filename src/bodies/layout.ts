@@ -2,6 +2,7 @@
 
 import type { BuildingModel, Id } from "../model/types.ts";
 import type { Box } from "../walls/box.ts";
+import { type Extent, ExtentIndex } from "../walls/extent-index.ts";
 import type { Plan } from "../walls/plan.ts";
 import type { Report } from "../walls/report.ts";
 import type { Stretch, Walls } from "../walls/types.ts";
@@ -38,6 +39,76 @@ export function shared(a0: number, a1: number, b0: number, b1: number): number {
 /** The top of a slice, unlimited where it states none. */
 export function topOf(slice: { top?: number }): number {
   return slice.top ?? Number.POSITIVE_INFINITY;
+}
+
+const bodiesByStretch = new WeakMap<readonly Body[], Map<number, Body[]>>();
+
+/** The bodies that stand on a stretch, in order. */
+export function bodiesOn(
+  { bodies }: Pick<Layout, "bodies">,
+  stretch: number,
+): readonly Body[] {
+  let byStretch = bodiesByStretch.get(bodies);
+  if (byStretch === undefined) {
+    byStretch = Map.groupBy(bodies, (body) => body.stretch);
+    bodiesByStretch.set(bodies, byStretch);
+  }
+  return byStretch.get(stretch) ?? [];
+}
+
+/** A piece of a body, with the index of the body. */
+export interface PieceOf {
+  body: number;
+  piece: BodyPiece;
+}
+
+const pieceIndexes = new WeakMap<
+  BodyPiece[][],
+  { all: PieceOf[]; index: ExtentIndex }
+>();
+
+/** The pieces of bodies that meet an extent or come within a few millimetres of it, in order. */
+export function piecesNear(
+  { pieces }: Pick<Layout, "pieces">,
+  extent: Extent,
+): PieceOf[] {
+  let found = pieceIndexes.get(pieces);
+  if (found === undefined) {
+    const all = pieces.flatMap((list, body) =>
+      list.map((piece) => ({ body, piece })),
+    );
+    const index = ExtentIndex.of(
+      all.map(({ piece: { box, base, top } }) => ({
+        ...box,
+        low: base,
+        high: top,
+      })),
+    );
+    found = { all, index };
+    pieceIndexes.set(pieces, found);
+  }
+  const { all, index } = found;
+  return index.meeting(extent).map((i) => all[i] as PieceOf);
+}
+
+const fillIndexes = new WeakMap<Layout["fills"], ExtentIndex>();
+
+/**
+ * The places in the layout's list of the fills of junctions that meet an extent or come within a
+ * few millimetres of it, in order.
+ */
+export function fillsNear(
+  { fills }: Pick<Layout, "fills">,
+  extent: Extent,
+): number[] {
+  let index = fillIndexes.get(fills);
+  if (index === undefined) {
+    index = ExtentIndex.of(
+      fills.map((fill) => ({ ...fill.box, low: fill.base, high: fill.top })),
+    );
+    fillIndexes.set(fills, index);
+  }
+  return index.meeting(extent);
 }
 
 /** The slice of a clear interior that holds a height. */

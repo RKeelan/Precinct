@@ -16,7 +16,11 @@ import { freezeMesh, type GrowableMesh } from "../mesh/data.ts";
 import { cross, dot, sub } from "../mesh/vec3.ts";
 import type { Point } from "../model/vector.ts";
 import type { Ring } from "./arrangement.ts";
-import { type SeamSpan, ordinaryPerimeter } from "./wall-perimeter.ts";
+import {
+  type Edge,
+  type SeamSpan,
+  ordinaryPerimeter,
+} from "./wall-perimeter.ts";
 
 /** What a face of the shell belongs to. */
 export interface Owner {
@@ -63,7 +67,9 @@ const white = [1, 1, 1];
 export class Shell {
   private readonly groups = new Map<string, Group>();
   private readonly dividedReveals = new Set<string>();
+  /** The spans of the wall faces that are still being written. */
   private readonly wallSpans = new Map<number, SeamSpan[]>();
+  private readonly wallPerimeters = new Map<number, Edge[]>();
 
   /** Shares edge subdivisions between a divided reveal and the surrounding shell. */
   shareRevealEdges(feature: string): void {
@@ -72,13 +78,26 @@ export class Shell {
 
   addWallSpans(face: number | undefined, spans: () => SeamSpan[]): void {
     if (face === undefined) return;
+    if (this.wallPerimeters.has(face))
+      throw new Error("A closed wall face can't take more spans");
     const list = this.wallSpans.get(face) ?? [];
     for (const span of spans()) list.push(span);
     this.wallSpans.set(face, list);
   }
 
-  wallPerimeter(face: number) {
-    return ordinaryPerimeter(this.wallSpans.get(face) ?? []);
+  /**
+   * Replaces the spans of the wall faces written so far with their perimeters, which hold much
+   * less. No more spans can be added to those faces.
+   */
+  closeWallFaces(): void {
+    for (const [face, spans] of this.wallSpans)
+      this.wallPerimeters.set(face, ordinaryPerimeter(spans));
+    this.wallSpans.clear();
+  }
+
+  wallPerimeter(face: number): Edge[] {
+    this.closeWallFaces();
+    return this.wallPerimeters.get(face) ?? [];
   }
 
   private group(owner: Owner): Group {
