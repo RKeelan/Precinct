@@ -873,6 +873,23 @@ describe("openings", () => {
     ],
   ]);
 
+  test("allows the rise at a splayed face to exceed its height by exactly 1 mm", () => {
+    const file = changed((_, h) => {
+      h.openings = {
+        arch: {
+          on: "hall",
+          edge: 0,
+          at: 4,
+          width: 0.5,
+          height: 0.4,
+          head: "round",
+          back: { width: 1.002, height: 0.5 },
+        },
+      };
+    });
+    expect(findingsOf(file)).toEqual([]);
+  });
+
   test("an inset greater than the wall's thickness", () => {
     const findings = findingsOf(
       changed((_, h) => {

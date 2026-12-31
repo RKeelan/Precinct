@@ -332,6 +332,12 @@ function riseWritten(file: File.BuildingFile, path: string): boolean {
   return valueAt(file, `${path}/rise`) !== undefined;
 }
 
+/** Allow for rounding when scaling a rise to a face exactly at the tolerance limit. */
+function riseExceedsHeight(rise: number, height: number): boolean {
+  const rounding = 4 * Number.EPSILON * Math.max(rise, height);
+  return rise - height > TOLERANCE + rounding;
+}
+
 /** Checks a hole's head, its face sizes, its inset and its filling's dimensions. */
 function checkHole(
   hole: Hole,
@@ -344,7 +350,7 @@ function checkHole(
   if (hole.head === "circle" && !near(hole.width, hole.height)) {
     report("/height", "a circular hole's width and height must be equal");
   }
-  if (hole.rise !== undefined && above(hole.rise, hole.height)) {
+  if (hole.rise !== undefined && riseExceedsHeight(hole.rise, hole.height)) {
     report(
       riseStated ? "/rise" : "/head",
       `the head's rise of ${round(hole.rise)} is greater than the hole's height of ${hole.height}`,
@@ -360,7 +366,7 @@ function checkHole(
       report(`/${face}`, `the ${face} is smaller than the hole`);
     }
     const rise = riseAtWidth(hole, size.width);
-    if (above(rise, size.height)) {
+    if (riseExceedsHeight(rise, size.height)) {
       report(
         `/${face}/height`,
         `the head's rise of ${round(rise)} at the ${face} is greater than its height of ${size.height}`,

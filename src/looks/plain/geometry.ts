@@ -477,10 +477,16 @@ export function mitre(before: Vec2, after: Vec2): Vec2 {
 /** A convex polygon, anticlockwise, with each edge moved inward by `d` and each corner mitred. */
 export function inset(polygon: readonly Vec2[], d: number): Vec2[] {
   return polygon.map((p, i) => {
-    const m = mitre(
-      left(sub2(p, at(polygon, i - 1))),
-      left(sub2(at(polygon, i + 1), p)),
-    );
+    // A jamb can end where it starts. Keep both vertices aligned with the outer
+    // profile, but use the two nonzero edges at the corner for the mitre.
+    const neighbour = (step: number) => {
+      for (let k = 1; k < polygon.length; k++) {
+        const q = at(polygon, i + k * step);
+        if (Math.hypot(q[0] - p[0], q[1] - p[1]) > 1e-9) return q;
+      }
+      return p;
+    };
+    const m = mitre(left(sub2(p, neighbour(-1))), left(sub2(neighbour(1), p)));
     return [p[0] + m[0] * d, p[1] + m[1] * d];
   });
 }

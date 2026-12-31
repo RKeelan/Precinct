@@ -714,6 +714,24 @@ describe("an opening in a round room", () => {
     },
   );
 
+  test("keeps the springing of a splayed arch at or above the sill", () => {
+    // The rise at each face is 100.8 mm, within 1 mm of the available 100 mm.
+    const size = { width: 2.52, height: 0.1, drop: 0.1 };
+    const model = modelOf(
+      rotunda(3.4, 0.5, "wall", {
+        at: 5,
+        width: 2,
+        height: 0.09,
+        sill: 0.5,
+        head: "segmental",
+        rise: 0.08,
+        front: size,
+        back: size,
+      }),
+    );
+    expect(shellGaps(layOut(model, "full"))).toEqual([]);
+  });
+
   test("is cut whole from the flat side of a mass, askew", () => {
     const opening = { at: 3.9, width: 0.8, height: 1.5, sill: 0.7, depth: 0.1 };
     const model = modelOf(rotunda(3.4, 0.4, "mass", opening));
