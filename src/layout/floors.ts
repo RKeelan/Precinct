@@ -469,7 +469,7 @@ export function makeFloors(
   shell: Shell,
   shafts: PlanShaft[],
   visit?: VisitFloor,
-  openLofts: ReadonlySet<Id> = new Set(),
+  tops?: { spaces: ReadonlySet<Id>; part: "ceiling" | "cap" },
 ): void {
   const { plan } = context.bodies;
   const undersides: [PlanSpace, PlanShaft[], number][] = [];
@@ -494,9 +494,8 @@ export function makeFloors(
     }
     const { ceiling } = space.space;
     const flat = typeof ceiling === "object" && !ceiling.vault;
-    // An open loft shows the upper side of the ceiling or vault, even over an enclosed room.
-    const capped = openLofts.has(space.id);
-    if ((flat || capped) && space.ceilingTop !== undefined) {
+    const upper = tops?.spaces.has(space.id) ? tops.part : undefined;
+    if ((flat || upper !== undefined) && space.ceilingTop !== undefined) {
       const top = space.ceilingTop;
       const slice = ceilingSlice(context, space);
       if (slice !== undefined) {
@@ -535,10 +534,10 @@ export function makeFloors(
               top,
               false,
             );
-          if (capped)
+          if (upper !== undefined)
             writeFlat(
               shell,
-              { ...owner, part: "cap", side: "outside" },
+              { ...owner, part: upper, side: "outside" },
               face.triangles,
               top,
               true,

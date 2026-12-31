@@ -606,6 +606,42 @@ describe("an opening that does not fit in its curved wall is refused", () => {
   });
 });
 describe("an opening in a round room", () => {
+  const splay = { width: 2, height: 2.2, drop: 0.1 };
+  test.each([
+    ["the arch crosses the ceiling", { height: 2.1 }, true],
+    ["only the back crosses it", { back: splay }, true],
+    [
+      "the front faces the room and crosses it",
+      { face: "inside", front: splay },
+      true,
+    ],
+    ["only the outside face crosses it", { front: splay }, false],
+    [
+      "the dropped sill puts the crown at the ceiling",
+      { back: { ...splay, drop: 0.2 } },
+      false,
+    ],
+  ] as const)("the top of a flat ceiling when %s", (_, change, exposed) => {
+    const file = rotunda(3.4, 0.5, "wall", {
+      at: 5,
+      width: 1.3,
+      height: 1.8,
+      sill: 1,
+      head: "pointed",
+      ...change,
+    });
+    expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+    const layout = layOut(modelOf(file), "full");
+    expect(shellGaps(layout)).toEqual([]);
+    const cast = caster(layout as unknown as Model);
+    const above = cast([0, 0, 3.1], [0, 0, -1]);
+    expect(above?.piece.part).toBe("ceiling");
+    expect((above?.normal[2] ?? 0) > 0).toBe(exposed);
+    const below = cast([0, 0, 2.9], [0, 0, 1]);
+    expect(below?.piece.part).toBe("ceiling");
+    expect(below?.normal[2]).toBeLessThan(0);
+  });
+
   const randomRotunda = (random: () => number) => {
     const between = (a: number, b: number) => rounded(a + (b - a) * random());
     const pick = <T>(...of: T[]) => of[Math.floor(random() * of.length)] as T;
