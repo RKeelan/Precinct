@@ -6,7 +6,7 @@
 
 import { layoutOf } from "../bodies/derive.ts";
 import { cavityAt, topAt } from "../bodies/interiors.ts";
-import { type Layout as Bodies, sliceAt } from "../bodies/layout.ts";
+import { type Layout as Bodies, sliceAt, topOf } from "../bodies/layout.ts";
 import { type Placed, placeAll } from "../bodies/opening-checks.ts";
 import type { Body } from "../bodies/types.ts";
 import type { Placement, Side, Vec3 } from "../look.ts";
@@ -298,10 +298,17 @@ export function regionRings(
   for (const space of plan.spaces) {
     include(space.outline);
     const interior = interiors.get(space.id);
-    const slice = atLevel
-      ? (sliceAt(interior, z) ?? sliceAt(interior, z - 1e-5))
-      : (sliceAt(interior, z) ?? sliceAt(interior, space.floor + 1e-4));
-    if (slice !== undefined) include(slice.outline);
+    if (atLevel) {
+      // A room can widen above a wall top. Divide the level along both
+      // outlines even when the adjoining slices round to different heights.
+      for (const slice of interior?.slices ?? [])
+        if (slice.base <= z + SNAP && topOf(slice) >= z - SNAP)
+          include(slice.outline);
+    } else {
+      const slice =
+        sliceAt(interior, z) ?? sliceAt(interior, space.floor + 1e-4);
+      if (slice !== undefined) include(slice.outline);
+    }
     for (const { ring } of areasIn(space, context.lod)) rings.push(ring);
   }
   for (const piece of pieces.flat())
