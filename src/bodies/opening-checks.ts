@@ -38,7 +38,14 @@ import { boxOf } from "../walls/box.ts";
 import { heightAt, knotsOfBoth, lowest } from "../walls/profiles.ts";
 import type { Band, Side, Stretch } from "../walls/types.ts";
 import { thicknessOf } from "../walls/extensions.ts";
-import { boxesMeet, type Layout, shared, topOf } from "./layout.ts";
+import {
+  boxesMeet,
+  fillsNear,
+  type Layout,
+  piecesNear,
+  shared,
+  topOf,
+} from "./layout.ts";
 import {
   across,
   covers,
@@ -288,18 +295,12 @@ function cutOutline(p: Placed): Edge[] {
 /** How far past a face of its wall an opening's cut is taken to run, to meet what stands there. */
 const BEYOND = 0.01;
 
-/** The stretches the edge an opening is on runs over. */
-function ownStretches(layout: Layout, on: Id, edge: number): Set<number> {
-  const own = new Set<number>();
-  for (const [index, s] of layout.walls.stretches.entries()) {
-    if (
-      s.edges.some((e) => e.space === on && e.edge === edge) ||
-      (s.freeWall?.wall === on && s.freeWall.edge === edge)
-    ) {
-      own.add(index);
-    }
-  }
-  return own;
+/** Whether the edge an opening is on runs over a stretch. */
+function isOwn({ on, edge }: Opening, stretch: Stretch): boolean {
+  return (
+    stretch.edges.some((e) => e.space === on && e.edge === edge) ||
+    (stretch.freeWall?.wall === on && stretch.freeWall.edge === edge)
+  );
 }
 
 /** Where a placed opening cuts its wall. */
@@ -390,22 +391,21 @@ function backed(layout: Layout, p: Placed): boolean {
 function clearOfEnds(layout: Layout, p: Placed): boolean {
   const cut = cutOutline(p);
   const box = boxOf(cut);
-  const own = ownStretches(layout, p.opening.on, p.opening.edge);
-  for (const [index, body] of layout.bodies.entries()) {
-    if (own.has(body.stretch)) continue;
-    for (const piece of layout.pieces[index] ?? []) {
-      if (shared(piece.base, piece.top, p.low, p.high) <= TOLERANCE) continue;
-      if (boxesMeet(box, piece.box) && overlap(cut, piece.outline)) {
-        return false;
-      }
-    }
+  const near = { ...box, low: p.low, high: p.high };
+  for (const { piece } of piecesNear(layout, near)) {
+    if (shared(piece.base, piece.top, p.low, p.high) <= TOLERANCE) continue;
+    if (!boxesMeet(box, piece.box)) continue;
+    const stretch = layout.walls.stretches[piece.body.stretch] as Stretch;
+    if (!isOwn(p.opening, stretch) && overlap(cut, piece.outline)) return false;
   }
-  return !layout.fills.some(
-    (f) =>
+  return !fillsNear(layout, near).some((place) => {
+    const f = layout.fills[place] as Layout["fills"][number];
+    return (
       shared(f.base, topOf(f), p.low, p.high) > TOLERANCE &&
       boxesMeet(box, f.box) &&
-      overlap(cut, f.outline),
-  );
+      overlap(cut, f.outline)
+    );
+  });
 }
 
 /**

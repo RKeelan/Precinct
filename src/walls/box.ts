@@ -17,6 +17,22 @@ export function boxOf(edges: readonly Edge[]): Box {
   return { min: [minX, minY], max: [maxX, maxY] };
 }
 
+/** The box round some points. */
+export function boxOfPoints(points: readonly Point[]): Box {
+  const min: Point = [Infinity, Infinity];
+  const max: Point = [-Infinity, -Infinity];
+  for (const [x, y] of points) {
+    min[0] = Math.min(min[0], x);
+    min[1] = Math.min(min[1], y);
+    max[0] = Math.max(max[0], x);
+    max[1] = Math.max(max[1], y);
+  }
+  return { min, max };
+}
+
+/** A box that holds only a point. */
+export const pointBox = (p: Point): Box => ({ min: p, max: p });
+
 /** Whether two boxes meet, within the tolerance. */
 export function boxesMeet(a: Box, b: Box): boolean {
   return (

@@ -43,7 +43,6 @@ import {
   sub,
 } from "../model/vector.ts";
 import {
-  pointBeside,
   boundaryStations,
   arrange,
   inRing,
@@ -57,6 +56,7 @@ import {
   type PlaneHole,
   describeFaces,
   type VisibleFace,
+  type WallFaces,
 } from "./wall-faces.ts";
 import { sourceBoundary, triangleSeams } from "./wall-perimeter.ts";
 import {
@@ -72,7 +72,11 @@ import {
   massCutAt,
   massHolds,
   preferredMass,
+  partsNear,
+  piecesOf,
+  pointInRegionBeside,
   regionRings,
+  spacesNear,
   beyondBoundary,
   markBeyondBoundary,
   holdsAt,
@@ -113,8 +117,10 @@ import {
   hasFloor,
   type PlanMass,
   type PlanSpace,
+  spacesNear as planSpacesNear,
 } from "../walls/plan.ts";
-import { boxesMeet } from "../walls/box.ts";
+import { boxesMeet, boxOfPoints, pointBox } from "../walls/box.ts";
+import { finderOf } from "../walls/extent-index.ts";
 import { planeHeight } from "../walls/roofs.ts";
 import { cavityRoofLimits, cavityRoofRings } from "./cavity-geometry.ts";
 import { lineWithin } from "./openness.ts";
@@ -989,12 +995,16 @@ function builtBodies(context: Context): { body: Body; index: number }[] {
   return built;
 }
 
-/** Makes the walls, the fills of their junctions, and the reveals of the holes in them. */
+/**
+ * Makes the walls, the fills of their junctions, and the reveals of the holes in them. The faces of
+ * the walls are returned only where `describesFaces` asks for them.
+ */
 export function makeWalls(
   context: Context,
   shell: Shell,
   holes: HoleFrame[],
   arcades: ArcadePlacement[],
+  describesFaces = true,
 ): { faces: WallFace[]; bays: OpenBay[] } {
   const { bodies } = context;
   const gathered = new Gathered();
@@ -1132,6 +1142,7 @@ export function makeWalls(
     }
   }
   writeSlopes(context, shell, gathered.slopes);
+  const builtByName = Map.groupBy(built, ({ body }) => body.name);
   for (const fill of bodies.fills) {
     if (fill.top === undefined) continue;
     const ring = outlinePoints(fill.outline, context.lod);
@@ -1139,6 +1150,9 @@ export function makeWalls(
       { from: fill.base, construction: fill.construction, name: fill.name },
       ...fill.finishes,
     ];
+    const beside = [...new Set(fill.walls)]
+      .flatMap((name) => builtByName.get(name) ?? [])
+      .sort((a, b) => a.index - b.index);
     for (const [index, finish] of finishes.entries()) {
       const to = finishes[index + 1]?.from ?? fill.top;
       const maker: Maker = {
@@ -1148,8 +1162,7 @@ export function makeWalls(
       for (let k = 0; k < ring.length; k++) {
         const a = ring[k] as Point;
         const b = ring[(k + 1) % ring.length] as Point;
-        const [adjoining] = built.flatMap(({ body }) => {
-          if (!fill.walls.includes(body.name)) return [];
+        const [adjoining] = beside.flatMap(({ body }) => {
           const side = [body.left, body.right].find((face) =>
             alongFace(a, b, face),
           );
@@ -1286,7 +1299,8 @@ export function makeWalls(
     for (const { z, ring } of ledgesAcross(frame))
       gathered.level(z).through.push(ring);
   }
-  const wallFaces: WallFace[] = [];
+  const wallFaces: WallFaces = { count: 0 };
+  if (describesFaces) wallFaces.described = [];
   for (const plane of gathered.planes.all)
     writePlane(context, shell, plane, wallFaces, bays);
   for (const { frame, cut } of openings)
@@ -1310,7 +1324,7 @@ export function makeWalls(
       mappingFor([...normal, 0]),
     );
   for (const frame of holes) makeReveals(context, shell, frame);
-  return { faces: wallFaces, bays: allBays };
+  return { faces: wallFaces.described ?? [], bays: allBays };
 }
 
 /** A corner at one end of a party wall: how far its far face runs on there, through some heights. */
@@ -1810,7 +1824,7 @@ function writePlane(
   context: Context,
   shell: Shell,
   plane: Plane,
-  wallFaces: WallFace[],
+  wallFaces: WallFaces,
   bays: readonly OpenBay[],
 ): void {
   if (plane.faces.length === 0) return;
@@ -1830,6 +1844,9 @@ function writePlane(
       zMax = Math.max(zMax, z);
     }
   }
+  const boxOf = ({ ring }: { ring: Ring }) => boxOfPoints(ring);
+  const facesNear = finderOf(plane.faces, boxOf);
+  const holesNear = finderOf(plane.holes, boxOf);
   const segments: [Point, Point][] = [];
   for (const ring of rings) {
     for (let i = 0; i < ring.length; i++) {
@@ -1890,7 +1907,8 @@ function writePlane(
   };
   // The face divides where a space's clear interior or a floor area meets it, since what lies
   // beyond changes there, as where a curved open edge between two floors meets a wall's face.
-  for (const space of context.bodies.plan.spaces) {
+  const line = [uMin, uMax].map((u) => onPlane(plane, u));
+  for (const space of spacesNear(context, boxOfPoints(line))) {
     for (const slice of context.bodies.interiors.get(space.id)?.slices ?? []) {
       divide(outlinePoints(slice.outline, context.lod));
     }
@@ -2012,11 +2030,9 @@ function writePlane(
     const u = middleAcross(face.triangles, face.sample);
     const at = onPlane(plane, u);
     const backing = (facing: number) =>
-      pointBeside(at, scale(l, -facing), [
-        ...regionRings(context, z),
-        ...baysAt(bays, z),
-      ]);
-    let holding = plane.faces.flatMap((f) => {
+      pointInRegionBeside(context, at, scale(l, -facing), z, baysAt(bays, z));
+    const here = pointBox(face.sample);
+    let holding = facesNear(here).flatMap((f) => {
       if (!inRing(face.sample, f.ring)) return [];
       const { cut } = f.maker;
       if (cut === undefined) {
@@ -2030,6 +2046,7 @@ function writePlane(
             : massCutAt(context, p, z, undefined, at) !== undefined;
         return carved ? [] : [f];
       }
+      if (!context.bodies.plan.masses.length && !cut.space.inWall) return [];
       const p = backing(f.facing);
       const mass = massAt(context, p, z, at);
       if (f.maker.bay !== undefined)
@@ -2040,14 +2057,12 @@ function writePlane(
       if (mass !== undefined && clearedAt(bays, mass, p, z)) return [];
       const wall =
         cut.space.inWall && mass === undefined
-          ? context.bodies.pieces
-              .flat()
-              .find(
-                (piece) =>
-                  piece.base < z &&
-                  z < piece.top &&
-                  inRing(p, outlinePoints(piece.outline, context.lod)),
-              )
+          ? partsNear(context, piecesOf(context.bodies), pointBox(p)).find(
+              (piece) =>
+                piece.base < z &&
+                z < piece.top &&
+                inRing(p, outlinePoints(piece.outline, context.lod)),
+            )
           : undefined;
       if (wall !== undefined)
         return [
@@ -2062,7 +2077,7 @@ function writePlane(
       // Where the earth is beside the space instead, `makeGroundSides` makes its side.
       return mass === undefined ? [] : [{ ...f, maker: massMaker(mass) }];
     });
-    const cuts = plane.holes.filter((h) => inRing(face.sample, h.ring));
+    const cuts = holesNear(here).filter((h) => inRing(face.sample, h.ring));
     // The bay of an arcade takes the wall's face away and leaves that of a mass in the bay.
     if (cuts.some((h) => h.bay) && holding.some((f) => f.maker.part === "mass"))
       holding = holding.filter(
@@ -2124,7 +2139,10 @@ function writePlane(
       visible.push(region);
     }
     const eligible = region;
-    const boundary = eligible === undefined ? undefined : sourceBoundary(face);
+    const boundary =
+      eligible === undefined || wallFaces.described === undefined
+        ? undefined
+        : sourceBoundary(face);
     writes.push((faceAt) =>
       writeConstruction(
         shell,
@@ -2161,6 +2179,7 @@ function writePlane(
     wallFaces,
   );
   for (const write of writes) write(faceAt);
+  shell.closeWallFaces();
 }
 
 /**
@@ -2178,7 +2197,7 @@ function writeEarth(
   triangles: [Vec3, Vec3, Vec3][],
 ): void {
   const inward: Point = [-normal[0], -normal[1]];
-  const inner = pointBeside(at, inward, regionRings(context, z));
+  const inner = pointInRegionBeside(context, at, inward, z);
   const owner = (side: Side): Owner => ({
     buffer: maker.buffer,
     feature: maker.feature,
@@ -2264,7 +2283,7 @@ function writeLevel(
     for (const lower of plan.spaces) {
       if (Math.abs((lower.ceilingTop ?? Infinity) - z) > 1e-6) continue;
       if (
-        plan.spaces.some(
+        planSpacesNear(plan, lower.box).some(
           (upper) =>
             !upper.ofPlot &&
             upper.floor > z &&
@@ -2310,8 +2329,13 @@ function writeLevel(
       segments.push([ring[i] as Point, ring[(i + 1) % ring.length] as Point]);
     }
   }
+  const upNear = finderOf(level.up, (f) => boxOfPoints(f.ring));
+  const downNear = finderOf(level.down, (f) => boxOfPoints(f.ring));
+  const openNear = finderOf(level.open, boxOfPoints);
+  const throughNear = finderOf(level.through, boxOfPoints);
   for (const face of arrange(segments)) {
     const p = face.sample;
+    const here = pointBox(p);
     const visible = (f: LevelFace, inward: 1 | -1) =>
       inRing(p, f.ring) &&
       (f.maker.part !== "mass" ||
@@ -2329,11 +2353,11 @@ function writeLevel(
         (f) => visible(f, inward),
         (f) => f.maker.mass,
       );
-    const up = cap(level.up, -1);
-    const down = cap(level.down, 1);
+    const up = cap(upNear(here), -1);
+    const down = cap(downNear(here), 1);
     if ((up === undefined) === (down === undefined)) continue;
-    if (up !== undefined && level.open.some((r) => inRing(p, r))) continue;
-    if (level.through.some((r) => inRing(p, r))) continue;
+    if (up !== undefined && openNear(here).some((r) => inRing(p, r))) continue;
+    if (throughNear(here).some((r) => inRing(p, r))) continue;
     let side: Side;
     let maker: Maker;
     if (up !== undefined) {
@@ -2347,7 +2371,7 @@ function writeLevel(
       if (
         (up.maker.part === "mass" ||
           (atMass && massAt(context, p, heightBeside(context, p, z, -1)))) &&
-        plan.spaces.some((s) => {
+        spacesNear(context, here).some((s) => {
           const slice = sliceAt(context.bodies.interiors.get(s.id), z + 1e-5);
           return (
             !s.ofPlot &&
@@ -2366,7 +2390,7 @@ function writeLevel(
       maker = up.maker;
     } else {
       maker = (down as LevelFace).maker;
-      const resting = plan.spaces.some(
+      const resting = spacesNear(context, here).some(
         (s) =>
           s.ceilingTop !== undefined &&
           Math.abs(s.ceilingTop - z) <= 1e-6 &&
@@ -2432,14 +2456,16 @@ function revealBacking(context: Context, frame: HoleFrame) {
     (m) => boxesMeet(box, m.box) && m.bottom <= high && m.top >= low,
   );
   if (!masses.length) return undefined;
-  const walls = context.bodies.pieces.flat().flatMap((piece) => {
-    if (piece.base > high || piece.top < low || !boxesMeet(box, piece.box))
-      return [];
-    const edge = context.bodies.walls.stretches[piece.body.stretch]?.edge;
-    return wallCells(roofWallBody(piece, edge, context.lod, high + 1)).map(
-      (planes) => ({ planes, body: piece.body }),
-    );
-  });
+  const walls = partsNear(context, piecesOf(context.bodies), box).flatMap(
+    (piece) => {
+      if (piece.base > high || piece.top < low || !boxesMeet(box, piece.box))
+        return [];
+      const edge = context.bodies.walls.stretches[piece.body.stretch]?.edge;
+      return wallCells(roofWallBody(piece, edge, context.lod, high + 1)).map(
+        (planes) => ({ planes, body: piece.body }),
+      );
+    },
+  );
   const cells = walls.map(({ planes }) => planes);
   const prism = (outline: readonly Edge[], bottom: number, top: number) =>
     penetrationCells({

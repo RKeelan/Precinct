@@ -16,6 +16,7 @@ import type {
   Space,
 } from "../model/types.ts";
 import { type Box, boxOf } from "./box.ts";
+import { ExtentIndex } from "./extent-index.ts";
 import { type RoofSurface, roofSurfaces } from "./roofs.ts";
 
 export interface PlanSpace {
@@ -94,6 +95,21 @@ export interface Plan {
   masses: PlanMass[];
   roofs: RoofSurface[];
   walls: PlanWall[];
+}
+
+const spaceIndexes = new WeakMap<PlanSpace[], ExtentIndex>();
+
+/** The spaces whose boxes meet a box or come within a few millimetres of it, in order. */
+export function spacesNear(
+  { spaces }: Pick<Plan, "spaces">,
+  box: Box,
+): PlanSpace[] {
+  let index = spaceIndexes.get(spaces);
+  if (index === undefined) {
+    index = ExtentIndex.of(spaces.map(({ box }) => box));
+    spaceIndexes.set(spaces, index);
+  }
+  return index.meeting(box).map((i) => spaces[i] as PlanSpace);
 }
 
 /** The model in the plot's frame and z. */

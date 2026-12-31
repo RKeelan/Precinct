@@ -19,6 +19,7 @@ import { coincide, TOLERANCE } from "../model/tolerance.ts";
 import type { Id } from "../model/types.ts";
 import { distance, dot, type Point, scale } from "../model/vector.ts";
 import { boxesMeet, boxOf } from "./box.ts";
+import { ExtentIndex } from "./extent-index.ts";
 import type { NodeEnd } from "./types.ts";
 
 /** The edge of a space's outline, or the segment of a free-standing wall's path, a centreline is. */
@@ -224,20 +225,24 @@ export function buildGraph(
   // Edges whose boxes lie apart cannot meet.
   const lineBoxes = centrelines.map(({ edge }) => boxOf([edge]));
   const cutterBoxes = cutters.map((edge) => boxOf([edge]));
+  const lineIndex = ExtentIndex.of(lineBoxes);
+  const cutterIndex = ExtentIndex.of(cutterBoxes);
   for (let i = 0; i < centrelines.length; i++) {
     const a = centrelines[i];
     const box = lineBoxes[i];
     if (a === undefined || box === undefined) continue;
-    for (let j = i + 1; j < centrelines.length; j++) {
+    for (const j of lineIndex.meeting(box)) {
       const b = centrelines[j];
-      if (b === undefined || !boxesMeet(box, lineBoxes[j] ?? box)) continue;
+      if (j <= i || b === undefined || !boxesMeet(box, lineBoxes[j] ?? box))
+        continue;
       for (const p of meetings(a.edge, b.edge)) {
         const point = nodes.add(p);
         cutAt(i, p, point);
         cutAt(j, p, point);
       }
     }
-    for (const [k, cutter] of cutters.entries()) {
+    for (const k of cutterIndex.meeting(box)) {
+      const cutter = cutters[k] as Edge;
       if (!boxesMeet(box, cutterBoxes[k] ?? box)) continue;
       for (const p of meetings(a.edge, cutter))
         if (cutsAt(cutter, p, a.edge)) cutAt(i, p, nodes.add(p));

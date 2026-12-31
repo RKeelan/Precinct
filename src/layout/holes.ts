@@ -22,7 +22,7 @@ import {
   scale,
   sub,
 } from "../model/vector.ts";
-import { type Context, markBeyondBoundary } from "./context.ts";
+import { type Context, markBeyondBoundary, piecesOf } from "./context.ts";
 import { alongFace, type Lod, outlinePoints } from "./facet.ts";
 import { clipFace } from "./roof-geometry.ts";
 
@@ -278,8 +278,7 @@ function chordsOf(
     });
   };
   if (!placed.masonry)
-    return bodies.pieces
-      .flat()
+    return piecesOf(bodies)
       .filter(({ body }) => body.stretch === spot.stretch)
       .flatMap(({ outline, body, base, top }) =>
         chords(outline, body[side], base, top),
@@ -329,7 +328,7 @@ function mouthOf(
     const levels = [
       placed.low,
       placed.high,
-      ...context.bodies.pieces.flat().flatMap((p) => [p.base, p.top]),
+      ...piecesOf(context.bodies).flatMap((p) => [p.base, p.top]),
       ...context.bodies.plan.masses.flatMap((m) => [m.bottom, m.top]),
     ]
       .filter((z) => z >= placed.low && z <= placed.high)

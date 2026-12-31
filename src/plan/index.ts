@@ -44,6 +44,7 @@ import { heightAt, type Knot } from "../walls/profiles.ts";
 import { coincide, TOLERANCE } from "../model/tolerance.ts";
 import type { BodyPiece } from "../bodies/outlines.ts";
 import { boxOf, boxesMeet, holds } from "../walls/box.ts";
+import { finderOf } from "../walls/extent-index.ts";
 import { deriveWalls } from "../walls/derive.ts";
 import { cutsMass } from "../walls/plan.ts";
 
@@ -223,13 +224,16 @@ function section(
     r: (typeof rooms)[number],
     mass: (typeof massBodies)[number],
   ) => boxesMeet(r.space.box, mass.box) && overlap(r.outline, mass.outline);
+  const outlinesNear = finderOf(
+    [...solids, ...rooms.map((r) => r.outline)],
+    boxOf,
+  );
   const labels = rooms.map(({ name, outline }) => {
     // An outline that holds the whole room, such as a yard round a building or the mass a stair
     // is cut from, does not stand in the way of its name.
-    const others = [
-      ...solids,
-      ...rooms.filter((r) => r.outline !== outline).map((r) => r.outline),
-    ].filter((o) => !holdsAll(o, outline));
+    const others = outlinesNear(boxOf(outline)).filter(
+      (o) => o !== outline && !holdsAll(o, outline),
+    );
     const [x, y] = view.point(labelPoint(outline, others));
     return `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="middle">${escapeXml(name)}</text>`;
   });

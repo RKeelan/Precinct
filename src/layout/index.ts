@@ -11,7 +11,7 @@
  */
 
 import { allHolders } from "../model/queries.ts";
-import type { Layout } from "../look.ts";
+import type { Layout, Look } from "../look.ts";
 import {
   masonryFace,
   masonryReach,
@@ -95,18 +95,42 @@ export function layOutAsFarAsBuilt(
   lod: Lod,
   visitFloor?: VisitFloor,
 ): { layout: Layout; unbuilt: Unbuilt[] } {
-  return makeLayout(building, lod, false, visitFloor);
+  return makeLayout(building, lod, false, undefined, visitFloor);
 }
 
 /**
- * The layout of an exterior drawing, with the open air beneath its roofs and ceilings. An exterior
- * can keep the wall intact behind surface representations of enclosed openings.
+ * Lays a building model out for a look. Where the look dresses no walls, the layout has no
+ * `wallFaces`, which take much of the time and memory that a large building needs.
+ */
+export function layOutFor(
+  building: BuildingModel,
+  lod: Lod,
+  look: Look,
+): Layout {
+  const { layout, unbuilt } = makeLayout(building, lod, false, look);
+  if (unbuilt.length > 0) throw new UnbuiltError(unbuilt);
+  return layout;
+}
+
+/** Whether a look dresses the walls of any construction. */
+function dressesWalls({ constructions }: Look): boolean {
+  for (const kind in constructions) {
+    const entry = constructions[kind];
+    if (typeof entry === "object" && entry?.dress !== undefined) return true;
+  }
+  return false;
+}
+
+/**
+ * The layout of an exterior drawing for a look, with the open air beneath its roofs and ceilings.
+ * An exterior can keep the wall intact behind surface representations of enclosed openings.
  */
 export function exteriorLayout(
   building: BuildingModel,
   lod: Lod,
+  look?: Look,
 ): { layout: Layout; openAir: OpenAir } {
-  const { layout, unbuilt, openAir } = makeLayout(building, lod, true);
+  const { layout, unbuilt, openAir } = makeLayout(building, lod, true, look);
   if (unbuilt.length) throw new UnbuiltError(unbuilt);
   if (openAir === undefined) throw new Error("The exterior has no open air");
   return { layout: { ...layout, exterior: true }, openAir };
@@ -116,6 +140,7 @@ function makeLayout(
   building: BuildingModel,
   lod: Lod,
   exterior: boolean,
+  look?: Look,
   visitFloor?: VisitFloor,
 ) {
   const context = contextOf(building, lod, exterior);
@@ -197,6 +222,7 @@ function makeLayout(
     shell,
     cuts,
     placements.filter((p) => p.group === "arcade"),
+    look === undefined || dressesWalls(look),
   );
   makeFloors(context, shell, shafts, visitFloor, openAir?.lofts);
   makeMassUndersides(context, shell);
@@ -209,7 +235,7 @@ function makeLayout(
     exterior,
   );
   const finished = shell.finish();
-  reserveWallFaces(context, faces, placements, finished);
+  if (faces.length > 0) reserveWallFaces(context, faces, placements, finished);
   const { buffers, pieces, facePieces } = finished;
   const wallFaces = faces.flatMap((face, i) => {
     const pieces = facePieces.get(i);

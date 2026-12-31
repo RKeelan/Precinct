@@ -15,7 +15,14 @@ import { overlap } from "../model/region.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
 import { round } from "../model/divisions.ts";
 import type { Spanless, TooTall } from "./arcades.ts";
-import { boxesMeet, type Layout, shared, wallPath } from "./layout.ts";
+import {
+  boxesMeet,
+  fillsNear,
+  type Layout,
+  piecesNear,
+  shared,
+  wallPath,
+} from "./layout.ts";
 import type { Body } from "./types.ts";
 
 /** Reports two walls whose bodies overlap other than at a junction. */
@@ -42,21 +49,23 @@ export function checkBodyOverlaps(layout: Layout): void {
       if (a !== undefined && b !== undefined && a !== b) report(a, b);
     }
   }
-  for (let i = 0; i < bodies.length; i++) {
-    const a = bodies[i] as Body;
-    for (let j = i + 1; j < bodies.length; j++) {
-      const b = bodies[j] as Body;
-      if (a.stretch === b.stretch) continue;
-      const touching = (pieces[i] ?? []).some((pa) =>
-        (pieces[j] ?? []).some(
-          (pb) =>
-            shared(pa.base, pa.top, pb.base, pb.top) > TOLERANCE &&
-            boxesMeet(pa.box, pb.box) &&
-            overlap(pa.outline, pb.outline),
-        ),
-      );
-      if (touching) report(a, b);
+  for (const [i, a] of bodies.entries()) {
+    const touching = new Set<number>();
+    for (const pa of pieces[i] ?? []) {
+      const near = { ...pa.box, low: pa.base, high: pa.top };
+      for (const { body: j, piece: pb } of piecesNear(layout, near)) {
+        if (j <= i || touching.has(j) || a.stretch === bodies[j]?.stretch)
+          continue;
+        if (
+          shared(pa.base, pa.top, pb.base, pb.top) > TOLERANCE &&
+          boxesMeet(pa.box, pb.box) &&
+          overlap(pa.outline, pb.outline)
+        )
+          touching.add(j);
+      }
     }
+    for (const j of [...touching].sort((x, y) => x - y))
+      report(a, bodies[j] as Body);
   }
   checkFillOverlaps(layout);
 }
@@ -66,7 +75,7 @@ export function checkBodyOverlaps(layout: Layout): void {
  * another node.
  */
 function checkFillOverlaps(layout: Layout): void {
-  const { bodies, pieces, fills } = layout;
+  const { bodies, fills } = layout;
   const between = (fill: Layout["fills"][number]) =>
     `the fill between walls "${fill.walls[0]}" and "${fill.walls[1]}"`;
   const bodyOf = (fill: Layout["fills"][number]) =>
@@ -75,15 +84,15 @@ function checkFillOverlaps(layout: Layout): void {
     );
   for (const [f, fill] of fills.entries()) {
     const top = fill.top ?? Number.POSITIVE_INFINITY;
-    for (const [i, body] of bodies.entries()) {
+    const near = { ...fill.box, low: fill.base, high: top };
+    for (const { body: i, piece: p } of piecesNear(layout, near)) {
+      const body = bodies[i] as Body;
       if (fill.stretches.includes(body.stretch)) continue;
-      const touching = (pieces[i] ?? []).some(
-        (p) =>
-          shared(p.base, p.top, fill.base, top) > TOLERANCE &&
-          boxesMeet(p.box, fill.box) &&
-          overlap(p.outline, fill.outline),
-      );
-      if (touching) {
+      if (
+        shared(p.base, p.top, fill.base, top) > TOLERANCE &&
+        boxesMeet(p.box, fill.box) &&
+        overlap(p.outline, fill.outline)
+      ) {
         layout.report(
           body.name,
           wallPath(layout, body),
@@ -91,8 +100,9 @@ function checkFillOverlaps(layout: Layout): void {
         );
       }
     }
-    for (const other of fills.slice(f + 1)) {
-      if (other.node === fill.node) continue;
+    for (const g of fillsNear(layout, near)) {
+      const other = fills[g] as Layout["fills"][number];
+      if (g <= f || other.node === fill.node) continue;
       if (
         shared(
           fill.base,

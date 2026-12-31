@@ -808,7 +808,7 @@ export function buildExteriors(
   building: BuildingModel,
   look: Look,
 ): ExteriorPair {
-  return drawExteriors((lod) => exteriorLayout(building, lod), look);
+  return drawExteriors((lod) => exteriorLayout(building, lod, look), look);
 }
 
 /** Two exterior models drawn from the layouts that `layoutAt` gives at each level of detail. */

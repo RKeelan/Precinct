@@ -8,6 +8,7 @@ import { layoutOf } from "../bodies/derive.ts";
 import { cavityAt, topAt } from "../bodies/interiors.ts";
 import { type Layout as Bodies, sliceAt, topOf } from "../bodies/layout.ts";
 import { type Placed, placeAll } from "../bodies/opening-checks.ts";
+import type { BodyPiece } from "../bodies/outlines.ts";
 import type { Body } from "../bodies/types.ts";
 import type { Placement, Side, Vec3 } from "../look.ts";
 import { type Edge, pathEdges } from "../model/edges.ts";
@@ -25,8 +26,15 @@ import {
   scale,
   sub,
 } from "../model/vector.ts";
-import { boxesMeet, boxOf } from "../walls/box.ts";
+import {
+  type Box,
+  boxesMeet,
+  boxOf,
+  boxOfPoints,
+  pointBox,
+} from "../walls/box.ts";
 import { deriveWalls } from "../walls/derive.ts";
+import { type Extent, ExtentIndex } from "../walls/extent-index.ts";
 import {
   compareMasses,
   cutsMass,
@@ -34,6 +42,7 @@ import {
   type Plan,
   type PlanMass,
   type PlanSpace,
+  spacesNear as planSpacesNear,
 } from "../walls/plan.ts";
 import { heightAt, highest, lowest } from "../walls/profiles.ts";
 import {
@@ -53,9 +62,9 @@ import {
   type Ring,
   SNAP,
   adjacentStation,
+  nextStation,
   boundaryStations,
   inRing,
-  pointBeside,
   ringArea,
 } from "./arrangement.ts";
 import { inBay, type OpenBay, openHeights } from "./bays.ts";
@@ -218,17 +227,19 @@ export function slabBearing(
   context: Context,
   space: PlanSpace,
   p: RegionSample,
+  spaces?: PlanSpace[],
 ): number | Plane {
-  return bearingAt(context, space, p);
+  return bearingAt(context, space, p, spaces);
 }
 
 function bearingAt(
   context: Context,
   space: PlanSpace,
   p: Point,
+  spaces = spacesAt(context, p),
 ): number | Plane {
   if (space.ofPlot) return space.floor;
-  const support = slabSupportAt(context, space, p);
+  const support = slabSupportAt(context, space, p, spaces);
   if (support !== undefined) return support;
   let height = unsupportedUnderside(space);
   let bearing: number | Plane = height;
@@ -255,7 +266,14 @@ export function slabBearingAlong(
   const boundaries = boundaryStations(
     origin,
     axis,
-    slabSupportRings(context, space),
+    slabSupportRings(
+      context,
+      space,
+      boxOfPoints([
+        add(origin, scale(axis, from)),
+        add(origin, scale(axis, to)),
+      ]),
+    ),
   );
   const stations = [...new Set([...boundaries, ...breaks])]
     .filter((x) => x > from + SNAP && x < to - SNAP)
@@ -271,31 +289,72 @@ export function slabBearingAlong(
   });
 }
 
-/** Plan boundaries that can change which support carries a slab. */
-export function slabSupportRings(context: Context, space: PlanSpace): Ring[] {
-  const { spaces, masses } = context.bodies.plan;
+/** Plan boundaries near `box` that can change which support carries a slab. */
+export function slabSupportRings(
+  context: Context,
+  space: PlanSpace,
+  box: Box,
+): Ring[] {
   return [
-    ...spaces
+    ...spacesNear(context, box)
       .filter((other) => affectsSlabBearing(space, other))
       .map((other) => facetedOutline(context, other.outline).ring),
-    ...masses
+    ...partsNear(context, context.bodies.plan.masses, box)
       .filter((mass) => mass.top <= space.floor + TOLERANCE)
       .map((mass) => facetedOutline(context, mass.outline).ring),
     ...(context.slabRoofs.get(space) ?? []).map(({ ring }) => ring),
   ];
 }
 
-/** Plan boundaries of the regions that can be found beside a shell edge. */
+/** A box that holds the whole plan. */
+const EVERYWHERE: Box = {
+  min: [-Infinity, -Infinity],
+  max: [Infinity, Infinity],
+};
+
+const extents = new WeakMap<Detail, WeakMap<Bodies["pieces"], Box>>();
+
+/** A box round the plot and everything on it, with a metre to spare. */
+function extentOf(context: Context): Box {
+  const { plan, pieces, fills } = context.bodies;
+  const cache = cacheOf(extents, context.lod);
+  let extent = cache.get(pieces);
+  if (extent === undefined) {
+    const parts = [...piecesOf(context.bodies), ...fills, ...plan.masses];
+    const boxes = [
+      ...parts.map(({ outline }) => facetedOutline(context, outline)),
+      ...plan.spaces.map((space) => boundsOf(context, space)),
+    ];
+    const { min, max } = boxOfPoints([
+      ...context.plot,
+      ...boxes.flatMap((box) => [box.min, box.max]),
+    ]);
+    extent = {
+      min: [min[0] - 1, min[1] - 1],
+      max: [max[0] + 1, max[1] + 1],
+    };
+    cache.set(pieces, extent);
+  }
+  return extent;
+}
+
+/**
+ * Plan boundaries of the regions that can be found beside a shell edge: all of those that reach
+ * into `box`, and perhaps others.
+ */
 export function regionRings(
   context: Context,
   z: number,
   atLevel = false,
+  box = EVERYWHERE,
 ): Ring[] {
-  const { plan, pieces, fills, interiors } = context.bodies;
+  const { bodies } = context;
+  const { plan, interiors } = bodies;
   const rings = [context.plot];
   const include = (outline: readonly Edge[]) =>
     rings.push(facetedOutline(context, outline).ring);
-  for (const space of plan.spaces) {
+  const near = { ...box, low: z, high: z };
+  for (const space of spacesNear(context, box)) {
     include(space.outline);
     const interior = interiors.get(space.id);
     if (atLevel) {
@@ -311,15 +370,48 @@ export function regionRings(
     }
     for (const { ring } of areasIn(space, context.lod)) rings.push(ring);
   }
-  for (const piece of pieces.flat())
+  for (const piece of partsNear(context, piecesOf(bodies), near))
     if (piece.base <= z && z <= piece.top) include(piece.outline);
-  for (const fill of fills)
+  for (const fill of partsNear(context, bodies.fills, near))
     if (fill.base <= z && z <= (fill.top ?? Infinity)) include(fill.outline);
-  for (const mass of plan.masses)
+  for (const mass of partsNear(context, plan.masses, near))
     if (mass.bottom <= z && z <= mass.top) include(mass.outline);
   // Below the ground, a pool stops where a building takes the ground's place.
-  if (z < 0) rings.push(...displacingRings(context));
+  if (z < 0) rings.push(...displacingRings(context, box));
   return rings;
+}
+
+/**
+ * A point beside a boundary, in the first region along a ray from it at a height. The plan
+ * boundaries are looked up near the origin first, and then farther along the ray until one is met.
+ */
+export function pointInRegionBeside(
+  context: Context,
+  origin: Point,
+  axis: Point,
+  z: number,
+  extra: Ring[] = [],
+  displaced = false,
+): Point {
+  // Nothing stands beyond the place where the ray leaves the plan.
+  const { min, max } = extentOf(context);
+  const leaves = ([0, 1] as const).map((k) =>
+    axis[k] === 0
+      ? Infinity
+      : ((axis[k] > 0 ? max[k] : min[k]) - origin[k]) / axis[k],
+  );
+  const farthest = Math.min(...leaves);
+  for (let reach = 1; ; reach *= 4) {
+    const box = boxOfPoints([origin, add(origin, scale(axis, reach))]);
+    const rings = regionRings(context, z, false, box);
+    if (displaced) rings.push(...displacingRings(context, box));
+    const next = [...extra, ...rings].reduce(
+      (least, ring) => Math.min(least, nextStation(origin, axis, ring, box)),
+      Infinity,
+    );
+    if (reach > farthest || next <= reach)
+      return add(origin, scale(axis, adjacentStation([next])));
+  }
 }
 
 declare const verticalRegion: unique symbol;
@@ -337,14 +429,13 @@ export function heightBeside(
   z: number,
   direction: 1 | -1,
 ): number {
-  const { plan } = context.bodies;
   const boundaries = [0, ...solidAtPoint(context, p).flat()];
-  for (const space of plan.spaces) {
-    if (!holdsAt(context, space.outline, p)) continue;
+  const spaces = spacesAt(context, p);
+  for (const space of spaces) {
     boundaries.push(
       space.floor,
       floorAt(context, space, p),
-      undersideAt(context, space, p),
+      undersideAt(context, space, p, spaces),
       topAt(context.cavityPlan, space, p),
     );
   }
@@ -442,15 +533,23 @@ function undersidesOf(bodies: Bodies): Map<Id, number> {
   const undersides = new Map<Id, number>();
   for (const space of spaces) {
     if (space.ofPlot) continue;
-    const beneath = spaces.filter(
-      (s) =>
-        s !== space &&
-        boxesMeet(s.box, space.box) &&
-        overlap(s.outline, space.outline),
+    const overlaps = (part: PlanSpace | PlanMass) =>
+      boxesMeet(part.box, space.box) && overlap(part.outline, space.outline);
+    // Only the highest ceiling and the highest floor of a space with none count.
+    const lower = planSpacesNear(bodies.plan, space.box).filter(
+      (s) => s !== space && affectsSlabBearing(space, s),
     );
-    const under = masses.filter(
-      (m) => boxesMeet(m.box, space.box) && overlap(m.outline, space.outline),
-    );
+    const beneath = [
+      lower
+        .filter((s) => s.ceilingTop !== undefined)
+        .sort((a, b) => (b.ceilingTop as number) - (a.ceilingTop as number))
+        .find(overlaps),
+      lower
+        .filter((s) => s.ceilingTop === undefined)
+        .sort((a, b) => b.floor - a.floor)
+        .find(overlaps),
+    ].filter((s) => s !== undefined);
+    const under = masses.filter(overlaps);
     undersides.set(
       space.id,
       ceilingBeneath(space, beneath, under) ?? unsupportedUnderside(space),
@@ -459,11 +558,16 @@ function undersidesOf(bodies: Bodies): Map<Id, number> {
   return undersides;
 }
 
-/** The local underside of a slab at a point within its outline. */
-function undersideAt(context: Context, space: PlanSpace, p: Point): number {
+/** The local underside of a slab at a point that `spaces` hold. */
+function undersideAt(
+  context: Context,
+  space: PlanSpace,
+  p: Point,
+  spaces: PlanSpace[],
+): number {
   if (space.ofPlot) return space.floor;
   return (
-    slabSupportAt(context, space, p) ??
+    slabSupportAt(context, space, p, spaces) ??
     Math.max(
       unsupportedUnderside(space),
       highestAt(context.bodies.plan.roofs, p, space.floor) ?? -Infinity,
@@ -471,17 +575,39 @@ function undersideAt(context: Context, space: PlanSpace, p: Point): number {
   );
 }
 
-/** The ceiling or mass bearing a slab at a point within its outline. */
+/** The spaces whose outlines hold a point, in order. */
+export function spacesAt(context: Context, p: Point): PlanSpace[] {
+  // Several things are often looked up at one point in turn.
+  const { spaces } = context.bodies.plan;
+  const last = lastFound.get(spaces);
+  if (last?.lod === context.lod && last.x === p[0] && last.y === p[1])
+    return last.found;
+  const found = spacesNear(context, pointBox(p)).filter((space) =>
+    holdsAt(context, space.outline, p),
+  );
+  lastFound.set(spaces, { lod: context.lod, x: p[0], y: p[1], found });
+  return found;
+}
+
+/** The spaces found at the last point, for each list of spaces. */
+const lastFound = new WeakMap<
+  readonly PlanSpace[],
+  { lod: Detail; x: number; y: number; found: PlanSpace[] }
+>();
+
+/** The ceiling or mass bearing a slab at a point that `spaces` hold. */
 function slabSupportAt(
   context: Context,
   space: PlanSpace,
   p: Point,
+  spaces: PlanSpace[],
 ): number | undefined {
-  const { spaces, masses } = context.bodies.plan;
   return ceilingBeneath(
     space,
-    spaces.filter((s) => holdsAt(context, s.outline, p)),
-    masses.filter((m) => holdsAt(context, m.outline, p)),
+    spaces,
+    partsNear(context, context.bodies.plan.masses, pointBox(p)).filter((m) =>
+      holdsAt(context, m.outline, p),
+    ),
   );
 }
 
@@ -629,14 +755,16 @@ export function beyondBoundary(
   extra: Ring[] = [],
   heightPoint?: Point,
 ): Beyond {
-  const rings = [
-    ...extra,
-    ...regionRings(context, boundaryHeight),
-    ...(z < 0 && boundaryHeight >= 0 ? displacingRings(context) : []),
-  ];
   return classifyRegion(
     context,
-    pointBeside(origin, axis, rings),
+    pointInRegionBeside(
+      context,
+      origin,
+      axis,
+      boundaryHeight,
+      extra,
+      z < 0 && boundaryHeight >= 0,
+    ),
     z,
     from,
     heightPoint,
@@ -659,10 +787,13 @@ function classifyRegion(
   for (const range of solidAtPoint(context, p, heightPoint, contains, cut, z)) {
     if (range[0] < z - 1e-6 && z < range[1] - 1e-6) return { is: "hidden" };
   }
+  let found: PlanSpace[] | undefined;
+  const holding = () => (found ??= spacesAt(context, p));
   /** What lies at the point in a space that holds it, if anything. */
   const inSpace = (space: PlanSpace): Beyond | undefined => {
+    if (isBeneath(space, z)) return undefined;
     const underside =
-      z < space.floor ? undersideAt(context, space, p) : space.floor;
+      z < space.floor ? undersideAt(context, space, p, holding()) : space.floor;
     const floor = floorAt(context, space, p);
     const lowest = Math.min(space.floor, floor);
     if (z >= Math.min(underside, lowest) - 1e-6 && z < floor) {
@@ -695,14 +826,13 @@ function classifyRegion(
   // it: across a curved open edge, the interiors either side are faceted where they meet the
   // walls' faces, not as the outlines are. Elsewhere, as within a hole through a wall, the
   // outline that holds the point decides.
-  for (const space of plan.spaces) {
-    if (space.ofPlot || !inInterior(space)) continue;
+  for (const space of spacesNear(context, pointBox(p))) {
+    if (space.ofPlot || isBeneath(space, z) || !inInterior(space)) continue;
     const found = inSpace(space);
     if (found !== undefined) return found;
   }
   let open: PlanSpace | undefined;
-  for (const space of plan.spaces) {
-    if (!holdsAt(context, space.outline, p)) continue;
+  for (const space of holding()) {
     if (space.ofPlot) {
       open ??= space;
       continue;
@@ -732,6 +862,18 @@ function classifyRegion(
   }
   return { is: "air" };
 }
+
+/** Whether a height is above the ceiling of a space with an even floor. */
+const isBeneath = (
+  { space, ofPlot, floor, ceilingTop }: PlanSpace,
+  z: number,
+) =>
+  !ofPlot &&
+  space.areas.size === 0 &&
+  space.ceiling !== "none" &&
+  ceilingTop !== undefined &&
+  z >= floor &&
+  z > ceilingTop + 1e-6;
 
 function meetsMass(bodies: Bodies, space: PlanSpace): boolean {
   return bodies.plan.masses.some(
@@ -841,10 +983,11 @@ function acrossOpenSpan(
       return false;
     }
     // The earth closes the edge only where it is open: not across the walls at its ends.
-    const inward = pointBeside(
+    const inward = pointInRegionBeside(
+      context,
       from,
       left(normalise(sub(b, a))),
-      regionRings(context, z),
+      z,
     );
     return !inSolid(context, inward, z);
   });
@@ -858,10 +1001,8 @@ function inSolid(context: Context, p: Point, z: number): boolean {
 }
 
 /** An outline as the shell facets it, with its bounding box. */
-interface Faceted {
+interface Faceted extends Box {
   ring: Ring;
-  min: Point;
-  max: Point;
 }
 
 const faceted = new WeakMap<Detail, WeakMap<readonly Edge[], Faceted>>();
@@ -884,16 +1025,84 @@ function facetedOutline(context: Context, outline: readonly Edge[]): Faceted {
   let found = cache.get(outline);
   if (found === undefined) {
     const ring = outlinePoints(outline, context.lod);
-    const xs = ring.map((q) => q[0]);
-    const ys = ring.map((q) => q[1]);
-    found = {
-      ring,
-      min: [Math.min(...xs), Math.min(...ys)],
-      max: [Math.max(...xs), Math.max(...ys)],
-    };
+    found = { ring, ...boxOfPoints(ring) };
     cache.set(outline, found);
   }
   return found;
+}
+
+/** Part of a building: its outline in plan and, where they are limited, its heights. */
+interface Part {
+  readonly outline: readonly Edge[];
+  readonly base?: number;
+  readonly bottom?: number;
+  readonly top?: number;
+}
+
+const partIndexes = new WeakMap<Detail, WeakMap<object, ExtentIndex>>();
+
+/**
+ * The parts of a list near an extent, in order: all of those whose outlines, as the shell facets
+ * them, meet it, and perhaps others. The list is indexed once, so it must not change.
+ */
+export function partsNear<T extends Part>(
+  context: Context,
+  parts: readonly T[],
+  extent: Extent,
+): T[] {
+  if (parts.length === 0) return [];
+  const cache = cacheOf(partIndexes, context.lod);
+  let index = cache.get(parts);
+  if (index === undefined) {
+    index = ExtentIndex.of(
+      parts.map(({ outline, base, bottom = base, top }) => {
+        const { min, max } = facetedOutline(context, outline);
+        return { min, max, low: bottom, high: top };
+      }),
+    );
+    cache.set(parts, index);
+  }
+  return index.meeting(extent).map((i) => parts[i] as T);
+}
+
+const allPieces = new WeakMap<Bodies["pieces"], BodyPiece[]>();
+
+/** The pieces of every body, in one list. */
+export function piecesOf({ pieces }: Pick<Bodies, "pieces">): BodyPiece[] {
+  let all = allPieces.get(pieces);
+  if (all === undefined) {
+    all = pieces.flat();
+    allPieces.set(pieces, all);
+  }
+  return all;
+}
+
+/** The box round the outline, the clear interior and the floor areas of a space. */
+function boundsOf({ bodies, lod }: Context, space: PlanSpace): Box {
+  const { slices = [] } = bodies.interiors.get(space.id) ?? {};
+  return boxOfPoints([
+    ...[space.outline, ...slices.map(({ outline }) => outline)].flatMap(
+      (outline) => outlinePoints(outline, lod),
+    ),
+    ...areasIn(space, lod).flatMap(({ ring }) => ring),
+  ]);
+}
+
+const spaceIndexes = new WeakMap<Detail, WeakMap<PlanSpace[], ExtentIndex>>();
+
+/**
+ * The spaces near a box, in order: all of those whose outlines, clear interiors or floor areas
+ * reach into it, and perhaps others.
+ */
+export function spacesNear(context: Context, box: Box): PlanSpace[] {
+  const { spaces } = context.bodies.plan;
+  const cache = cacheOf(spaceIndexes, context.lod);
+  let index = cache.get(spaces);
+  if (index === undefined) {
+    index = ExtentIndex.of(spaces.map((space) => boundsOf(context, space)));
+    cache.set(spaces, index);
+  }
+  return index.meeting(box).map((i) => spaces[i] as PlanSpace);
 }
 
 /** Whether a sample is inside the outline as drawn, without extending its edges by the plan tolerance. */
@@ -931,6 +1140,14 @@ export function holdsAt(
 function onRing(ring: Ring, p: Point): boolean {
   return ring.some((a, i) => {
     const b = ring[(i + 1) % ring.length] as Point;
+    // Most edges are nowhere near the point.
+    if (
+      Math.min(a[0], b[0]) > p[0] + 2 * TOLERANCE ||
+      Math.max(a[0], b[0]) < p[0] - 2 * TOLERANCE ||
+      Math.min(a[1], b[1]) > p[1] + 2 * TOLERANCE ||
+      Math.max(a[1], b[1]) < p[1] - 2 * TOLERANCE
+    )
+      return false;
     const d: Point = [b[0] - a[0], b[1] - a[1]];
     const length2 = d[0] * d[0] + d[1] * d[1];
     const t =
@@ -951,7 +1168,8 @@ function onRing(ring: Ring, p: Point): boolean {
 
 /**
  * The heights through which masonry stands at a point, as the shell facets it. A passage cut
- * through a wall also cuts the fill between that wall and the next.
+ * through a wall also cuts the fill between that wall and the next. With a height, only masonry that
+ * reaches it is certain to be found.
  */
 function solidAtPoint(
   context: Context,
@@ -962,24 +1180,24 @@ function solidAtPoint(
   z?: number,
 ): [number, number][] {
   const ranges: [number, number][] = [];
-  for (const pieces of cut?.space.inWall ? [] : context.bodies.pieces) {
-    for (const piece of pieces) {
-      if (contains(context, piece.outline, p)) {
-        // A piece's bounds span its whole length. At a sloping junction the
-        // shorter wall hides its neighbour only up to the local roof line.
-        const { body } = piece;
-        const edge = context.bodies.walls.stretches[body.stretch]?.edge;
-        const range: [number, number] = [piece.base, piece.top];
-        if (edge?.shape === "segment" && body.top) {
-          const at = distanceAlong(edge, heightPoint);
-          range[0] = Math.max(piece.base, heightAt(body.base, at));
-          range[1] = Math.min(piece.top, heightAt(body.top, at));
-        }
-        ranges.push(...outsideBays(context, p, range, body));
+  const near = { ...pointBox(p), low: z, high: z };
+  if (!cut?.space.inWall) {
+    for (const piece of partsNear(context, piecesOf(context.bodies), near)) {
+      if (!contains(context, piece.outline, p)) continue;
+      // A piece's bounds span its whole length. At a sloping junction the
+      // shorter wall hides its neighbour only up to the local roof line.
+      const { body } = piece;
+      const edge = context.bodies.walls.stretches[body.stretch]?.edge;
+      const range: [number, number] = [piece.base, piece.top];
+      if (edge?.shape === "segment" && body.top) {
+        const at = distanceAlong(edge, heightPoint);
+        range[0] = Math.max(piece.base, heightAt(body.base, at));
+        range[1] = Math.min(piece.top, heightAt(body.top, at));
       }
+      ranges.push(...outsideBays(context, p, range, body));
     }
   }
-  for (const mass of context.bodies.plan.masses) {
+  for (const mass of partsNear(context, context.bodies.plan.masses, near)) {
     if (
       contains(context, mass.outline, p) &&
       (z === undefined || !massCutAt(context, p, z, mass, heightPoint))
@@ -987,7 +1205,9 @@ function solidAtPoint(
       ranges.push(...outsideBays(context, p, [mass.bottom, mass.top], mass));
     }
   }
-  for (const fill of cut?.space.inWall ? [] : context.bodies.fills) {
+  for (const fill of cut?.space.inWall
+    ? []
+    : partsNear(context, context.bodies.fills, near)) {
     if (contains(context, fill.outline, p)) {
       const top = fill.top ?? Number.POSITIVE_INFINITY;
       ranges.push(...outsideBays(context, p, [fill.base, top]));
@@ -1092,17 +1312,25 @@ export function solidInRegion(context: Context, p: Point) {
 /**
  * The side of the underside of a slab or a mass over a wall beside a vault. A vault stops at the
  * face of a wall that ends below its top, so what lies above closes the space over that wall.
- * Undefined where the vault covers the point or masonry stands right beneath it.
+ * Undefined where the vault covers the point or masonry stands right beneath it. `below` is what
+ * lies beneath the underside.
  */
 export function besideVault(
   context: Context,
   p: RegionSample,
   underside: number,
+  below = beyondVertical(context, p, underside, -1),
 ): Side | undefined {
-  const below = roomBeneath(context, p, underside);
-  if (below === undefined) return;
+  if (below.is !== "space") return;
   const covered = ceilingSlice(context, below.space);
-  if (covered && !holdsAt(context, covered.outline, p)) return below.side;
+  if (!covered || holdsAt(context, covered.outline, p)) return;
+  if (!isOverMasonry(context, p, underside)) return below.side;
+}
+
+/** Whether masonry stands right beneath an underside. */
+function isOverMasonry(context: Context, p: RegionSample, underside: number) {
+  const z = heightBeside(context, p, underside, -1);
+  return solidInRegion(context, p).some(([a, b]) => a <= z && z <= b);
 }
 
 /** The room right beneath an underside. Undefined where masonry or the open air is there. */
@@ -1111,8 +1339,7 @@ export function roomBeneath(
   p: RegionSample,
   underside: number,
 ) {
-  const z = heightBeside(context, p, underside, -1);
-  if (solidInRegion(context, p).some(([a, b]) => a <= z && z <= b)) return;
+  if (isOverMasonry(context, p, underside)) return;
   const below = beyondVertical(context, p, underside, -1);
   return below.is === "space" ? below : undefined;
 }
@@ -1171,10 +1398,15 @@ function sunkAreas(context: Context): (AreaOutline & { space: PlanSpace })[] {
     .filter(({ floor }) => floor <= 1e-6);
 }
 
+const displacers = new WeakMap<Detail, WeakMap<Plan, Displacer[]>>();
+
 /** The rooms with floors of their own, their areas, and the masonry that take the place of the ground. */
 function displacersOf(context: Context): Displacer[] {
-  const { plan, pieces, fills } = context.bodies;
-  return [
+  const { plan, fills } = context.bodies;
+  const cache = cacheOf(displacers, context.lod);
+  let found = cache.get(plan);
+  if (found !== undefined) return found;
+  found = [
     ...plan.spaces
       .filter((space) => displacingFloor(context, space))
       .map(({ outline }) => ({ outline })),
@@ -1182,28 +1414,43 @@ function displacersOf(context: Context): Displacer[] {
       outline,
       sunkIn: space,
     })),
-    ...pieces.flat().filter(({ base, top }) => passesGround(base, top)),
+    ...piecesOf(context.bodies)
+      .filter(({ base, top }) => passesGround(base, top))
+      .map(({ outline, top }) => ({ outline, top })),
     ...fills
-      .map(({ outline, base, top = Infinity }) => ({ outline, base, top }))
-      .filter(({ base, top }) => passesGround(base, top)),
+      .filter(({ base, top = Infinity }) => passesGround(base, top))
+      .map(({ outline, top }) => ({ outline, top })),
     ...plan.masses
       .filter(({ bottom, top }) => passesGround(bottom, top))
       .map((mass) => ({ outline: mass.outline, top: mass.top, mass })),
   ];
+  cache.set(plan, found);
+  return found;
 }
 
 /**
- * The outlines at which `displacesGround` changes, other than those of the areas of the spaces that
- * the ground carries. A point for it is found beside these.
+ * The outlines near `box` at which `displacesGround` changes, other than those of the areas of the
+ * spaces that the ground carries. A point for it is found beside these.
  */
-export function displacingRings(context: Context): Ring[] {
+export function displacingRings(context: Context, box = EVERYWHERE): Ring[] {
+  return partsNear(context, displacingOutlines(context), box).map(
+    ({ outline }) => facetedOutline(context, outline).ring,
+  );
+}
+
+const displacing = new WeakMap<Detail, WeakMap<Plan, Part[]>>();
+
+function displacingOutlines(context: Context): Part[] {
   const { plan, interiors } = context.bodies;
+  const cache = cacheOf(displacing, context.lod);
+  const known = cache.get(plan);
+  if (known !== undefined) return known;
   const displacers = displacersOf(context);
   const cut = displacers.flatMap(({ mass }) => (mass ? [mass] : []));
   const sunkIn = new Set(
     displacers.flatMap(({ sunkIn }) => (sunkIn ? [sunkIn] : [])),
   );
-  return [
+  const outlines = [
     ...displacers.map(({ outline }) => outline),
     ...[...sunkIn].flatMap((space) => {
       const clear = clearFloor(context, space);
@@ -1216,27 +1463,32 @@ export function displacingRings(context: Context): Ring[] {
       .flatMap((space) => interiors.get(space.id)?.slices ?? [])
       .filter(({ base, top = Infinity }) => meetsGround(base, top))
       .map(({ outline }) => outline),
-  ].map((outline) => facetedOutline(context, outline).ring);
+  ].map((outline) => ({ outline }));
+  cache.set(plan, outlines);
+  return outlines;
 }
+
+const displacersNear = (context: Context, box: Box) =>
+  partsNear(context, displacersOf(context), box);
 
 /**
  * Whether a building takes the place of the ground at a point, with the floor of a room or with
  * masonry. Neither the ground nor the floor of a space of the plot is there.
  */
 export function displacesGround(context: Context, p: Point): boolean {
-  const { plan } = context.bodies;
+  const box = pointBox(p);
   const within = (outline: readonly Edge[]) =>
     inRing(p, facetedOutline(context, outline).ring);
   // Masonry that ends beneath an area raised above the ground is buried in it.
   const raised = Math.max(
     0,
-    ...plan.spaces.flatMap((space) =>
+    ...spacesNear(context, box).flatMap((space) =>
       (space.ofPlot || !hasFloor(space)) && within(space.outline)
         ? [floorAt(context, space, p)]
         : [],
     ),
   );
-  return displacersOf(context).some(
+  return displacersNear(context, box).some(
     ({ outline, top = Infinity, mass, sunkIn }) =>
       top >= raised - 1e-6 &&
       within(outline) &&
@@ -1265,7 +1517,7 @@ export function displacingFloor(context: Context, space: PlanSpace): boolean {
 
 /** The height of the surface of the ground at a point that no building takes the place of. */
 export function groundAt(context: Context, p: Point): number {
-  const carried = context.bodies.plan.spaces.filter(
+  const carried = spacesNear(context, pointBox(p)).filter(
     (space) =>
       (space.ofPlot || !hasFloor(space)) && holdsAt(context, space.outline, p),
   );
@@ -1411,8 +1663,12 @@ function markOfRegion(found: Beyond): Side | undefined {
   return found.is === "space" ? found.side : "outside";
 }
 
+const changes = new WeakMap<Context["undersides"], number[]>();
+
 /** The heights at which what lies beyond a face may change: floors, slabs, ceilings and the ground. */
-export function heightsOfChange(context: Context): number[] {
+export function heightsOfChange(context: Context): readonly number[] {
+  const known = changes.get(context.undersides);
+  if (known !== undefined) return known;
   const heights = new Set<number>([0]);
   for (const mass of context.bodies.plan.masses) {
     heights.add(mass.bottom);
@@ -1425,5 +1681,7 @@ export function heightsOfChange(context: Context): number[] {
     const underside = context.undersides.get(space.id);
     if (underside !== undefined) heights.add(underside);
   }
-  return [...heights].sort((a, b) => a - b);
+  const found = [...heights].sort((a, b) => a - b);
+  changes.set(context.undersides, found);
+  return found;
 }

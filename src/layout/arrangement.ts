@@ -10,6 +10,8 @@
  */
 
 import { add, type Point, scale, sub } from "../model/vector.ts";
+import { type Box, boxOfPoints, pointBox } from "../walls/box.ts";
+import { ExtentIndex, finderOf } from "../walls/extent-index.ts";
 import earcut from "earcut";
 
 /** The distance within which points are one. */
@@ -54,6 +56,58 @@ export function boundaryStations(
     }
   }
   return stations;
+}
+
+/** How many edges a ring has before its edges are indexed. */
+const FEW_EDGES = 16;
+
+const edgeIndexes = new WeakMap<Ring, ExtentIndex>();
+
+/** The places in a ring of the edges that meet a box, with perhaps a few others. */
+function edgesMeeting(ring: Ring, box: Box): number[] {
+  let index = edgeIndexes.get(ring);
+  if (index === undefined) {
+    index = new ExtentIndex(ring.length, (i) =>
+      boxOfPoints([ring[i] as Point, ring[(i + 1) % ring.length] as Point]),
+    );
+    edgeIndexes.set(ring, index);
+  }
+  return index.meeting(box);
+}
+
+/**
+ * The nearest station beyond the origin where a line with unit direction meets the boundary of a
+ * region, or infinity. Only the edges that meet `box` are sure to be looked at.
+ */
+export function nextStation(
+  origin: Point,
+  [u, v]: Point,
+  ring: Ring,
+  box: Box,
+): number {
+  let next = Infinity;
+  const meet = (i: number) => {
+    const a = ring[i] as Point;
+    const b = ring[(i + 1) % ring.length] as Point;
+    const px = a[0] - origin[0];
+    const py = a[1] - origin[1];
+    const qx = b[0] - origin[0];
+    const qy = b[1] - origin[1];
+    const da = u * py - v * px;
+    const db = u * qy - v * qx;
+    const found = (at: number) => {
+      if (at > SNAP && at < next) next = at;
+    };
+    if (Math.abs(da) <= SNAP) found(px * u + py * v);
+    if (Math.abs(db) <= SNAP) found(qx * u + qy * v);
+    if (da * db < 0) {
+      const t = da / (da - db);
+      found((px + (qx - px) * t) * u + (py + (qy - py) * t) * v);
+    }
+  };
+  if (ring.length > FEW_EDGES) edgesMeeting(ring, box).forEach(meet);
+  else for (let i = 0; i < ring.length; i++) meet(i);
+  return next;
 }
 
 /** A station in the first open interval on the positive side of the origin. */
@@ -564,13 +618,14 @@ export function arrange(segments: [Point, Point][]): Face[] {
     else if (area < -1e-14) inners.push(ring);
   }
   outers.sort((x, y) => x.rank - y.rank);
+  const outersNear = finderOf(outers, ({ ring }) => boxOfPoints(ring));
   for (const ring of inners) {
     const [a, b] = ring as [Point, Point, ...Point[]];
     const middle: Point = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     // The arrangement splits both cycles at every shared vertex. If the
     // probe edge also bounds a candidate, its direction tells which side
     // contains the face. Otherwise its midpoint is strictly off that ring.
-    const host = outers.find(({ ring: outer }) => {
+    const host = outersNear(pointBox(middle)).find(({ ring: outer }) => {
       if (outer.some((p, i) => p === a && outer[(i + 1) % outer.length] === b))
         return true;
       if (outer.some((p, i) => p === b && outer[(i + 1) % outer.length] === a))

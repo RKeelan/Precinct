@@ -33,7 +33,7 @@ import { baseKind } from "../model/holders.ts";
 import type { BuildingModel } from "../model/types.ts";
 import { triangulate } from "./arrangement.ts";
 import type { Lod } from "./facet.ts";
-import { layOut } from "./index.ts";
+import { layOutFor } from "./index.ts";
 import {
   clipFace,
   clearOfMasonry,
@@ -63,7 +63,7 @@ export const dressingSources: Readonly<WeakMap<Piece, WallFace>> =
  * model uses something the layout does not build yet.
  */
 export function build(building: BuildingModel, look: Look, lod: Lod): Model {
-  return buildLayout(layOut(building, lod), look);
+  return buildLayout(layOutFor(building, lod, look), look);
 }
 
 /** Builds a model from a layout with a look. */

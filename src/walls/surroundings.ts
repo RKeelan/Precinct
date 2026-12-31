@@ -10,7 +10,12 @@ import { type Edge, stationAt } from "../model/edges.ts";
 import { distanceAlong, distanceTo, placePoint } from "../model/region.ts";
 import { dot, type Point } from "../model/vector.ts";
 import { type Box, inBox } from "./box.ts";
-import type { Plan, PlanMass, PlanSpace } from "./plan.ts";
+import {
+  type Plan,
+  type PlanMass,
+  type PlanSpace,
+  spacesNear,
+} from "./plan.ts";
 import type { Profile } from "./profiles.ts";
 import { type RoofSurface, surfaceAlong } from "./roofs.ts";
 import type { Side, StretchEdge } from "./types.ts";
@@ -78,7 +83,7 @@ export function surroundingsOf(
 ): Surroundings {
   const { point: middle, tangent } = stationAt(edge, edge.length / 2);
   const onEdge = new Set(edgeSpaces.map((e) => e.space.id));
-  const containing = plan.spaces.filter(
+  const containing = spacesNear(plan, { min: middle, max: middle }).filter(
     (s) =>
       !s.ofPlot &&
       !onEdge.has(s.id) &&
