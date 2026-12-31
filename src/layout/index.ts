@@ -31,6 +31,7 @@ import {
 } from "./context.ts";
 import { outlinePoints, type Lod } from "./facet.ts";
 import {
+  makeCeilingTops,
   makeFloors,
   makeMassUndersides,
   makeGround,
@@ -224,7 +225,7 @@ function makeLayout(
     placements.filter((p) => p.group === "arcade"),
     look === undefined || dressesWalls(look),
   );
-  makeFloors(
+  const exposed = makeFloors(
     context,
     shell,
     shafts,
@@ -235,6 +236,7 @@ function makeLayout(
   );
   makeMassUndersides(context, shell);
   const ground = makeGround(context, shell, shafts, visitFloor);
+  makeCeilingTops(shell, exposed);
   makeGroundSides(
     context,
     shell,
