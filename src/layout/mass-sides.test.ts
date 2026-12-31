@@ -188,6 +188,32 @@ describe("a narrow strip of masonry at the roof", () => {
   }
 });
 
+describe("a mass across the end of a partition at the eaves", () => {
+  for (const roof of ["a cone", "a dome"] as const) {
+    test(`the wall tops meet the masonry under ${roof}`, () => {
+      const file = massed(roofs[roof], "roof", 6, 27);
+      // The curved wall ends at the eaves. The partition continues up to the roof.
+      file.buildings.range.masses = {
+        block: {
+          outline: { rect: [3, 6.8, 1.5, 1.4] },
+          bottom: 0,
+          top: 4.2,
+          mode: "subtractive",
+          construction: "masonry",
+        },
+      };
+      const full = build(modelOf(file), plain, "full");
+      expect(
+        openEdges(
+          trianglesOf(full.buffers, full.pieces),
+          1e-4,
+          ({ part }) => part === "mass" || part === "wall",
+        ),
+      ).toEqual([]);
+    });
+  }
+});
+
 describe("a mass crossing a sloping wall", () => {
   for (const roof of ["a cone", "a dome"] as const) {
     test(`the partition meets the mass under ${roof}`, () => {
