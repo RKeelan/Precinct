@@ -985,6 +985,64 @@ describe("the checks that need the bodies", () => {
     expect(findings).toEqual([]);
   });
 
+  test("a round fixture only needs room between the jambs for the part inside the recess", () => {
+    const findings = (width: number) =>
+      bodyFindings(
+        room({
+          openings: {
+            niche: {
+              on: "room",
+              edge: 1,
+              at: 2,
+              width,
+              height: 1,
+              depth: 0.04,
+              face: "inside",
+            },
+          },
+          fixtures: {
+            urn: {
+              kind: "monument",
+              in: "room",
+              on: "room",
+              edge: 1,
+              at: 2,
+              face: "inside",
+              diameter: 0.4,
+              height: 1,
+            },
+          },
+        }),
+      );
+    // A 40 mm deep cut through a 200 mm radius circle is 240 mm across.
+    expect(findings(0.26)).toEqual([]);
+    expect(findings(0.22)).toEqual([
+      '/buildings/house/fixtures/urn: the footprint lies outside space "room" (urn)',
+    ]);
+  });
+
+  test("a round fixture on one wall must clear the adjoining wall", () => {
+    const findings = bodyFindings(
+      room({
+        fixtures: {
+          urn: {
+            kind: "monument",
+            in: "room",
+            on: "room",
+            edge: 1,
+            at: 0.44,
+            face: "inside",
+            diameter: 0.4,
+            height: 1,
+          },
+        },
+      }),
+    );
+    expect(findings).toEqual([
+      '/buildings/house/fixtures/urn: the footprint lies outside space "room" (urn)',
+    ]);
+  });
+
   test("a fixture wider than the recess it stands in runs into the wall", () => {
     const findings = bodyFindings(
       room({

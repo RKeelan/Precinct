@@ -1096,6 +1096,56 @@ describe("an opening in a round room", () => {
 });
 
 describe("an opening in a gentle curve", () => {
+  test.each([-0.6, 0.6])(
+    "fixtures must clear the jambs of a recess in a wall with bulge %p",
+    (bulge) => {
+      const findings = (at: number, dimensions: object) => {
+        const file = court({
+          ...shallow,
+          bulge,
+          opening: {
+            at: 6,
+            width: 1.4,
+            height: 1.4,
+            depth: 0.2,
+            face: "inside",
+          },
+        });
+        Object.assign(file.buildings.house, {
+          fixtures: {
+            urn: {
+              kind: "monument",
+              on: "court",
+              edge: 0,
+              at,
+              face: "inside",
+              in: "court",
+              height: 1,
+              ...dimensions,
+            },
+          },
+        });
+        return checkBuilding(JSON.stringify(file)).map((f) => f.message);
+      };
+      for (const dimensions of [
+        { diameter: 0.4 },
+        { width: 0.4, depth: 0.4 },
+      ]) {
+        expect(findings(6.4, dimensions)).toEqual([]);
+        expect(findings(6.6, dimensions)).toEqual([
+          'the footprint lies outside space "court"',
+        ]);
+      }
+    },
+  );
+
+  const thin = {
+    back: "faceted",
+    bulge: 0.6,
+    thickness: 0.1,
+    outside: { width: 3.2, depth: 0.028 },
+    inside: { width: 4.6, depth: 0.09 },
+  };
   test.each([
     {
       back: "flat",
@@ -1105,16 +1155,10 @@ describe("an opening in a gentle curve", () => {
       inside: { width: 0.6, depth: 0.19 },
       station: 6,
     },
-    {
-      back: "faceted",
-      bulge: 0.6,
-      thickness: 0.1,
-      outside: { width: 3.2, depth: 0.028 },
-      inside: { width: 4.6, depth: 0.09 },
-      station: 6.6,
-    },
+    { ...thin, station: 6 },
+    { ...thin, station: 6.6 },
   ])(
-    "fixtures touch the $back backs of opposing recesses",
+    "fixtures at $station m touch the $back backs of opposing recesses",
     ({ bulge, thickness, outside, inside, station }) => {
       const recess = { at: 6, height: 1.4, sill: 0.7 };
       const file = court({
@@ -1141,7 +1185,7 @@ describe("an opening in a gentle curve", () => {
           urn: {
             ...seat,
             face: "inside",
-            at: 6,
+            at: station,
             in: "court",
             kind: "monument",
             diameter: 0.4,

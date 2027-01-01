@@ -317,6 +317,23 @@ function curvedOutline(
   );
 }
 
+/** The outline and flat back of a recess in the plan, before the wall is faceted. */
+export function curvedRecess(layout: Layout, p: Placed) {
+  if (p.opening.depth === undefined) return undefined;
+  const cut = curvedCut(layout, p);
+  if (!cut || cut.misfit) return undefined;
+  const normal = across(p.stretch, p.spot.at, p.front);
+  const convex = (p.front === "left") !== cut.edge.sweep > 0;
+  const offset = convex
+    ? cut.inner.jamb - cut.edge.radius
+    : cut.edge.radius - cut.outer.jamb;
+  return {
+    outline: curvedOutline(p, cut),
+    back: add(p.centre, scale(normal, offset)),
+    normal,
+  };
+}
+
 /** The opening's cut in plan, across the wall's thickness, a little inside its edges. */
 function cutOutline(p: Placed, curved: CurvedCut | undefined): Edge[] {
   if (curved !== undefined) return curvedOutline(p, curved, true);
