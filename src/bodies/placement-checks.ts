@@ -17,6 +17,7 @@ import type { Course, Fixture, FreeSupport, Holder } from "../model/types.ts";
 import {
   add,
   direction,
+  dot,
   left,
   type Point,
   scale,
@@ -25,7 +26,12 @@ import {
 import { highest, lowest } from "../walls/profiles.ts";
 import type { Layout } from "./layout.ts";
 import { sliceAt } from "./layout.ts";
-import { footOf, openingFace, type Placed } from "./opening-checks.ts";
+import {
+  curvedRecess,
+  footOf,
+  openingFace,
+  type Placed,
+} from "./opening-checks.ts";
 import { across, masonryFace, sideOf, spotOf, thicknessAt } from "./spots.ts";
 
 /** Reports each course that lies above or below every wall on one of its edges. */
@@ -95,7 +101,12 @@ function rectangle(
 }
 
 /** The recesses cut into a space's walls from its side, in plan. */
-function recessesOf(placed: Placed[], space: string, z: number): Edge[][] {
+function recessesOf(
+  layout: Layout,
+  placed: Placed[],
+  space: string,
+  z: number,
+): Edge[][] {
   return placed
     .filter(
       (p) =>
@@ -106,6 +117,8 @@ function recessesOf(placed: Placed[], space: string, z: number): Edge[][] {
         z < p.high,
     )
     .map((p) => {
+      const cut = curvedRecess(layout, p);
+      if (cut) return cut.outline;
       const { tangent } = stationAt(p.stretch.edge, p.spot.at);
       const into = across(
         p.stretch,
@@ -121,15 +134,6 @@ function recessesOf(placed: Placed[], space: string, z: number): Edge[][] {
         p.opening.depth ?? 0,
       );
     });
-}
-
-/** Whether a footprint lies within a clear interior and the recesses of its walls. */
-function inside(
-  footprint: Edge[],
-  interior: Edge[],
-  recesses: Edge[][],
-): boolean {
-  return withinUnion(footprint, [interior, ...recesses]);
 }
 
 /** A free-standing support's footprint in its holder's frame. */
@@ -160,13 +164,24 @@ export function fixtureFootprint(
   if (placing.by === "path") return undefined;
   const edge = fixtureEdge(layout, placed, holder, fixture);
   if (edge === undefined) return undefined;
-  return rectangle(
-    edge.back,
-    edge.tangent,
-    edge.out,
-    fixture.width ?? fixture.diameter ?? 0,
-    fixture.depth ?? fixture.diameter ?? 0,
-  );
+  const { out, tangent, recess } = edge;
+  const width = fixture.width ?? 0;
+  const radius =
+    fixture.diameter === undefined ? undefined : fixture.diameter / 2;
+  let offset = radius ?? 0;
+  const cut = recess && curvedRecess(layout, recess);
+  if (cut) {
+    // Move along the normal at the fixture's station until the circle or
+    // a rear corner of the box touches the flat back of the recess.
+    const reach = radius ?? (width / 2) * Math.abs(dot(tangent, cut.normal));
+    offset =
+      (dot(sub(cut.back, edge.back), cut.normal) + reach) /
+      dot(out, cut.normal);
+  }
+  const point = add(edge.back, scale(out, offset));
+  return radius === undefined
+    ? rectangle(point, tangent, out, width, fixture.depth ?? 0)
+    : [circleEdge(point, radius)];
 }
 
 /** The fixture's seat in plan. A drawing can shorten a recess to fit a faceted wall. */
@@ -244,7 +259,8 @@ export function checkFootprints(layout: Layout, placed: Placed[]): void {
         (base === undefined ? space.floor : base + space.datum) + TOLERANCE;
       const slice = sliceAt(layout.interiors.get(space.id), z);
       if (slice === undefined) return;
-      if (!inside(footprint, slice.outline, recessesOf(placed, space.id, z))) {
+      const recesses = recessesOf(layout, placed, space.id, z);
+      if (!withinUnion(footprint, [slice.outline, ...recesses])) {
         layout.report(
           id,
           path,
