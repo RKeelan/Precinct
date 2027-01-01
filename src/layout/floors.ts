@@ -76,6 +76,8 @@ import {
   spacesNear,
   markBeyondBoundary,
   heightBeside,
+  spacesAt,
+  clearedSolidAt,
   onSegment,
 } from "./context.ts";
 import { outlinePoints } from "./facet.ts";
@@ -720,13 +722,13 @@ function makeUnderside(
   }
   const bearingAt = (p: RegionSample) => slabBearing(context, space, p);
   /**
-   * Which side of the underside shows at a point of the slab, over an open space or over a wall
-   * beside a vault. `open` is left out over such a wall.
+   * Which side of the underside shows and whether the slab can have an exposed edge.
+   * A support that ends at the underside hides that face but leaves the edge above it.
    */
   const seenBelow = (
     p: RegionSample,
     underside: number,
-  ): { open?: Side; seen?: Side } => {
+  ): { edge?: "open" | "supported"; seen?: Side } => {
     const below = beyondVertical(context, p, underside, -1);
     let open: Side | undefined;
     if (below.is === "air") open = "outside";
@@ -736,12 +738,22 @@ function makeUnderside(
       if (!closes) open = below.side;
     }
     const seen = open ?? besideVault(context, p, underside, below);
-    if (seen === undefined) return {};
+    // A slab at or below ground level has its sides made with the earth.
+    if (seen === undefined && underside <= 1e-6) return {};
+    const solids = solidAt(context, p);
+    const supported =
+      underside > 1e-6 &&
+      solids.some(([, top]) => Math.abs(top - underside) <= 1e-6);
+    if (seen === undefined && !supported) return {};
     // A wall or a mass that stands on the underside, or through it, has a foot of its own.
     const inSlab = heightBeside(context, p, underside, 1);
-    return solidAt(context, p).some(([a, b]) => a <= inSlab && inSlab <= b)
+    return solids.some(([a, b]) => a <= inSlab && inSlab <= b)
       ? {}
-      : { open, seen };
+      : {
+          edge:
+            open !== undefined ? "open" : supported ? "supported" : undefined,
+          seen,
+        };
   };
   /** The ground beside an area. There is none beneath the rest of a floor that takes its place. */
   const groundBeside = (p: Point) =>
@@ -784,9 +796,7 @@ function makeUnderside(
       beyondVertical(context, face.sample, surface, -1).is === "hidden";
     const inGround = surface <= 1e-6;
     const sunk = !inSlab && underside > 1e-6 && inGround;
-    const { open: side, seen } = through
-      ? {}
-      : seenBelow(face.sample, underside);
+    const { edge, seen } = through ? {} : seenBelow(face.sample, underside);
     if (seen !== undefined)
       writeFlat(
         shell,
@@ -813,9 +823,22 @@ function makeUnderside(
           !cutting.some((s) => inRing(next.sample, s.ring));
         // Across an open edge, the slab of another deck is over the outer side of a sunken area.
         const past = sunk && !beside ? deckAt(middle, out) : undefined;
-        if (!beside && (sunk ? past === undefined : side === undefined))
-          continue;
+        if (!beside && (sunk ? past === undefined : !edge)) continue;
         if (through && !sunk) continue;
+        if (!beside && !sunk && edge === "supported") {
+          writeSupportedEdge(
+            context,
+            shell,
+            made,
+            space,
+            a,
+            b,
+            out,
+            underside,
+            rings,
+          );
+          continue;
+        }
         const upper = beside
           ? bearingAt(next.sample)
           : (past?.underside ?? space.floor);
@@ -865,6 +888,119 @@ function makeUnderside(
           mappingFor([...out, 0]),
         );
       }
+    }
+  }
+}
+
+/** The exposed parts of a slab edge above a wall or a pier, up to the local floor. */
+function writeSupportedEdge(
+  context: Context,
+  shell: Shell,
+  made: Uprights,
+  space: PlanSpace,
+  a: Point,
+  b: Point,
+  out: Point,
+  bottom: number,
+  rings: Ring[],
+): void {
+  const length = distance(a, b);
+  const along = scale(sub(b, a), 1 / length);
+  // A neighbouring slab changes depth at its supports, even at heights
+  // above the masonry. Keep the samples beside the edge on the near side
+  // of those outlines at every height.
+  const boundaries = [...rings];
+  const stops = [0, length];
+  for (const other of spacesNear(context, boxOfPoints([a, b]))) {
+    if (other !== space && !other.ofPlot && hasFloor(other)) {
+      for (const ring of slabSupportRings(context, other, other.box)) {
+        boundaries.push(ring);
+        stops.push(...crossings(a, along, length, ring));
+      }
+    }
+    for (const { ring } of areasOf(other, context.lod))
+      stops.push(...crossings(a, along, length, ring));
+  }
+  stops.sort((l, r) => l - r);
+  for (let i = 1; i < stops.length; i++) {
+    const from = stops[i - 1] as number;
+    const to = stops[i] as number;
+    if (to - from <= 1e-6) continue;
+    const p = add(a, scale(along, (from + to) / 2));
+    const inside = pointInRegionBeside(
+      context,
+      p,
+      scale(out, -1),
+      space.floor,
+      rings,
+    );
+    const top = Math.min(space.floor, floorAt(context, space, inside));
+    if (top - bottom <= 1e-6) continue;
+    // In the edge's vertical plane, divide the slab at the adjacent floor
+    // levels and the feet and tops of masonry, which may slope across it.
+    const outside = pointInRegionBeside(
+      context,
+      p,
+      out,
+      bottom,
+      boundaries,
+    ) as RegionSample;
+    const divisions = ringSegments([
+      [
+        [from, bottom],
+        [to, bottom],
+        [to, top],
+        [from, top],
+      ],
+    ]);
+    const divide = (left: number, right = left) => {
+      if (Math.max(left, right) > bottom && Math.min(left, right) < top)
+        divisions.push([
+          [from, left],
+          [to, right],
+        ]);
+    };
+    const at = (u: number) => add(a, scale(along, u));
+    const neighbours = spacesAt(context, outside);
+    for (const other of neighbours) {
+      divide(floorAt(context, other, outside));
+      divide(other.floor);
+      if (other.ceilingTop !== undefined) divide(other.ceilingTop);
+      if (!other.ofPlot && hasFloor(other)) {
+        const base = slabBearing(context, other, outside, neighbours);
+        if (typeof base === "number") divide(base);
+        else divide(planeHeight(base, at(from)), planeHeight(base, at(to)));
+      }
+    }
+    const heights = (u: number) =>
+      clearedSolidAt(context, outside, at(u)).flat();
+    const end = heights(to);
+    for (const [i, z] of heights(from).entries()) divide(z, end[i]);
+    for (const {
+      sample: [u, z],
+      outer,
+    } of arrange(divisions)) {
+      if (z <= bottom || z >= top) continue;
+      const point = at(u);
+      const side = markBeyondBoundary(
+        context,
+        point,
+        out,
+        z,
+        point,
+        boundaries,
+        point,
+      );
+      if (side)
+        writeBare(
+          shell,
+          made,
+          { buffer: "ceiling", feature: space.id, part: "slab", side },
+          [a, b],
+          out,
+          outer,
+          mappingFor([...out, 0]),
+        );
     }
   }
 }

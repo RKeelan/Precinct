@@ -108,10 +108,15 @@ function turnsRound(edges: readonly Edge[], p: Point): number | undefined {
 export function placePoint(p: Point, edges: readonly Edge[]): Placing {
   for (const edge of edges)
     if (!apartFrom(edge, p) && distanceTo(edge, p) <= TOLERANCE) return "on";
+  return insideOutline(p, edges) ? "inside" : "outside";
+}
+
+/** Whether an interior sample lies inside an outline, without widening its edges by the plan tolerance. */
+export function insideOutline(p: Point, edges: readonly Edge[]): boolean {
   const turns = turnsRound(edges, p);
-  if (turns !== undefined) return turns === 0 ? "outside" : "inside";
+  if (turns !== undefined) return turns !== 0;
   const winding = edges.reduce((sum, edge) => sum + turning(edge, p), 0);
-  return Math.abs(winding) > Math.PI ? "inside" : "outside";
+  return Math.abs(winding) > Math.PI;
 }
 
 /** The distance along an edge from its start to a point on it. */
