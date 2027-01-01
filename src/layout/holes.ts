@@ -15,6 +15,7 @@ import type { Edge } from "../model/edges.ts";
 import { riseAtWidth } from "../model/holders.ts";
 import { across, opposite, masonryReach } from "../bodies/spots.ts";
 import type { Hole } from "../model/types.ts";
+import { TOLERANCE } from "../model/tolerance.ts";
 import {
   add,
   degreesOf,
@@ -24,7 +25,7 @@ import {
   sub,
 } from "../model/vector.ts";
 import { type Context, markBeyondBoundary, piecesOf } from "./context.ts";
-import { alongFace, type Lod, outlinePoints } from "./facet.ts";
+import { alongFace, type Lod, outlinePoints, stepOf } from "./facet.ts";
 import { clipFace } from "./roof-geometry.ts";
 
 export interface HoleShape {
@@ -487,6 +488,104 @@ function depthsOf(mouth: Mouth[], profile: Vec2[]): number[] {
 }
 
 /**
+ * The inner cut reaches farthest round the wall at its mouth, the outer one at its back.
+ * Allow for the smallest radius of a facet and for openings across a circle's start.
+ */
+function opposingRecesses(context: Context, placed: Placed): Placed[] {
+  const { edge } = placed.stretch;
+  if (edge.shape !== "arc" || placed.opening.depth === undefined) return [];
+  const chord = Math.cos(stepOf(context.lod.level) / 2);
+  return context.placed.filter((other) => {
+    if (
+      other.opening.depth === undefined ||
+      other.spot.stretch !== placed.spot.stretch ||
+      other.front === placed.front ||
+      other.high <= placed.low ||
+      placed.high <= other.low
+    )
+      return false;
+    const [inner, outer] =
+      (placed.front === "left") === edge.sweep > 0
+        ? [placed, other]
+        : [other, placed];
+    const radius = (edge.radius - openingFace(inner)) * chord;
+    const front = (edge.radius + openingFace(outer)) * chord;
+    const jamb = (r: number, half: number) =>
+      Math.sqrt(Math.max(0, r * r - half * half));
+    const back = Math.max(
+      0,
+      jamb(front, outer.half) - (outer.opening.depth ?? 0),
+    );
+    const near = jamb(radius, inner.half);
+    const reach = Math.atan2(inner.half, near) + Math.atan2(outer.half, back);
+    const angle = Math.abs(placed.spot.at - other.spot.at) / edge.radius;
+    if (Math.min(angle, 2 * Math.PI - angle) >= reach) return false;
+    // The angular spans can overlap while a jamb of either cut still separates the two.
+    const sin = Math.abs(Math.sin(angle));
+    const cos = Math.abs(Math.cos(angle));
+    return (
+      back * sin <= inner.half + outer.half * cos &&
+      near * sin <= outer.half + inner.half * cos
+    );
+  });
+}
+
+/**
+ * Two recesses cut from opposite faces share the space between their mouths. Either back can
+ * separate the cuts. Project onto both normals, allowing for the tilt of the opposite back.
+ * If neither separates them, shorten both cuts in proportion to their depths.
+ * If either back must follow the facets, both do. A bent back is still subject to the depth
+ * limits of any other recesses it faces.
+ */
+function sharedDepth(
+  context: Context,
+  shape: HoleShape,
+  farthest: number,
+  asked: number,
+  opposing: Placed[],
+) {
+  const { placed } = shape;
+  let depth = asked;
+  let bend = false;
+  for (const other of opposing) {
+    const facing = holeShape(other, context.lod.level);
+    const mouth = mouthOf(context, facing, true);
+    const beyond = mouthOf(context, facing, false);
+    if (!mouth || !beyond) continue;
+    const far = Math.max(...depthsOf(mouth, facing.front));
+    if (Math.min(...depthsOf(beyond, facing.front)) <= far) {
+      bend = true;
+      continue;
+    }
+    const [x, y] = holePoint(shape, [0, 0], farthest);
+    const [u, v] = holePoint(facing, [0, 0], far);
+    const between: Point = [u - x, v - y];
+    const tilt = Math.abs(dot(shape.x, facing.y));
+    const along = Math.max(0, -dot(shape.y, facing.y));
+    const oppositeDepth = other.opening.depth ?? 0;
+    const gap = Math.max(
+      Math.min(placed.thickness, other.thickness) - asked - oppositeDepth,
+      TOLERANCE,
+    );
+    const fits = (room: number, need: number) =>
+      room > need + TOLERANCE ? 1 : (room - gap) / need;
+    const fraction = Math.max(
+      fits(
+        dot(between, shape.y) - other.half * tilt,
+        asked + oppositeDepth * along,
+      ),
+      fits(
+        -dot(between, facing.y) - placed.half * tilt,
+        oppositeDepth + asked * along,
+      ),
+    );
+    if (fraction <= 0) bend = true;
+    else depth = Math.min(depth, asked * fraction);
+  }
+  return { depth, bend };
+}
+
+/**
  * The depth of a recess's flat back from the frame's origin. A face that curves away from the hole
  * lies farther back in its middle than at the jambs, so the depth is measured from the farthest point
  * of the facets. Facets can also leave less room before the wall's other face than its curve does,
@@ -501,25 +600,35 @@ function recessBack(
   context: Context,
   shape: HoleShape,
   front: Mouth[],
+  opposing: Placed[],
 ): { depth: number; bent?: Mouth[] } {
   const farthest = Math.max(0, ...depthsOf(front, shape.front));
   const beyond = mouthOf(context, shape, false);
-  const nearest =
-    beyond === undefined
-      ? Number.POSITIVE_INFINITY
-      : Math.min(...depthsOf(beyond, shape.front));
-  const room = nearest - farthest;
   const asked = shape.placed.opening.depth ?? 0;
+  if (beyond === undefined) return { depth: farthest + asked };
+  const room = Math.min(...depthsOf(beyond, shape.front)) - farthest;
   const most = context.lod.level === "reduced" ? 0.5 : MOST_OF_ROOM;
-  if (room > 0 || beyond === undefined)
-    return { depth: farthest + Math.min(asked, most * room) };
+  const share = sharedDepth(context, shape, farthest, asked, opposing);
+  if (room > 0 && !share.bend)
+    return { depth: farthest + Math.min(share.depth, most * room) };
   const half = Math.max(...shape.front.map(([x]) => x));
   const between = [front, beyond]
     .flatMap((mouth) => mouth.flatMap(({ facets }) => facets.map((f) => f.hi)))
     .filter((x) => x < half)
     .concat(-half, half)
     .map((x) => facetAt(beyond, x, 0).depth(x) - facetAt(front, x, 0).depth(x));
-  const by = Math.min(asked, most * Math.min(...between));
+  // The curve can limit a wide cut to less than its specified depth. Its faceted back
+  // must still leave room for the recess on the other side.
+  let fraction = most;
+  for (const other of opposing) {
+    const sum = asked + (other.opening.depth ?? 0);
+    fraction = Math.min(
+      fraction,
+      asked / shape.placed.thickness,
+      (MOST_OF_ROOM * asked) / sum,
+    );
+  }
+  const by = Math.min(share.depth, fraction * Math.min(...between));
   return {
     depth: Math.max(0, facetAt(front, 0, 0).depth(0)) + by,
     bent: moved(front, by),
@@ -543,13 +652,19 @@ function moved(mouth: Mouth[], by: number): Mouth[] {
 function settle(
   shape: HoleShape,
   front: Mouth[],
+  opposed: boolean,
   back?: Mouth[],
 ): { front: Mouth[]; back?: Mouth[] } {
   const { face, origin, placed, y } = shape;
   const curve = dot(sub(face, [origin[0], origin[1]]), y);
   const gap = facetAt(front, 0, 0).depth(0) - curve;
-  const by =
+  const shift =
     Math.sign(gap) * Math.max(0, Math.abs(gap) - placed.thickness / 10);
+  // The whole mouth can be in front of the chord. Keep the recess's back at positive depth
+  // without counting the distance from the mouth to the chord as part of the cut.
+  const by = opposed
+    ? Math.min(shift, Math.max(...depthsOf(front, shape.front)))
+    : shift;
   shape.origin = [origin[0] + by * y[0], origin[1] + by * y[1], origin[2]];
   return { front: moved(front, -by), back: back && moved(back, -by) };
 }
@@ -574,7 +689,8 @@ export function holeFrame(context: Context, placed: Placed): HoleFrame {
       );
     else {
       const sag = Math.hypot(...sub(face, [shape.origin[0], shape.origin[1]]));
-      const mouths = settle(shape, front, back);
+      const opposing = opposingRecesses(context, placed);
+      const mouths = settle(shape, front, opposing.length > 0, back);
       shape.mouths = mouths;
       start = facePoint(shape);
       const zero: Point = [shape.origin[0], shape.origin[1]];
@@ -590,7 +706,12 @@ export function holeFrame(context: Context, placed: Placed): HoleFrame {
         if (shape.inset > shape.depth + 1e-9) shape.depth = beyond;
         else if (shape.inset > shape.depth - 1e-9) shape.inset = shape.depth;
       } else {
-        const { depth, bent } = recessBack(context, shape, mouths.front);
+        const { depth, bent } = recessBack(
+          context,
+          shape,
+          mouths.front,
+          opposing,
+        );
         shape.depth = depth;
         shape.inset = depth;
         if (bent) shape.mouths = { ...mouths, back: bent };
