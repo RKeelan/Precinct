@@ -2,7 +2,7 @@
 
 The files in `dist` include code from these packages, each under its own licence.
 
-## earcut 3.2.5
+## earcut 3.3.0
 
 Licence: ISC
 
@@ -24,7 +24,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-## fast-deep-equal 3.1.3
+## fast-deep-equal 3.1.5
 
 Licence: MIT
 
