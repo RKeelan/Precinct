@@ -71,34 +71,52 @@ export function localPoint(
   return [dot(from, x), dot(from, y)];
 }
 
-/** Where a line of constant `x`, or of constant `z`, crosses a profile. */
-function crossings(profile: Ring, axis: 0 | 1, at: number): number[] {
+/** Where a line of constant x or z crosses a profile. Measure the same facets at `station`. */
+function crossings(
+  profile: Ring,
+  axis: 0 | 1,
+  at: number,
+  station = at,
+): number[] {
   const other = axis === 0 ? 1 : 0;
   return profile.flatMap((a, i) => {
     const b = profile[(i + 1) % profile.length] as Point;
     if (a[axis] <= at === b[axis] <= at) return [];
-    const t = (at - a[axis]) / (b[axis] - a[axis]);
+    const t = Math.max(
+      0,
+      Math.min(1, (station - a[axis]) / (b[axis] - a[axis])),
+    );
     return [a[other] + t * (b[other] - a[other])];
   });
 }
 
-/** The heights between which a bay is open at a point, if it is there. */
+/**
+ * The heights between which a bay is open at a point, if it is there. The sample picks the
+ * facets of the head and sill. Their heights can be taken at the edge of the cell, even at a jamb.
+ */
 export function openHeights(
   bay: OpenBay,
   p: Point,
+  heightPoint = p,
 ): [number, number] | undefined {
   const [x, y] = localPoint(bay, p);
   const { front, depth, origin } = bay.frame;
   if (y <= 0 || y >= depth) return undefined;
-  const heights = crossings(front as Ring, 0, x);
+  const at = heightPoint === p ? x : localPoint(bay, heightPoint)[0];
+  const heights = crossings(front, 0, x, at);
   if (heights.length < 2) return undefined;
   return [origin[2] + Math.min(...heights), origin[2] + Math.max(...heights)];
 }
 
 /** Whether a point lies in the open space of a bay. */
-export function inBay(bays: readonly OpenBay[], p: Point, z: number): boolean {
+export function inBay(
+  bays: readonly OpenBay[],
+  p: Point,
+  z: number,
+  heightPoint = p,
+): boolean {
   return bays.some((bay) => {
-    const open = openHeights(bay, p);
+    const open = openHeights(bay, p, heightPoint);
     return open !== undefined && open[0] < z && z < open[1];
   });
 }
@@ -128,17 +146,35 @@ export function besideBay(
   );
 }
 
+/** The part of a bay's plan between two positions along it. */
+function strip({ frame }: OpenBay, lo: number, hi: number): Ring {
+  const at = (x: number, y: number): Point => {
+    const [u, v] = holePoint(frame, [x, 0], y);
+    return [u, v];
+  };
+  return [at(lo, 0), at(hi, 0), at(hi, frame.depth), at(lo, frame.depth)];
+}
+
+/** Divide the plan at the ends of each facet that can meet the ground. */
+export function baysBelow(bays: readonly OpenBay[], height: number): Ring[] {
+  return bays.flatMap((bay) => {
+    const { front, origin } = bay.frame;
+    return front.flatMap(([x, z], i) => {
+      const [u, v] = front[(i + 1) % front.length] as Point;
+      if (Math.abs(u - x) < 1e-6 || origin[2] + Math.min(z, v) >= height)
+        return [];
+      return [strip(bay, Math.min(x, u), Math.max(x, u))];
+    });
+  });
+}
+
 /** The plans of the bays at a height. */
 export function baysAt(bays: readonly OpenBay[], z: number): Ring[] {
-  return bays.flatMap(({ frame }) => {
+  return bays.flatMap((bay) => {
+    const { frame } = bay;
     const xs = crossings(frame.front as Ring, 1, z - frame.origin[2]);
     if (xs.length < 2) return [];
-    const [lo, hi] = [Math.min(...xs), Math.max(...xs)];
-    const at = (x: number, y: number): Point => {
-      const [u, v] = holePoint(frame, [x, 0], y);
-      return [u, v];
-    };
-    return [[at(lo, 0), at(hi, 0), at(hi, frame.depth), at(lo, frame.depth)]];
+    return [strip(bay, Math.min(...xs), Math.max(...xs))];
   });
 }
 

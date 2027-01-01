@@ -1194,7 +1194,7 @@ function solidAtPoint(
         range[0] = Math.max(piece.base, heightAt(body.base, at));
         range[1] = Math.min(piece.top, heightAt(body.top, at));
       }
-      ranges.push(...outsideBays(context, p, range, body));
+      ranges.push(...outsideBays(context, p, heightPoint, range, body));
     }
   }
   for (const mass of partsNear(context, context.bodies.plan.masses, near)) {
@@ -1202,7 +1202,9 @@ function solidAtPoint(
       contains(context, mass.outline, p) &&
       (z === undefined || !massCutAt(context, p, z, mass, heightPoint))
     ) {
-      ranges.push(...outsideBays(context, p, [mass.bottom, mass.top], mass));
+      ranges.push(
+        ...outsideBays(context, p, heightPoint, [mass.bottom, mass.top], mass),
+      );
     }
   }
   for (const fill of cut?.space.inWall
@@ -1210,7 +1212,7 @@ function solidAtPoint(
     : partsNear(context, context.bodies.fills, near)) {
     if (contains(context, fill.outline, p)) {
       const top = fill.top ?? Number.POSITIVE_INFINITY;
-      ranges.push(...outsideBays(context, p, [fill.base, top]));
+      ranges.push(...outsideBays(context, p, heightPoint, [fill.base, top]));
     }
   }
   return ranges;
@@ -1220,6 +1222,7 @@ function solidAtPoint(
 function outsideBays(
   { bays = [] }: Context,
   p: Point,
+  heightPoint: Point,
   range: [number, number],
   of?: Body | PlanMass,
 ): [number, number][] {
@@ -1231,7 +1234,7 @@ function outsideBays(
   );
   let parts = [range];
   for (const bay of cleared) {
-    const open = openHeights(bay, p);
+    const open = openHeights(bay, p, heightPoint);
     if (open === undefined) continue;
     parts = parts.flatMap(([low, high]): [number, number][] =>
       open[1] <= low || open[0] >= high

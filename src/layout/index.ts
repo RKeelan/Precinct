@@ -42,6 +42,8 @@ import { makeGroundSides } from "./ground-sides.ts";
 import {
   type HoleFrame,
   holeFrame,
+  holePoint,
+  hasUniformProfile,
   onStraight,
   simplifiedArch,
 } from "./holes.ts";
@@ -294,12 +296,22 @@ function unfilledOf(context: Context, frames: HoleFrame[]): OpenBay[] {
   const { spaceById } = context.bodies.plan;
   return frames
     .filter((frame) => frame.through && !frame.placed.opening.kind)
-    .map((frame) => ({
-      of: "wall",
-      space: spaceById.get(frame.placed.opening.on),
-      frame,
-      cleared: new Set(),
-    }));
+    .flatMap((frame) => {
+      const bay: OpenBay = {
+        of: "wall",
+        space: spaceById.get(frame.placed.opening.on),
+        frame,
+        cleared: new Set(),
+      };
+      if (!frame.back || hasUniformProfile(frame)) return [bay];
+      // Earth can meet either face of a splayed opening. Give each face its own profile.
+      const depth = frame.depth / 2;
+      const origin = holePoint(frame, [0, 0], depth);
+      return [
+        { ...bay, frame: { ...frame, depth } },
+        { ...bay, frame: { ...frame, depth, origin, front: frame.back } },
+      ];
+    });
 }
 
 /** The reveal builder needs one parallel plane at each end of its cut. */

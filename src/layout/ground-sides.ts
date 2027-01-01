@@ -29,7 +29,7 @@ import {
   type Ring,
   ringSegments,
 } from "./arrangement.ts";
-import { baysAt, inBay, type OpenBay } from "./bays.ts";
+import { baysBelow, inBay, type OpenBay } from "./bays.ts";
 import {
   areasIn,
   beyond,
@@ -88,11 +88,6 @@ function hasSlabEdge(
   const below = beyondVertical(context, p, bearing, -1);
   if (below.is !== "space") return below.is === "air";
   return !((below.space.ceilingTop ?? -Infinity) >= bearing - least);
-}
-
-/** The height of the lowest point of a bay or an opening. */
-function sillOf({ frame }: OpenBay): number {
-  return frame.origin[2] + Math.min(...frame.front.map(([, z]) => z));
 }
 
 /**
@@ -170,10 +165,7 @@ export function makeGroundSides(
     ...plan.masses
       .filter(({ bottom, top }) => reaches(bottom, top))
       .map(({ outline }) => ringOf(outline)),
-    // The bays and openings, just above their sills.
-    ...bays
-      .filter((bay) => reaches(sillOf(bay)))
-      .flatMap((bay) => baysAt([bay], sillOf(bay) + 1e-4)),
+    ...baysBelow(bays, highestBeside),
   ];
 
   const columnAt = (sample: RegionSample): Column => {
@@ -189,13 +181,14 @@ export function makeGroundSides(
 
   const matterAt = (
     column: Column,
+    middle: Point,
     z: number,
     masonry: [number, number][],
   ): Matter => {
     const { sample, room } = column;
     const is = (what: "earth" | "solid"): Matter => ({ is: what });
     if (masonry.some(([low, high]) => low < z && z < high)) return is("solid");
-    const bay = bays.find((bay) => inBay([bay], sample, z));
+    const bay = bays.find((bay) => inBay([bay], sample, z, middle));
     if (bay !== undefined) return { is: "open", space: bay.space };
     const found = beyond(context, sample, z);
     if (found.is === "space" && !found.space.ofPlot)
@@ -274,24 +267,41 @@ export function makeGroundSides(
   const writeSides = (a: Point, b: Point, open: Column, earth: Column) => {
     const normal = scale(right(sub(b, a)), -1 / distance(a, b));
     const at = (t: number) => add(a, scale(sub(b, a), t));
+    const midpoint = at(0.5);
     const length = distance(a, b);
-    /** The heights of the masonry in a column along the edge. A foot can slope. */
+    /** The foot of a wall and the head and sill of an opening can slope along the edge. */
     const masonryOf = ({ sample }: Column): [Along, Along][] => {
-      const [start, middle, end] = [0, 0.5, 1].map((t) =>
-        clearedSolidAt(openContext, sample, at(t)),
-      ) as [number, number][][];
-      return (middle ?? []).map((range, i) =>
+      const ranges = (point: Point) =>
+        clearedSolidAt(openContext, sample, point);
+      const middle = ranges(midpoint);
+      // A range can vanish at an endpoint, as where the crown meets the wall top.
+      // In that case follow the slope from inside the facet to the endpoint.
+      const atEnd = (point: Point) => {
+        const end = ranges(point);
+        if (end.length === middle.length) return end;
+        const inner = ranges(scale(add(point, midpoint), 0.5));
+        return middle.map((range, i) =>
+          range.map((z, k) => {
+            const v = inner[i]?.[k] ?? z;
+            return v === z ? z : 2 * v - z;
+          }),
+        );
+      };
+      const start = atEnd(a);
+      const end = atEnd(b);
+      return middle.map((range, i) =>
         ([0, 1] as const).map((k) => [
-          start?.[i]?.[k] ?? range[k],
+          start[i]?.[k] ?? range[k],
           range[k],
-          end?.[i]?.[k] ?? range[k],
+          end[i]?.[k] ?? range[k],
         ]),
       ) as [Along, Along][];
     };
     const [before, behind] = [masonryOf(open), masonryOf(earth)];
     const slopes = [...before, ...behind].flat();
-    // Divide the edge where a sloping foot passes one of the levels.
+    // Divide the edge where a slope passes one of the levels.
     for (const [from, , to] of slopes) {
+      if (length <= least || Math.abs(to - from) <= least) continue;
       const cut = levels
         .map((z) => (z - from) / (to - from))
         .find((t) => t > 1e-4 && t < 1 - 1e-4);
@@ -351,10 +361,10 @@ export function makeGroundSides(
       const low = heights[i - 1];
       if (low === undefined || high[1] - low[1] <= least) continue;
       const z = (low[1] + high[1]) / 2;
-      const front = matterAt(open, z, middles(before));
+      const front = matterAt(open, midpoint, z, middles(before));
       const bare =
         front.is === "open" &&
-        matterAt(earth, z, middles(behind)).is === "earth" &&
+        matterAt(earth, midpoint, z, middles(behind)).is === "earth" &&
         !(front.space && isRiser(open, front.space, earth, z)) &&
         !isUnderSlab(open, front.space, earth, z);
       if (!bare) {
