@@ -1925,6 +1925,29 @@ function writePlane(
   }
   // Below the ground, it divides at the plot's outline, where the earth gives way to the open air.
   if (zMin < -1e-6) divide(context.plot, Math.min(zMax, 0));
+  // A pier can carry a slab higher than its underside beside the pier.
+  // Its side shows up to the unsupported underside and is hidden above it.
+  for (const face of plane.faces) {
+    const mass = face.maker.mass;
+    if (!mass) continue;
+    const { min, max } = boxOf(face);
+    const ends = [onPlane(plane, min[0]), onPlane(plane, max[0])];
+    for (const space of spacesNear(context, boxOfPoints(ends))) {
+      if (
+        space.ofPlot ||
+        space.podium ||
+        !hasFloor(space) ||
+        mass.top > space.floor + TOLERANCE
+      )
+        continue;
+      const z = unsupportedUnderside(space);
+      if (z > mass.bottom + 1e-6 && z < mass.top - 1e-6)
+        segments.push([
+          [min[0], z],
+          [max[0], z],
+        ]);
+    }
+  }
   // A side of the earth divides where masonry passes through it, at the masonry's sides and foot.
   const massPlane = plane.faces.some(
     (f) => f.maker.part === "mass" || f.maker.cut,
