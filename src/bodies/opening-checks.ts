@@ -34,7 +34,7 @@ import {
   scale,
   sub,
 } from "../model/vector.ts";
-import { boxOf } from "../walls/box.ts";
+import { type Box, boxOf } from "../walls/box.ts";
 import { heightAt, knotsOfBoth, lowest } from "../walls/profiles.ts";
 import type { Band, Side, Stretch } from "../walls/types.ts";
 import { thicknessOf } from "../walls/extensions.ts";
@@ -157,12 +157,14 @@ export function footOf(stretch: Stretch, at: number): number {
     : lowest(stretch.bands[0]?.base ?? []);
 }
 
-/** An end of the cut of a hole in a curved wall: its curved face, or the flat back of a recess. */
+/** A curved face of a hole, a flat face in masonry or the flat back of a recess. */
 interface CurvedEnd {
   radius?: number;
   half: number;
-  /** The distance of the end's jambs from the wall's centre of curvature, square to the chord. */
+  /** The distance of the middle of the chord from the wall's centre of curvature. */
   jamb: number;
+  /** On an oblique face, how much farther the jamb along the edge lies than the middle. */
+  skew?: number;
 }
 
 /** A hole's cut in a curved wall. Distances are from the wall's centre of curvature. */
@@ -170,8 +172,10 @@ interface CurvedCut {
   edge: Arc;
   outer: CurvedEnd;
   inner: CurvedEnd;
-  /** How far the cut reaches along the centreline to each side of the hole's centre. */
-  reach: number;
+  /** Where the jambs of a splayed hole meet the filling. */
+  filling?: CurvedEnd;
+  /** How far the cut reaches along the stretch before and after the hole's centre. */
+  reach: [number, number];
   /** What is wrong with a hole that does not fit in the curve, and what to change. */
   misfit?: string;
 }
@@ -183,12 +187,30 @@ interface CurvedCut {
 export const MOST_OF_ROOM = 0.95;
 
 /** Where a hole's jambs and faces lie in a curved wall, or nothing for a straight one. */
-function curvedCut(p: Placed): CurvedCut | undefined {
+function curvedCut(layout: Layout, p: Placed): CurvedCut | undefined {
   const { edge } = p.stretch;
   if (edge.shape !== "arc") return undefined;
   const { opening } = p;
-  const face = (radius: number, width = opening.width): CurvedEnd => {
+  const face = (
+    radius: number,
+    side: Side,
+    width = opening.width,
+  ): CurvedEnd => {
     const half = width / 2;
+    // On an open edge only the face along the space follows the curve of the edge.
+    if (p.masonry && side !== p.spot.near) {
+      const { tangent } = stationAt(edge, p.spot.at);
+      const out = across(p.stretch, p.spot.at, side);
+      const z = (p.low + p.high) / 2;
+      const sign = (side === "left") !== edge.sweep > 0 ? 1 : -1;
+      const at = (x: number) => {
+        const point = add(p.centre, scale(tangent, x));
+        return edge.radius + sign * masonryReach(layout, point, out, z);
+      };
+      const a = at(-half),
+        b = at(half);
+      return { half, jamb: (a + b) / 2, skew: (b - a) / 2 };
+    }
     const jamb = Math.sqrt(Math.max(0, radius ** 2 - half ** 2));
     return { radius, half, jamb };
   };
@@ -196,8 +218,8 @@ function curvedCut(p: Placed): CurvedCut | undefined {
   const towardsFront = convex ? 1 : -1;
   const front = edge.radius + towardsFront * Math.abs(openingFace(p));
   const back = front - towardsFront * p.thickness;
-  const near = face(front, opening.front?.width);
-  let far = face(back, opening.back?.width);
+  const near = face(front, p.front, opening.front?.width);
+  let far = face(back, opposite(p.front), opening.back?.width);
   const isWide = ({ half, radius = Infinity }: CurvedEnd) =>
     half > radius + TOLERANCE;
   const { depth } = opening;
@@ -206,69 +228,98 @@ function curvedCut(p: Placed): CurvedCut | undefined {
   // The back of a recess lies behind the whole of the front and before the whole of the other face.
   const room = towardsFront * (convex ? near.jamb - back : front - far.jamb);
   let misfit: string | undefined;
-  if (
-    isWide(near) ||
-    (behind && (depth === undefined ? isWide(far) : room <= 0))
-  )
+  if (isWide(near) || (depth === undefined ? isWide(far) : behind && room <= 0))
     misfit = "too wide for the curve of its wall; make it narrower";
   else if (behind && convex && depth !== undefined && depth < p.thickness) {
     if (depth >= room)
       misfit =
         "too deep for the curve of its wall; make it narrower or shallower";
   }
-  if (depth !== undefined || p.masonry) {
+  if (depth !== undefined) {
     const { half } = far;
-    const from = depth === undefined || convex ? near.jamb : front;
+    const from =
+      (convex ? near.jamb : front) - towardsFront * Math.abs(near.skew ?? 0);
     const most =
       behind && !convex ? MOST_OF_ROOM * Math.max(0, room) : Infinity;
-    const to = Math.min(depth ?? p.thickness, most);
+    const to = Math.min(depth, most);
     far = { half, jamb: from - towardsFront * to };
   }
-  const angle = Math.max(
-    ...[near, far].map(({ half, jamb }) => Math.atan2(half, jamb)),
-  );
   const [outer, inner] = convex ? [near, far] : [far, near];
-  return { edge, outer, inner, reach: angle * edge.radius, misfit };
+  let filling: CurvedEnd | undefined;
+  const inset =
+    opening.inset ??
+    (opening.front && opening.back ? p.thickness / 2 : undefined);
+  if (
+    depth === undefined &&
+    inset !== undefined &&
+    (opening.front || opening.back)
+  ) {
+    const jamb = near.jamb - towardsFront * inset;
+    if (
+      inset > 0 &&
+      inset < p.thickness &&
+      jamb > inner.jamb &&
+      jamb < outer.jamb
+    )
+      filling = { half: opening.width / 2, jamb };
+  }
+  const reach = (side: 1 | -1) =>
+    edge.radius *
+    Math.max(
+      ...[near, far].map(({ half, jamb, skew = 0 }) =>
+        Math.atan2(half, jamb + side * skew),
+      ),
+    );
+  return { edge, outer, inner, filling, reach: [reach(-1), reach(1)], misfit };
 }
 
-/** How far an opening's cut reaches along its wall's centreline, to each side of its centre. */
-function reachOf(p: Placed): number {
-  return curvedCut(p)?.reach ?? p.half;
-}
-
-/** The cut in plan of a hole in a curved wall, a little inside its jambs and past its faces. */
-function curvedOutline(p: Placed, { edge, outer, inner }: CurvedCut): Edge[] {
+/** The cut in plan. Only the test against other walls extends the cut past its faces. */
+function curvedOutline(
+  p: Placed,
+  { edge, outer, inner, filling }: CurvedCut,
+  extend = false,
+): Edge[] {
   const { tangent } = stationAt(edge, p.spot.at);
   const out = normalise(sub(p.centre, edge.centre));
   const turn = Math.sign(edge.sweep);
   /** The end's jambs, and the rise of its face between them. */
   const line = (end: CurvedEnd, outward: 1 | -1) => {
-    const half = Math.max(0, end.half - TOLERANCE);
+    const half = Math.max(0, end.half - (extend ? TOLERANCE : 0));
     if (end.radius === undefined)
-      return { half, jamb: end.jamb - outward * TOLERANCE, rise: 0 };
-    const radius = Math.max(half, end.radius + outward * BEYOND);
+      return {
+        half,
+        jamb: end.jamb - outward * (extend ? TOLERANCE : 0),
+        skew: end.skew,
+        rise: 0,
+      };
+    const radius = Math.max(half, end.radius + outward * (extend ? BEYOND : 0));
     const jamb = Math.sqrt(radius ** 2 - half ** 2);
     return { half, jamb, rise: radius - jamb };
   };
   const low = line(inner, -1);
   const high = line(outer, 1);
-  const at = (side: 1 | -1, { half, jamb }: CurvedEnd) =>
-    add(edge.centre, add(scale(tangent, side * half), scale(out, jamb)));
+  const at = (side: 1 | -1, { half, jamb, skew = 0 }: CurvedEnd) =>
+    add(
+      edge.centre,
+      add(scale(tangent, side * half), scale(out, jamb + side * skew)),
+    );
+  const middle = extend ? undefined : filling;
   return pathEdges(
     [
       [...at(-1, low), turn * low.rise],
       at(1, low),
+      ...(middle ? [at(1, middle)] : []),
       [...at(1, high), -turn * high.rise],
       at(-1, high),
+      ...(middle ? [at(-1, middle)] : []),
     ],
     true,
   );
 }
 
 /** The opening's cut in plan, across the wall's thickness, a little inside its edges. */
-function cutOutline(p: Placed): Edge[] {
-  const curved = curvedCut(p);
-  if (curved !== undefined) return curvedOutline(p, curved);
+function cutOutline(p: Placed, curved: CurvedCut | undefined): Edge[] {
+  if (curved !== undefined) return curvedOutline(p, curved, true);
   const { tangent } = stationAt(p.stretch.edge, p.spot.at);
   const along = scale(tangent, Math.max(0, p.half - TOLERANCE));
   const across = left(tangent);
@@ -328,27 +379,41 @@ export function checkOpenings(
   placed: Placed[],
   supports: boolean,
 ): void {
-  for (const p of placed) checkPlaced(layout, p);
-  checkCuts(layout, placed);
+  const outlines = new Map<Placed, { edges: Edge[]; box: Box }>();
+  for (const p of placed) {
+    const cut = curvedCut(layout, p);
+    checkPlaced(layout, p, cut);
+    if (cut && !cut.misfit) {
+      const edges = curvedOutline(p, cut);
+      outlines.set(p, { edges, box: boxOf(edges) });
+    }
+  }
+  checkCuts(layout, placed, outlines);
   if (supports) checkSupports(layout, placed);
 }
 
-function checkPlaced(layout: Layout, p: Placed): void {
+function checkPlaced(
+  layout: Layout,
+  p: Placed,
+  curved: CurvedCut | undefined,
+): void {
   const { opening } = p;
   const report = (message: string) =>
     layout.report(opening.id, opening.path, message);
-  const curved = curvedCut(p);
   // A circle's edge starts and ends at a point where its wall runs on.
   const isCircle =
     p.spot.edge.shape === "arc" &&
     Math.abs(p.spot.edge.sweep) > 2 * Math.PI - 1e-9;
-  const reach = isCircle ? p.half : reachOf(p);
+  const [before, after] = curved?.reach ?? [p.half, p.half];
+  const reversed = p.spot.toStretch(0) > p.spot.toStretch(p.spot.edge.length);
+  const start = isCircle ? p.half : reversed ? after : before;
+  const end = isCircle ? p.half : reversed ? before : after;
   if (curved?.misfit !== undefined) {
     const kind = opening.depth === undefined ? "opening" : "recess";
     report(`the ${kind} is ${curved.misfit}`);
   } else if (
-    opening.at - reach < -TOLERANCE ||
-    opening.at + reach > p.spot.edge.length + TOLERANCE
+    opening.at - start < -TOLERANCE ||
+    opening.at + end > p.spot.edge.length + TOLERANCE
   ) {
     report("the opening runs beyond the end of its edge");
   }
@@ -358,10 +423,11 @@ function checkPlaced(layout: Layout, p: Placed): void {
         "the opening is on an open edge with no masonry behind the whole of it",
       );
     }
-  } else if (curved?.misfit === undefined && !clearOfEnds(layout, p)) {
+  } else if (curved?.misfit === undefined && !clearOfEnds(layout, p, curved)) {
     report("the opening is not clear of the end of its wall");
   }
-  if (crossed(layout, p)) report("a floor or a roof crosses the opening");
+  if (crossed(layout, p, before, after))
+    report("a floor or a roof crosses the opening");
   if (cutsArcade(layout, p))
     report("the opening cuts the openings of the arcade on its edge");
   if (blockedByArea(layout, p)) {
@@ -388,8 +454,12 @@ function backed(layout: Layout, p: Placed): boolean {
  * within the wall and on each face it opens on: a wall built against the face in front of a hole
  * blocks it.
  */
-function clearOfEnds(layout: Layout, p: Placed): boolean {
-  const cut = cutOutline(p);
+function clearOfEnds(
+  layout: Layout,
+  p: Placed,
+  curved: CurvedCut | undefined,
+): boolean {
+  const cut = cutOutline(p, curved);
   const box = boxOf(cut);
   const near = { ...box, low: p.low, high: p.high };
   for (const { piece } of piecesNear(layout, near)) {
@@ -413,11 +483,15 @@ function clearOfEnds(layout: Layout, p: Placed): boolean {
  * space's slab, its floor, or its top, on either side, at the opening's jambs or its centre. The
  * top of the opening's own space is left to the check of its wall's height.
  */
-function crossed(layout: Layout, p: Placed): boolean {
+function crossed(
+  layout: Layout,
+  p: Placed,
+  before: number,
+  after: number,
+): boolean {
   const { stretch } = p;
   const length = stretch.edge.length;
-  const reach = reachOf(p);
-  const ats = [p.spot.at - reach, p.spot.at, p.spot.at + reach].map((d) =>
+  const ats = [p.spot.at - before, p.spot.at, p.spot.at + after].map((d) =>
     Math.max(0, Math.min(length, d)),
   );
   for (const at of ats) {
@@ -562,41 +636,45 @@ export function depths(p: Placed): [number, number] {
   return p.front === "left" ? [0, depth] : [p.thickness - depth, p.thickness];
 }
 
-/**
- * The range of depths a cut takes on any axis across its stretch: from the centre of curvature in a
- * curved wall, where the flat back of a recess lies deeper at some places than at others.
- */
-function depthRange(p: Placed): readonly [number, number] {
-  const curved = curvedCut(p);
-  if (curved === undefined) return depths(p);
-  const { inner, outer } = curved;
-  return [
-    Math.min(inner.jamb, inner.radius ?? Infinity),
-    outer.radius ?? outer.jamb,
-  ];
-}
-
 /** Reports two openings whose cuts meet. */
-function checkCuts(layout: Layout, placed: Placed[]): void {
+function checkCuts(
+  layout: Layout,
+  placed: Placed[],
+  outlines: Map<Placed, { edges: Edge[]; box: Box }>,
+): void {
   const sorted = [...placed].sort((a, b) =>
     a.opening.id < b.opening.id ? -1 : a.opening.id > b.opening.id ? 1 : 0,
   );
   for (const [i, a] of sorted.entries()) {
     for (const b of sorted.slice(i + 1)) {
       if (a.spot.stretch !== b.spot.stretch) continue;
-      if (
-        shared(
-          a.spot.at - reachOf(a),
-          a.spot.at + reachOf(a),
-          b.spot.at - reachOf(b),
-          b.spot.at + reachOf(b),
-        ) <= TOLERANCE
-      )
-        continue;
       if (shared(a.low, a.high, b.low, b.high) <= TOLERANCE) continue;
-      const [a0, a1] = depthRange(a);
-      const [b0, b1] = depthRange(b);
-      if (shared(a0, a1, b0, b1) <= TOLERANCE) continue;
+      if (a.stretch.edge.shape === "arc") {
+        // The widest and deepest points of a cut can be at different places. In the plot's
+        // frame the two ends of a circular stretch also meet without wrapping distances.
+        const first = outlines.get(a);
+        const second = outlines.get(b);
+        if (
+          !first ||
+          !second ||
+          !boxesMeet(first.box, second.box) ||
+          !overlap(first.edges, second.edges)
+        )
+          continue;
+      } else {
+        if (
+          shared(
+            a.spot.at - a.half,
+            a.spot.at + a.half,
+            b.spot.at - b.half,
+            b.spot.at + b.half,
+          ) <= TOLERANCE
+        )
+          continue;
+        const [a0, a1] = depths(a);
+        const [b0, b1] = depths(b);
+        if (shared(a0, a1, b0, b1) <= TOLERANCE) continue;
+      }
       layout.report(
         b.opening.id,
         b.opening.path,
