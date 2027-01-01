@@ -26,6 +26,7 @@ import type { Layout } from "../bodies/layout.ts";
 import { sliceAt, topOf } from "../bodies/layout.ts";
 import { type Placed, placeAll } from "../bodies/opening-checks.ts";
 import {
+  hasUniformProfile,
   holePoint,
   holeShape,
   type HoleShape,
@@ -505,6 +506,50 @@ function revealAt(reveal: Reveal, height: number): Point[] {
     : [];
 }
 
+/**
+ * In a splayed opening each jamb runs from the filling to its own point
+ * on the wall. The chord at that face can lie on either side of the
+ * filling's plane. Join the sliced reveal to the arc at the jambs.
+ */
+function splayedGap(shape: HoleShape, ring: Point[], centre: Point): Edge[] {
+  const { placed, origin, face, y, depth, inset } = shape;
+  const axis = dot(sub(centre, [origin[0], origin[1]]), y);
+  const front = dot(sub(face, [origin[0], origin[1]]), y);
+  const at = (x: number, end: number) => {
+    const offset = front + (end === 0 ? 0 : placed.thickness);
+    if (placed.masonry && (placed.spot.near === placed.front) !== (end === 0))
+      return offset;
+    const radius = axis - offset;
+    return (
+      axis - Math.sign(radius) * Math.sqrt(Math.max(0, radius * radius - x * x))
+    );
+  };
+  const shift = (end: number) => {
+    const p = ring.find(([, v]) => v === end);
+    return p ? at(p[0], end) - end : 0;
+  };
+  const before = shift(0);
+  const after = shift(depth);
+  const points = ring.flatMap(([x, v], i): Point[] => {
+    const [u, w] = ring[(i + 1) % ring.length] as Point;
+    if (v === 0 || v === depth) {
+      const n = v === w ? Math.max(1, Math.ceil(Math.abs(u - x) / STEP)) : 1;
+      return Array.from({ length: n }, (_, k) => {
+        const along = x + ((u - x) * k) / n;
+        return [along, at(along, v)];
+      });
+    }
+    const by =
+      v < inset
+        ? before * (1 - v / inset)
+        : v > inset
+          ? (after * (v - inset)) / (depth - inset)
+          : 0;
+    return [[x, v + by]];
+  });
+  return closed(points.map((p) => holeToPlot(shape, p)));
+}
+
 /** Intersect the projected reveal with the curved wall's band. */
 function gapEdges(shape: HoleShape, ring: Point[]): Edge[][] {
   if (ring.length === 0) return [];
@@ -513,6 +558,8 @@ function gapEdges(shape: HoleShape, ring: Point[]): Edge[][] {
   if (edge.shape === "segment") {
     return [closed(ring.map((p) => holeToPlot(shape, p)))];
   }
+  if (shape.through && !hasUniformProfile(shape))
+    return [splayedGap(shape, ring, edge.centre)];
   // Run the mouth of each cut square to its chord as far as the wall face. This is
   // needed where a wall face bows away from the plane of its profile.
   const reach = 2 * (edge.radius + placed.thickness);
