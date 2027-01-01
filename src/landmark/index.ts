@@ -259,6 +259,7 @@ function checkDrawn(
       record.coverage,
       ground,
       drawing,
+      bridges,
     ).slice(0, MOST_FAULTS))
       report("", `${level} drawing: ${fault}`);
   }
