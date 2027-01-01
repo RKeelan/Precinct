@@ -767,6 +767,44 @@ test("the slab edge reaches the end of the lower room's wall", () => {
   }
 });
 
+test.each([
+  [0.8, 0.6],
+  [0.5, 0.45],
+] as const)(
+  "the sides of a pier meet the underside of a deck at %p m",
+  (floor, top) => {
+    const buildings = basin([22, 5], [{ floor }]);
+    Object.assign(buildings.tank, pier({ rect: [0.5, 0, 1, 4] }, -1, top));
+    const file = plotOf(yard, { buildings });
+    expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+    const model = modelOf(file);
+    const drawings = buildExteriors(model, plain);
+    expect(overlaps(drawings)).toEqual([[], []]);
+    const underside = floor - 0.3;
+    for (const drawing of [
+      build(model, plain, "full"),
+      drawings.near,
+      drawings.mid,
+    ]) {
+      const cast = caster(drawing);
+      for (const d of [1, -1]) {
+        for (const y of [6, 8]) {
+          const side = (z: number) => cast([23 - 0.7 * d, y, z], [d, 0, 0]);
+          const hit = side(underside - 0.01);
+          expect(hit?.distance).toBeCloseTo(0.2, 5);
+          expect(hit?.piece.part).toBe("mass");
+          expect((hit?.normal[0] ?? 0) * d).toBeLessThan(0);
+          // Inside the slab there is no face between the pier and the deck.
+          expect(side(underside + 0.01)?.distance ?? Infinity).toBeGreaterThan(
+            0.21,
+          );
+        }
+      }
+    }
+    expect(openings(model)).toEqual([]);
+  },
+);
+
 test.each([0, 0.5])(
   "the edge of a deck closes above a pier projecting %p m",
   (overhang) => {
