@@ -14,6 +14,7 @@ import { Shell } from "./shell.ts";
 import { makeWalls } from "./walls.ts";
 import { modelOf } from "./test-outdoor.ts";
 import { shellGaps } from "./test-closure.ts";
+import { overlappingFaces } from "./test-overlaps.ts";
 import { at, caster } from "./test-rays.ts";
 import type { BuildingModel } from "../model/types.ts";
 
@@ -732,6 +733,78 @@ describe("an opening in a round room", () => {
     expect(shellGaps(layOut(model, "full"))).toEqual([]);
   });
 
+  test.each([
+    {
+      radius: 1.5,
+      thickness: 1.4,
+      width: 0.6,
+      depth: 0.55,
+      outside: 0.7,
+      inside: 3.7,
+    },
+    {
+      radius: 2,
+      thickness: 0.8,
+      width: 1.6,
+      depth: 0.22,
+      outside: 1.6,
+      inside: 2.24,
+    },
+  ])(
+    "offset recesses that fit keep their full depth (%p)",
+    ({ radius, thickness, width, depth, outside, inside }) => {
+      const recess = { width, height: 1, sill: 0.7, depth };
+      const file = rotunda(radius, thickness, "wall", {
+        ...recess,
+        at: outside,
+        face: "outside",
+      });
+      Object.assign(file.buildings.house.openings, {
+        y: { on: "room", edge: 0, ...recess, at: inside, face: "inside" },
+      });
+      expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+      const model = modelOf(file);
+      for (const lod of ["full", "reduced"] as const)
+        expect(shallows(model, lod, { least: recess.depth - 1e-6 })).toEqual(
+          [],
+        );
+    },
+  );
+
+  test("a recess keeps its depth where its jamb clears the cut in the opposite face", () => {
+    const recess = { height: 1, sill: 0.7 };
+    const file = rotunda(2, 0.8, "wall", {
+      ...recess,
+      at: 1.6,
+      width: 0.4,
+      depth: 0.4,
+      face: "outside",
+    });
+    const depths = () => {
+      expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+      const model = modelOf(file);
+      return (["full", "reduced"] as const).map((lod) => {
+        const context = contextOf(model, lod);
+        const placed = context.placed.find((p) => p.opening.id === "x");
+        if (!placed) throw new Error("Missing outside recess");
+        return holeFrame(context, placed).depth;
+      });
+    };
+    const alone = depths();
+    Object.assign(file.buildings.house.openings, {
+      y: {
+        on: "room",
+        edge: 0,
+        ...recess,
+        at: 2.68,
+        width: 1.6,
+        depth: 0.3,
+        face: "inside",
+      },
+    });
+    expect(depths()).toEqual(alone);
+  });
+
   test("is cut whole from the flat side of a mass, askew", () => {
     const opening = { at: 3.9, width: 0.8, height: 1.5, sill: 0.7, depth: 0.1 };
     const model = modelOf(rotunda(3.4, 0.4, "mass", opening));
@@ -742,6 +815,139 @@ describe("an opening in a round room", () => {
 });
 
 describe("an opening in a gentle curve", () => {
+  test.each([0.19, 0.18])(
+    "opposing recesses leave 20 mm of wall behind a %p m cut",
+    (depth) => {
+      const recess = { at: 6, width: 0.6, height: 1.4, sill: 0.7 };
+      const file = court({
+        ...shallow,
+        bulge: 0.3,
+        opening: { ...recess, depth, face: "outside" },
+      });
+      Object.assign(file.buildings.house.openings, {
+        y: {
+          on: "court",
+          edge: 0,
+          ...recess,
+          depth: rounded(0.38 - depth),
+          face: "inside",
+        },
+      });
+      expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+      const model = modelOf(file);
+      for (const layout of layoutsOf(model)) {
+        const context = contextOf(model, layout.lod);
+        const placed = context.placed.find((p) => p.opening.id === "x");
+        if (!placed) throw new Error("Missing outside recess");
+        const frame = holeFrame(context, placed);
+        const cast = caster(layout as unknown as Model);
+        const [u, v] = frame.y;
+        for (const x of [-0.28, 0, 0.28]) {
+          const outside = cast(holePoint(frame, [x, 0.7], -0.2), [u, v, 0]);
+          const inside = cast(holePoint(frame, [x, 0.7], 0.8), [-u, -v, 0]);
+          expect(outside?.piece.feature).toBe("x");
+          expect(inside?.piece.feature).toBe("y");
+          if (outside && inside)
+            expect(1 - outside.distance - inside.distance).toBeCloseTo(0.02, 4);
+        }
+        expect(overlappingFaces(layout as unknown as Model)).toEqual([]);
+        expect(shellGaps(layout)).toEqual([]);
+      }
+    },
+  );
+
+  /** A ray near each jamb must meet the back of its own recess first. */
+  function checkJambs(file: unknown, inset: number) {
+    expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+    const model = modelOf(file);
+    for (const layout of layoutsOf(model)) {
+      const context = contextOf(model, layout.lod);
+      const cast = caster(layout as unknown as Model);
+      for (const placed of context.placed) {
+        const { opening } = placed;
+        if (opening.depth === undefined) continue;
+        const frame = holeFrame(context, placed);
+        const x = opening.width / 2 - inset;
+        for (const u of [-x, x]) {
+          for (const height of [0.25, 0.75]) {
+            const from = holePoint(frame, [u, opening.height * height], -0.2);
+            expect(cast(from, [...frame.y, 0])?.piece.feature).toBe(opening.id);
+          }
+        }
+      }
+      expect(overlappingFaces(layout as unknown as Model)).toEqual([]);
+      expect(shellGaps(layout)).toEqual([]);
+    }
+  }
+
+  test("opposing recesses stay apart where the jambs overlap only on the inner curve", () => {
+    const recess = { width: 1.2, height: 1.4, sill: 0.7 };
+    const file = court({
+      ...shallow,
+      bulge: 0.3,
+      opening: { ...recess, at: 7.201, depth: 0.32, face: "outside" },
+    });
+    Object.assign(file.buildings.house.openings, {
+      y: {
+        on: "court",
+        edge: 0,
+        ...recess,
+        at: 6,
+        depth: 0.06,
+        face: "inside",
+      },
+    });
+    checkJambs(file, 0.001);
+  });
+
+  test("opposing recesses with faceted backs share the available depth of a thin wall", () => {
+    const recess = { at: 6, height: 1.4, sill: 0.7 };
+    const file = court({
+      ...shallow,
+      thickness: [0.1, 0.4, 0.4],
+      opening: { ...recess, width: 3.2, depth: 0.028, face: "outside" },
+    });
+    Object.assign(file.buildings.house.openings, {
+      y: {
+        on: "court",
+        edge: 0,
+        ...recess,
+        width: 4.6,
+        depth: 0.09,
+        face: "inside",
+      },
+    });
+    checkJambs(file, 0.02);
+  });
+
+  test("a tall recess faces two opposing recesses where only the wider one needs a faceted back", () => {
+    const inside = {
+      on: "court",
+      edge: 0,
+      at: 6,
+      height: 0.8,
+      depth: 0.045,
+      face: "inside",
+    };
+    const file = court({
+      ...shallow,
+      thickness: [0.1, 0.4, 0.4],
+      opening: {
+        at: 6,
+        width: 1.4,
+        height: 2,
+        sill: 0.5,
+        depth: 0.04,
+        face: "outside",
+      },
+    });
+    Object.assign(file.buildings.house.openings, {
+      y: { ...inside, width: 4.6, sill: 0.6 },
+      z: { ...inside, width: 1.4, sill: 1.6 },
+    });
+    checkJambs(file, 0.02);
+  });
+
   test.each(["outside", "inside"])(
     "is cut whole where a wide recess in its %s face leaves no room for one flat back",
     (face) => {
