@@ -118,11 +118,12 @@ import {
 import { stepsOf, windingOf } from "../model/newel.ts";
 import { outlinePoints, pathPoints, stepOf } from "./facet.ts";
 import { cutsFloor, type PlanShaft } from "./floors.ts";
-import { type HoleFrame, profile } from "./holes.ts";
+import { type HoleFrame, holePoint, profile, recessFaces } from "./holes.ts";
 import { needsCavityFacets } from "./cavity-geometry.ts";
 import { between } from "./walls.ts";
 import {
   eavesOf,
+  clipFace,
   curvedFacets,
   facetPlane,
   overhangEdge,
@@ -271,7 +272,7 @@ export function makePlacements(
       const { placing } = fixture;
       const space = placing.by === "edge" ? placing.on : fixture.in;
       if (leftOut(fixture.id, "a fixture in", space)) continue;
-      const placement = fixturePlacement(context, holder, fixture);
+      const placement = fixturePlacement(context, holder, fixture, frames);
       if (placement !== undefined) placements.push(placement);
     }
     for (const stair of holder.stairs.values()) {
@@ -706,10 +707,52 @@ function attachedPlace(
 
 // Fixtures.
 
+/**
+ * How far out from the seat in plan the fixture's centre must stand to touch
+ * the drawn back of the recess. The back can span several wall facets.
+ */
+function recessOffset(
+  frame: HoleFrame,
+  seat: NonNullable<ReturnType<typeof fixtureEdge>>,
+  fixture: Fixture,
+): number {
+  const half = (fixture.diameter ?? fixture.width ?? 0) / 2;
+  const depth = (fixture.diameter ?? fixture.depth ?? 0) / 2;
+  let offset = -Infinity;
+  for (const face of recessFaces(frame)) {
+    if (face.length < 3) continue;
+    // Measure x along the wall and y out from the nominal back.
+    let part = face.map(([x, y, z]): Vec3 => {
+      const [u, v, h] = holePoint(frame, [x, z], y);
+      const p = sub([u, v], seat.back);
+      return [dot(p, seat.tangent), dot(p, seat.out), h - seat.foot];
+    });
+    part = clipFace(part, ([, , z]) => z);
+    part = clipFace(part, ([, , z]) => fixture.height - z);
+    part = clipFace(part, ([x]) => x + half);
+    part = clipFace(part, ([x]) => half - x);
+    if (!part.length) continue;
+    if (fixture.diameter === undefined) {
+      for (const [, y] of part) offset = Math.max(offset, y + depth);
+      continue;
+    }
+    // A cylinder touches a facet at the tangent or at one of its ends.
+    const [lo, a] = part.reduce((p, q) => (p[0] < q[0] ? p : q));
+    const [hi, b] = part.reduce((p, q) => (p[0] > q[0] ? p : q));
+    const slope = hi > lo ? (b - a) / (hi - lo) : 0;
+    const tangent = (half * slope) / Math.hypot(1, slope);
+    const x = Math.max(lo, Math.min(hi, tangent));
+    const y = a + slope * (x - lo);
+    offset = Math.max(offset, y + Math.sqrt(Math.max(0, half ** 2 - x ** 2)));
+  }
+  return offset === -Infinity ? depth : offset;
+}
+
 function fixturePlacement(
   context: Context,
   holder: Holder,
   fixture: Fixture,
+  frames: HoleFrame[],
 ): FixturePlacement | undefined {
   const { placing } = fixture;
   const kind = baseKind(fixture.kind) as FixturePlacement["kind"];
@@ -827,7 +870,12 @@ function fixturePlacement(
     }
     const { face, out } = seat;
     foot = seat.foot;
-    centre = add(seat.back, scale(out, depth / 2));
+    const recess =
+      seat.recess?.stretch.edge.shape === "arc"
+        ? frames.find((f) => f.placed === seat.recess)
+        : undefined;
+    const offset = recess ? recessOffset(recess, seat, fixture) : depth / 2;
+    centre = add(seat.back, scale(out, offset));
     const y = scale(out, -1);
     rotation = degreesOf([y[1], -y[0]]);
     const z = heightBeside(context, face, foot, 1);
