@@ -12,6 +12,7 @@ import { add, type Point, scale } from "../model/vector.ts";
 import { inRing } from "./arrangement.ts";
 import { buildLayout } from "./build.ts";
 import { contextOf, solidAt } from "./context.ts";
+import { buildExteriors } from "./exterior.ts";
 import { layOutAsFarAsBuilt } from "./index.ts";
 
 import { shellGaps, trianglesOf } from "./test-closure.ts";
@@ -659,6 +660,48 @@ describe("the ends of arcades", () => {
       expect(overlaps(laid)).toEqual([]);
     },
   );
+
+  test("show the jamb across a 2 mm gap and hide only the part touching a mass", () => {
+    const porch = room([9, 0, 3, 3], flat(3), [
+      { wall },
+      arcade(1, 2.4, { ...thin, ...thick(0.8), kind: "colonnade" }),
+      { wall },
+      null,
+    ]);
+    const file = fileOf({ store, porch });
+    const mass = {
+      // The jamb is at y = 2.8. The inner half of the mass reaches it.
+      outline: {
+        points: [
+          [11.5, 2.2],
+          [12.5, 2.2],
+          [12.5, 2.798],
+          [12, 2.798],
+          [12, 2.8],
+          [11.5, 2.8],
+        ],
+      },
+      bottom: 0.8,
+      top: 1.8,
+      construction: "masonry",
+      mode: "additive",
+    };
+    Object.assign(file.buildings.range, { masses: { mass } });
+    const model = modelOf(file);
+    const layout = layOut(model, "full");
+    const { near, mid } = buildExteriors(model, plain);
+    for (const drawing of [buildLayout(layout, bare), near, mid]) {
+      const cast = caster(drawing);
+      const hit = cast([18.08, 10.799, 1.32], [0, 1, 0]);
+      expect(hit?.piece.part).toBe("reveal");
+      expect(hit?.distance).toBeCloseTo(0.001, 5);
+      expect(hit?.normal[1]).toBeLessThan(0);
+      // Inside the solid half the ray reaches the far face of the end wall.
+      const through = cast([17.92, 10.799, 1.32], [0, 1, 0]);
+      expect(through?.distance).toBeCloseTo(0.401, 5);
+    }
+    expect(gaps(layout)).toEqual([]);
+  });
 
   test("are not drawn where a mass hides the whole of one", () => {
     // The opening's side is 0.125 m from the end of the edge, and 0.5 m across.
