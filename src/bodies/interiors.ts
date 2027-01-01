@@ -56,6 +56,22 @@ function spacesInWalls({ spaces }: Plan): PlanSpace[] {
   return found;
 }
 
+/** The ranges of heights left in a mass after removing the interiors of spaces. */
+export function massRanges(
+  mass: PlanMass,
+  cuts: [number, number][],
+): [number, number][] {
+  const parts: [number, number][] = [];
+  let from = mass.bottom;
+  for (const [low, high] of cuts.sort((a, b) => a[0] - b[0])) {
+    const to = Math.min(low, mass.top);
+    if (to > from) parts.push([from, to]);
+    from = Math.max(from, high);
+  }
+  if (mass.top > from) parts.push([from, mass.top]);
+  return parts;
+}
+
 /** The clear interior that removes masonry at this point and height. */
 export function cavityAt(
   plan: Plan,
