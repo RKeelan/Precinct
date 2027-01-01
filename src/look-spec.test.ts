@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { createScanner, SyntaxKind } from "typescript/unstable/ast";
+import { SyntaxKind } from "typescript/ast";
+import { createScanner } from "typescript/ast/scanner";
 
 function tokens(declaration: string): string {
   const scanner = createScanner(true, undefined, declaration);
