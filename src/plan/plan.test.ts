@@ -568,6 +568,91 @@ describe("drawPlans in particular cases", () => {
     },
   );
 
+  test.each([
+    [3.2, false],
+    [3.9, false],
+    [2, true],
+  ] as const)(
+    "meets both jambs across a %p m splayed opening (masonry %p)",
+    (width, masonry) => {
+      const at = 5.341;
+      const file = hallFile({
+        spaces: {
+          tower: {
+            level: "floor",
+            outline: { circle: [0, 0, 3.4] },
+            ceiling: { kind: "flat", top: 3 },
+            edges: masonry
+              ? "open"
+              : { wall: { construction: "masonry", thickness: 0.5 } },
+          },
+        },
+        ...(masonry
+          ? {
+              roofs: {},
+              masses: {
+                block: {
+                  outline: { rect: [-3.9, -3.9, 7.8, 7.8] },
+                  bottom: 0,
+                  top: 3.5,
+                  construction: "masonry",
+                },
+              },
+            }
+          : {}),
+        openings: {
+          window: {
+            on: "tower",
+            edge: 0,
+            at,
+            width: 2,
+            height: 2,
+            sill: 0.5,
+            kind: "window",
+            ...(masonry ? { face: "inside" } : { front: { width, height: 2 } }),
+            back: { width: 2.2, height: 2 },
+          },
+          door: {
+            on: "tower",
+            edge: 0,
+            at: 16.022,
+            width: 0.8,
+            height: 2,
+            entrance: true,
+          },
+        },
+      });
+      expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+      const svg = planOf(plansOf(file), "b", "floor");
+      const gap = svg.split('<path class="opening"')[1] ?? "";
+      const origin = new View([0, 0], [12, 12]).point([6, 6]);
+      const angle = at / 3.4;
+      const normal: Point = [Math.cos(angle), Math.sin(angle)];
+      const points = gapRings(gap, origin).flat();
+      if (masonry) {
+        const coords = gap.match(FILLING)?.slice(1).map(Number) ?? [];
+        const y =
+          (origin[1] - (Number(coords[1]) + Number(coords[3])) / 2) / 40;
+        expect(y).toBeCloseTo(3.4, 2);
+        return;
+      }
+      for (const [radius, half] of [
+        [3.65, width / 2],
+        [3.15, 1.1],
+      ] as const) {
+        for (const x of [-half, half]) {
+          const point = add(
+            scale(normal, Math.sqrt(radius * radius - x * x)),
+            scale([-normal[1], normal[0]], x),
+          );
+          expect(
+            Math.min(...points.map((p) => Math.hypot(...sub(p, point)))),
+          ).toBeLessThan(0.003);
+        }
+      }
+    },
+  );
+
   test("ends a curved wall's splayed reveal at the sliced chord depth", () => {
     const file = hallFile({
       spaces: {
@@ -602,7 +687,8 @@ describe("drawPlans in particular cases", () => {
       gapRings(gap, view.point([0, 0])),
     );
     const chordRadius = Math.sqrt(2.9 ** 2 - 0.8 ** 2);
-    const slicedDepth = (0.8 * (1.6 - CUT)) / (1.6 - 1);
+    // The filling touches the inner face at its centre, 2.1 m from the axis.
+    const slicedDepth = ((chordRadius - 2.1) * (1.6 - CUT)) / (1.6 - 1);
     expect(Math.min(...stations)).toBeCloseTo(chordRadius - slicedDepth, 2);
     expect(Math.max(...stations)).toBeCloseTo(2.9, 2);
     expect(svg).not.toContain('class="filling"');

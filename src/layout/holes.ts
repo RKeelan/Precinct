@@ -182,6 +182,59 @@ function holeDepths(placed: Placed) {
   return { front, depth, inset };
 }
 
+/**
+ * Keep the filling between the two faces. On a tight curve a wide splay
+ * can run past the filling's plane at a jamb. Move the frame with it so
+ * both splays still have positive depth in the frame.
+ */
+function fitSplay(shape: HoleShape, least: number, most: number) {
+  const { origin, placed, y } = shape;
+  const plane = Math.max(least, Math.min(shape.inset, most));
+  const shift = Math.min(0, plane - (placed.opening.front ? TOLERANCE : 0));
+  if (shift < 0) {
+    const [u, v] = add([origin[0], origin[1]], scale(y, shift));
+    shape.origin = [u, v, origin[2]];
+    shape.depth -= shift;
+    if (shape.mouths?.back) {
+      shape.mouths = {
+        front: moved(shape.mouths.front, -shift),
+        back: moved(shape.mouths.back, -shift),
+      };
+    }
+  }
+  shape.inset = plane - shift;
+  if (
+    shape.inset > shape.depth ||
+    (placed.opening.back && shape.inset >= shape.depth - 1e-9)
+  )
+    shape.depth = shape.inset + Math.max(TOLERANCE, most - plane);
+}
+
+/**
+ * A flat filling has to clear the inner arc at its middle and the outer
+ * arc at both ends. Where the inner splay is wider, its jamb must also
+ * stay outside the circle, on the wall side of the tangent at the rim.
+ */
+function fitArc(shape: HoleShape, radius: number, rise: number) {
+  const { opening, thickness } = shape.placed;
+  const inside = rise > 0;
+  const inner = inside ? radius : radius - thickness;
+  const outer = inner + thickness;
+  const half = opening.width / 2;
+  const mouth = (inside ? opening.front : opening.back)?.width ?? opening.width;
+  const x = mouth / 2;
+  if (x >= inner) return;
+  const tangent = (inner * inner - x * half) / Math.sqrt(inner * inner - x * x);
+  const low = Math.max(inner, tangent);
+  const high = shape.placed.masonry
+    ? outer
+    : Math.sqrt(Math.max(0, outer * outer - half * half));
+  if (low >= high) return;
+  const chord = radius - Math.abs(rise);
+  if (inside) fitSplay(shape, low - chord, high - chord);
+  else fitSplay(shape, chord - high, chord - low);
+}
+
 /** The geometry of the hole, including the front chord on a curved wall. */
 export function holeShape(placed: Placed, lod: Lod): HoleShape {
   const { opening, stretch, spot, centre } = placed;
@@ -189,36 +242,13 @@ export function holeShape(placed: Placed, lod: Lod): HoleShape {
   const y = scale(outward, -1);
   const x: Point = [y[1], -y[0]];
   const recess = opening.depth !== undefined;
-  const depths = holeDepths(placed);
-  const { front } = depths;
-  let { depth, inset } = depths;
+  const { front, depth, inset } = holeDepths(placed);
   const direction = placed.front === "left" ? 1 : -1;
   const { edge } = stretch;
   const face = add(centre, scale(outward, direction * front));
-  let origin = face;
-  if (edge.shape === "arc" && (!placed.masonry || placed.front === spot.near)) {
-    const inward = Math.sign(edge.sweep);
-    const radius = edge.radius - inward * front;
-    const half = (opening.front?.width ?? opening.width) / 2;
-    const sag = radius - Math.sqrt(Math.max(0, radius * radius - half * half));
-    const rise = direction * inward * sag;
-    origin = add(face, scale(outward, rise));
-    // A face that curves away from the hole lies behind the chord between the jambs.
-    if (recess && rise > 0) {
-      // The back must clear the opposite face at both jambs. On an open edge the
-      // masonry behind the opening need not follow the curve.
-      if (!placed.masonry) {
-        const outer = radius + placed.thickness;
-        const jamb = Math.sqrt(Math.max(0, outer * outer - half * half));
-        depth = Math.min(depth, MOST_OF_ROOM * Math.max(0, jamb - radius));
-      }
-      depth += rise;
-      inset = depth;
-    }
-  }
   const shape: HoleShape = {
     placed,
-    origin: [origin[0], origin[1], placed.sill],
+    origin: [face[0], face[1], placed.sill],
     face,
     x,
     y,
@@ -230,6 +260,32 @@ export function holeShape(placed: Placed, lod: Lod): HoleShape {
     through: !recess,
   };
   if (!recess) shape.back = profileOf(opening, opening.back, lod);
+  if (edge.shape === "arc" && (!placed.masonry || placed.front === spot.near)) {
+    const inward = Math.sign(edge.sweep);
+    const radius = edge.radius - inward * front;
+    const half = (opening.front?.width ?? opening.width) / 2;
+    const sag = radius - Math.sqrt(Math.max(0, radius * radius - half * half));
+    const rise = direction * inward * sag;
+    const origin = add(face, scale(outward, rise));
+    shape.origin = [origin[0], origin[1], placed.sill];
+    if (!recess && !hasUniformProfile(shape) && (!placed.masonry || rise > 0))
+      fitArc(shape, radius, rise);
+    // A face that curves away from the hole lies behind the chord between the jambs.
+    if (recess && rise > 0) {
+      // The back must clear the opposite face at both jambs. On an open edge the
+      // masonry behind the opening need not follow the curve.
+      if (!placed.masonry) {
+        const outer = radius + placed.thickness;
+        const jamb = Math.sqrt(Math.max(0, outer * outer - half * half));
+        shape.depth = Math.min(
+          depth,
+          MOST_OF_ROOM * Math.max(0, jamb - radius),
+        );
+      }
+      shape.depth += rise;
+      shape.inset = shape.depth;
+    }
+  }
   return shape;
 }
 
@@ -483,14 +539,17 @@ export function faceDepth(
   return mouth ? facetAt(mouth, x, z).depth(x) : front ? 0 : depth;
 }
 
-/** How deep a face lies at the corners of its facets, across the width of a hole. */
+/**
+ * The depths at the ends of the facets across a profile. A facet beyond
+ * the end of a narrower filling meets it in a fan of triangles. Extend
+ * the line of that facet to the filling to keep the fan facing into the hole.
+ */
 function depthsOf(mouth: Mouth[], profile: Vec2[]): number[] {
   const xs = profile.map((p) => p[0]);
   const [lo, hi] = [Math.min(...xs), Math.max(...xs)];
+  const within = (x: number) => Math.max(lo, Math.min(hi, x));
   return mouth.flatMap(({ facets }) =>
-    facets.flatMap((f) =>
-      [Math.max(lo, f.lo), Math.min(hi, f.hi)].map((x) => f.depth(x)),
-    ),
+    facets.flatMap((f) => [f.depth(within(f.lo)), f.depth(within(f.hi))]),
   );
 }
 
@@ -704,11 +763,16 @@ export function holeFrame(context: Context, placed: Placed): HoleFrame {
       if (mouths.back) {
         const beyond = faceDepth(shape, false, [0, 0]);
         end = add(zero, scale(inward, beyond));
-        // The faces of a gentle curve are drawn far enough from it to pass the filling. In a tighter
-        // curve the filling lies where a plan of the building draws it.
         const least = Math.max(...depthsOf(mouths.front, shape.filling));
         const most = Math.min(...depthsOf(mouths.back, shape.filling));
-        if (sag <= thickness / 10 && least <= most)
+        if (!hasUniformProfile(shape)) {
+          if (least <= most) fitSplay(shape, least, most);
+          else
+            context.unbuilt(
+              opening.id,
+              "a splayed opening without room for a flat filling in a curved wall",
+            );
+        } else if (sag <= thickness / 10 && least <= most)
           shape.inset = Math.min(Math.max(shape.inset, least), most);
         if (shape.inset > shape.depth + 1e-9) shape.depth = beyond;
         else if (shape.inset > shape.depth - 1e-9) shape.inset = shape.depth;
@@ -913,6 +977,20 @@ export function liningTriangles(
     (Math.max(...depthsOf(front, frame.front)) > inset ||
       Math.min(...depthsOf(back, frame.front)) < inset);
   if (crosses) for (const mouth of [front, back]) divide(mouth, [a, b], inset);
+  // Match a horizontal rim to the filling at the same x. The part wider
+  // than the filling fans out from its end, so the strips do not fold.
+  const [wideA, wideB] = fromY === 0 ? [a, b] : [c, d];
+  const half = frame.placed.opening.width / 2;
+  const fan =
+    a[1] === b[1] &&
+    c[1] === d[1] &&
+    Math.abs(wideA[0]) > half &&
+    (fromY !== 0 || toY !== depth);
+  if (fan)
+    for (const x of [-half, half]) {
+      const t = (x - wideA[0]) / (wideB[0] - wideA[0]);
+      if (t > 0 && t < 1) steps.add(t);
+    }
   /** A point of the rim, on the facet that holds the middle of its strip. */
   const rim = (p: Point, q: Point, y: number) => {
     const point = (t: number) => add(p, scale(sub(q, p), t));
@@ -922,6 +1000,12 @@ export function liningTriangles(
       const at = (mouth: Mouth[]) => facetAt(mouth, u, v).depth(x);
       if (y === 0) return [x, at(front), z];
       if (back && y === depth) return [x, at(back), z];
+      if (fan)
+        return [
+          Math.max(-half, Math.min(half, wideA[0] + t * (wideB[0] - wideA[0]))),
+          y,
+          z,
+        ];
       if (!crosses) return [x, y, z];
       return [x, Math.min(Math.max(y, at(front)), at(back)), z];
     };

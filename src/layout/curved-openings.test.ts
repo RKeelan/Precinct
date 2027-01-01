@@ -13,7 +13,8 @@ import { exteriorLayout, layOut } from "./index.ts";
 import { Shell } from "./shell.ts";
 import { makeWalls } from "./walls.ts";
 import { modelOf } from "./test-outdoor.ts";
-import { shellGaps } from "./test-closure.ts";
+import { shellGaps, trianglesOf } from "./test-closure.ts";
+import { newell } from "../mesh/vec3.ts";
 import { overlappingFaces } from "./test-overlaps.ts";
 import { at, caster } from "./test-rays.ts";
 import type { BuildingModel } from "../model/types.ts";
@@ -901,6 +902,99 @@ describe("an opening in a round room", () => {
       expect(slots(model, layOut(model, "full"), "full")).toEqual([]);
     },
   );
+
+  const window = { at: 5, width: 2, height: 2, sill: 0.5, kind: "window" };
+
+  test.each([
+    [undefined, 3.15],
+    [0.06, Math.sqrt(3.65 ** 2 - 1.6 ** 2) - 0.06],
+  ] as const)(
+    "keeps a window in a wide outer splay at inset %p",
+    (inset, radius) => {
+      const model = modelOf(
+        rotunda(3.4, 0.5, "wall", {
+          ...window,
+          front: { width: 3.2, height: 2.2, drop: 0.1 },
+          ...(inset === undefined ? {} : { inset }),
+        }),
+      );
+      const layout = layOut(model, "full");
+      const pane = layout.placements.find(
+        (p) => p.feature === "x" && p.group === "opening",
+      );
+      if (pane?.group !== "opening") throw new Error("Missing window");
+      const [x, y] = pane.frame.origin;
+      expect(Math.hypot(x, y) - pane.hole.inset).toBeCloseTo(radius, 3);
+      expect(shellGaps(layout)).toEqual([]);
+    },
+  );
+
+  test.each([
+    ["outside", 3.2, 2.2],
+    ["inside", 2.2, 3.2],
+    ["outside", 3.2, 3.2],
+    ["inside", 3.2, 3.2],
+    ["outside", 3.9, 2.2],
+    ["inside", 4.2, 2.7],
+  ] as const)(
+    "keeps the sill facing up from the %s with %p and %p m splays",
+    (face, front, back) => {
+      const model = modelOf(
+        rotunda(3.4, 0.5, "wall", {
+          ...window,
+          face,
+          front: { width: front, height: 2 },
+          back: { width: back, height: 2 },
+        }),
+      );
+      const layout = layOut(model, "full");
+      const sill = trianglesOf(
+        layout.buffers,
+        layout.pieces.filter((p) => p.feature === "x" && p.wallPart === "sill"),
+      );
+      expect(sill.length).toBeGreaterThan(0);
+      for (const { corners } of sill)
+        expect(newell(corners)[2]).toBeGreaterThan(0);
+      expect(overlappingFaces(layout as unknown as Model)).toEqual([]);
+      expect(shellGaps(layout)).toEqual([]);
+    },
+  );
+
+  test("reports an inner splay whose jamb would cut back through the wall", () => {
+    const model = modelOf(
+      rotunda(3.4, 0.5, "wall", {
+        ...window,
+        back: { width: 4.8, height: 2 },
+      }),
+    );
+    expect(() => layOut(model, "full")).toThrow(
+      "a splayed opening without room for a flat filling in a curved wall",
+    );
+  });
+
+  test("allows an empty cut with a redundant front across a thin wall", () => {
+    const model = modelOf(
+      rotunda(2, 0.2, "wall", {
+        at: 3,
+        width: 2,
+        height: 2,
+        sill: 0.5,
+        front: { width: 2, height: 2 },
+      }),
+    );
+    expect(shellGaps(layOut(model, "full"))).toEqual([]);
+  });
+
+  test("joins a sill to both jambs when the front is 1 mm narrower than the filling", () => {
+    const model = modelOf(
+      rotunda(3.4, 0.5, "wall", {
+        ...window,
+        front: { width: 1.999, height: 2.2, drop: 0.1 },
+        back: { width: 2.2, height: 2 },
+      }),
+    );
+    expect(shellGaps(layOut(model, "full"), 1e-4)).toEqual([]);
+  });
 
   test("keeps the springing of a splayed arch at or above the sill", () => {
     // The rise at each face is 100.8 mm, within 1 mm of the available 100 mm.
