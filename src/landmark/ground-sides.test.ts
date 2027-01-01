@@ -929,6 +929,114 @@ describe("a sunken arcade beside a pool, between a low wall and a thinner one", 
   });
 });
 
+const besideBed = plotOf(
+  yardOf([1, 16, 28, 7], {
+    bed: { outline: { circle: [6, 19.5, 3] }, surface: "grass", rise: 0.1 },
+    pool: area([18, 19, 0.2, 0.2], -0.2),
+  }),
+);
+
+// The pool lies between the fine and coarse chords of a mass 5 m above it.
+const underMass = plotOf(
+  yardOf([1, 16, 28, 7], {
+    pool: area([8.903, 20.069, 0.02, 0.02], -0.2),
+  }),
+  {
+    plot: {
+      masses: {
+        over: {
+          outline: { circle: [6, 19.5, 3] },
+          construction: "masonry",
+          bottom: 5,
+          top: 6,
+          mode: "additive",
+        },
+      },
+    },
+  },
+);
+
+test.each([
+  ["beside a round bed", besideBed],
+  ["under a round mass", underMass],
+] as const)("the coverage check detects a missing pool %s", (_, file) => {
+  expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+  const model = modelOf(file);
+  const site = siteOf(model);
+  const coverage = coverageOf(site, new Set());
+  const { near, mid } = buildExteriors(model, plain);
+  for (const drawing of [near, mid]) {
+    const ground = drawnGround(site.context, drawing, new Set());
+    expect(coverageFaults(site.context, coverage, ground, drawing)).toEqual([]);
+    const missing = {
+      ...drawing,
+      pieces: drawing.pieces.filter((p) => p.feature !== "pool"),
+    };
+    const faults = coverageFaults(
+      site.context,
+      coverage,
+      drawnGround(site.context, missing, new Set()),
+      missing,
+    );
+    expect(faults).toContainEqual(expect.stringContaining("missing water"));
+  }
+});
+
+test("a wall clipping a round deck leaves the water beside it in the coverage", () => {
+  const pool = {
+    ...yardOf([1.5, 15.5, 7, 8], {
+      deck: { outline: { circle: [5, 19, 3.5] }, rise: 0.4, surface: "timber" },
+    }),
+    surface: "water",
+  };
+  const file = plotOf(pool, {
+    plot: {
+      walls: {
+        bank: {
+          path: [
+            [5, 22.5],
+            [14, 22.5],
+          ],
+          construction: "masonry",
+          thickness: 0.4,
+          top: 1.2,
+          base: -1,
+        },
+      },
+    },
+  });
+  expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+  const model = modelOf(file);
+  const site = siteOf(model);
+  const coverage = coverageOf(site, new Set());
+  for (const drawing of Object.values(buildExteriors(model, plain))) {
+    const ground = drawnGround(site.context, drawing, new Set());
+    expect(coverageFaults(site.context, coverage, ground, drawing)).toEqual([]);
+    const water = ground.filter((f) => f.layer === "water");
+    const stray = {
+      feature: "yard",
+      layer: "water" as const,
+      points: [
+        [-1, 1, 0],
+        [-0.5, 1, 0],
+        [-1, 1.0002, 0],
+      ] as [Vec3, Vec3, Vec3],
+    };
+    expect(
+      coverageFaults(site.context, coverage, [...ground, stray], drawing),
+    ).toContainEqual(expect.stringContaining("is not in the coverage"));
+    expect(
+      coverageFaults(site.context, coverage, [...ground, ...water], drawing),
+    ).toContainEqual(expect.stringContaining("overlapping ground"));
+    const raised = structuredClone(ground);
+    for (const face of raised)
+      if (face.layer === "water") face.points[2][2] += 0.1;
+    expect(
+      coverageFaults(site.context, coverage, raised, drawing),
+    ).toContainEqual(expect.stringContaining("is not in the coverage"));
+  }
+});
+
 test("a pool sunk through a raised deck is in the coverage, and the ground is not over it", () => {
   const model = modelOf(sunkThrough);
   const coverage = coverageOf(siteOf(model), new Set());
@@ -984,6 +1092,21 @@ describe("in random plots", () => {
         expect([seed, overlaps(pair)]).toEqual([seed, [[], []]]);
     });
 
+    test("both drawings agree with the coverage", () => {
+      for (const { seed, model, pair } of plots) {
+        const site = siteOf(model);
+        const coverage = coverageOf(site, new Set());
+        for (const drawing of [pair.near, pair.mid]) {
+          const ground = drawnGround(site.context, drawing, new Set());
+          expect([
+            seed,
+            drawing.lod,
+            coverageFaults(site.context, coverage, ground, drawing),
+          ]).toEqual([seed, drawing.lod, []]);
+        }
+      }
+    });
+
     test("no view passes under the ground", () => {
       expect(plots.length).toBeGreaterThan(2);
       for (const { seed, model, pair } of plots)
@@ -1013,6 +1136,44 @@ const hatch = (x: number) => ({
       hatch: { outline: { rect: [x, 2, 1, 1] }, from: "cellar", to: "up" },
     },
   },
+});
+
+test("a round shaft through a porch leaves the floor in the coverage", () => {
+  const { cellar } = hatch(2).vault.spaces;
+  const { outline } = cellar;
+  const vault = {
+    origin: [22, 9],
+    levels: { cellar: -3, porch: 0, middle: 3, upper: 6 },
+    spaces: {
+      cellar,
+      porch: {
+        level: "porch",
+        outline,
+        edges: ["open", null, null, null],
+        ceiling: { kind: "flat", top: 2.7 },
+      },
+      middle: { level: "middle", outline, ceiling: { kind: "flat", top: 5.7 } },
+      upper: { level: "upper", outline, ceiling: "roof" },
+    },
+    roofs: { top: { kind: "flat", over: "upper", eaves: 9 } },
+    shafts: {
+      hatch: {
+        outline: { circle: [2.5, 2.5, 0.5] },
+        from: "cellar",
+        to: "upper",
+        kind: "hatch",
+      },
+    },
+  };
+  const file = plotOf(yardOf([1, 16, 28, 7]), { buildings: { vault } });
+  expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+  const model = modelOf(file);
+  const site = siteOf(model);
+  const coverage = coverageOf(site, new Set());
+  for (const drawing of Object.values(buildExteriors(model, plain))) {
+    const ground = drawnGround(site.context, drawing, new Set());
+    expect(coverageFaults(site.context, coverage, ground, drawing)).toEqual([]);
+  }
 });
 
 test.each([-0.3, 0.3])(

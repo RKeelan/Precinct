@@ -20,6 +20,7 @@ import {
   makeFloors,
   makeGround,
   planShafts,
+  type VisitFloor,
 } from "../layout/floors.ts";
 import { cavityPlanOf } from "../layout/placements.ts";
 import { type Mapping, type Owner, Shell } from "../layout/shell.ts";
@@ -98,33 +99,42 @@ class Upward extends Shell {
 
 export function siteOf(model: BuildingModel): Site {
   const context = contextOf(model, "full");
-  context.cavityPlan = cavityPlanOf(context);
-  const shell = new Upward();
   const floors: FloorRegion[] = [];
-  const shafts = planShafts(context);
-  const visit = (region: FloorRegion) => {
+  const ground = groundOf(context, (region) => {
     if (context.bodies.plan.spaceById.get(region.space)?.ofPlot === false)
       floors.push(region);
-  };
-  makeFloors(context, shell, shafts, visit);
-  makeGround(context, shell, shafts, visit);
+  });
   return {
     context,
     parts: partsOf(context),
     floors,
-    ground: shell.faces.flatMap(({ owner, points }) =>
-      isGround(context, owner, points[0][2])
-        ? [
-            {
-              feature: owner.feature,
-              layer: layerOf(surfaceOf(context, owner.feature)),
-              points,
-            },
-          ]
-        : [],
-    ),
+    ground,
     entrances: publicEntrances(context.bodies, context.placed),
   };
+}
+
+/** The ground the plan supplies with the interior curves divided into longer chords. */
+export function reducedGround(model: BuildingModel): GroundFace[] {
+  return groundOf(contextOf(model, "reduced", true));
+}
+
+function groundOf(context: Context, visit?: VisitFloor): GroundFace[] {
+  context.cavityPlan = cavityPlanOf(context);
+  const shell = new Upward();
+  const shafts = planShafts(context);
+  makeFloors(context, shell, shafts, visit);
+  makeGround(context, shell, shafts, visit);
+  return shell.faces.flatMap(({ owner, points }) =>
+    isGround(context, owner, points[0][2])
+      ? [
+          {
+            feature: owner.feature,
+            layer: layerOf(surfaceOf(context, owner.feature)),
+            points,
+          },
+        ]
+      : [],
+  );
 }
 
 function partsOf(context: Context): Part[] {
