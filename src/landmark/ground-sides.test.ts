@@ -906,26 +906,36 @@ test("the slab edge follows a sloping wall on the pier", () => {
   expect(openings(model)).toEqual([]);
 });
 
-test("the edge over a pier follows a recess in half the deck", () => {
-  const buildings = basin(
-    [22, 5],
-    [{ floor: 0.8, areas: { sump: area([0.5, 0, 0.5, 1], -0.1) } }],
-  );
-  Object.assign(buildings.tank, pier({ rect: [0.5, 0, 1, 4] }, -1, 0.5));
-  const file = plotOf(yard, { buildings });
-  expect(checkBuilding(JSON.stringify(file))).toEqual([]);
-  const model = modelOf(file);
-  const { near, mid } = buildExteriors(model, plain);
-  for (const drawing of [build(model, plain, "full"), near, mid]) {
-    const cast = caster(drawing);
-    const at = (x: number, z: number) =>
-      cast([x, 4.8, z], [0, 1, 0])?.distance ?? Infinity;
-    expect(at(22.75, 0.65)).toBeCloseTo(0.2, 5);
-    expect(at(22.75, 0.75)).toBeGreaterThan(0.21);
-    expect(at(23.25, 0.75)).toBeCloseTo(0.2, 5);
-  }
-  expect(openings(model)).toEqual([]);
-});
+test.each([
+  ["over a pier", pier({ rect: [0.5, 0, 1, 4] }, -1, 0.5), 0.5, {}],
+  ["over open air", {}, 0.5, {}],
+  [
+    "around a step",
+    {},
+    1,
+    { step: { outline: { rect: [1.1, 0, 0.3, 0.5] }, rise: 0 } },
+  ],
+] as const)(
+  "the deck edge follows a shallow recess %s",
+  (_, support, width, steps) => {
+    const areas = { sump: area([0.5, 0, width, 1], -0.1), ...steps };
+    const buildings = basin([22, 5], [{ floor: 0.8, areas }]);
+    Object.assign(buildings.tank, support);
+    const file = plotOf(yard, { buildings });
+    expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+    const model = modelOf(file);
+    const { near, mid } = buildExteriors(model, plain);
+    for (const drawing of [build(model, plain, "full"), near, mid]) {
+      const cast = caster(drawing);
+      const at = (x: number, z: number) =>
+        cast([x, 4.8, z], [0, 1, 0])?.distance ?? Infinity;
+      expect(at(22.75, 0.65)).toBeCloseTo(0.2, 5);
+      expect(at(22.75, 0.75)).toBeCloseTo(1.2, 5);
+      expect(at(23.25, 0.75)).toBeCloseTo(0.2, 5);
+    }
+    expect(openings(model)).toEqual([]);
+  },
+);
 
 test("the edge of a slab that masonry holds clear of the ground is made once", () => {
   const buildings = basin([22, 5], [{ floor: 0.4 }]);
