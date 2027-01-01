@@ -737,6 +737,196 @@ test("a side below a building's floor has the surface of the yard it faces", () 
   );
 });
 
+test("the slab edge reaches the end of the lower room's wall", () => {
+  const buildings = pair([
+    { floor: 0.8, edges: ["open", "open", null, null] },
+    { floor: -0.4, edges: ["open", null, null, null] },
+  ]);
+  const file = plotOf(yard, { buildings });
+  expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+  const model = modelOf(file);
+  const drawings = buildExteriors(model, plain);
+  expect(overlaps(drawings)).toEqual([[], []]);
+  for (const drawing of [
+    build(model, plain, "full"),
+    drawings.near,
+    drawings.mid,
+  ]) {
+    const cast = caster(drawing);
+    // Half of the 400 mm wall carries the slab. The other half is a ledge.
+    for (const z of [0.51, 0.65, 0.79]) {
+      const hit = cast([24.9, 8.8, z], [0, 1, 0]);
+      expect(hit?.distance).toBeCloseTo(0.2, 5);
+      expect(hit?.piece.part).toBe("slab");
+      expect(hit?.normal[1]).toBeLessThan(0);
+      expect(
+        cast([25.1, 8.8, z], [0, 1, 0])?.distance ?? Infinity,
+      ).toBeGreaterThan(0.2);
+    }
+    expect(cast([24.9, 8.8, 0.49], [0, 1, 0])?.piece.part).toBe("wall");
+  }
+});
+
+test.each([0, 0.5])(
+  "the edge of a deck closes above a pier projecting %p m",
+  (overhang) => {
+    const buildings = basin([22, 5], [{ floor: 0.8 }]);
+    Object.assign(
+      buildings.tank,
+      pier({ rect: [0.5, -overhang, 1, 4 + 2 * overhang] }, -1, 0.5),
+    );
+    const file = plotOf(yard, { buildings });
+    expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+    const model = modelOf(file);
+    const drawings = buildExteriors(model, plain);
+    expect(overlaps(drawings)).toEqual([[], []]);
+    for (const drawing of [
+      build(model, plain, "full"),
+      drawings.near,
+      drawings.mid,
+    ]) {
+      const cast = caster(drawing);
+      for (const direction of [-1, 1]) {
+        const hit = cast([23, 7 - 2.2 * direction, 0.65], [0, direction, 0]);
+        expect(hit?.distance).toBeCloseTo(0.2, 5);
+        expect(hit?.piece.part).toBe("slab");
+      }
+      expect(
+        cast([23, 7, 0.6], [0, 0, -1])?.distance ?? Infinity,
+      ).toBeGreaterThan(0.1 + 1e-5);
+    }
+    expect(openings(model)).toEqual([]);
+  },
+);
+
+test("a slab resting in the ground over a pier has no buried edge", () => {
+  const buildings = basin([22, 5], [{ floor: 0.2 }]);
+  Object.assign(buildings.tank, pier({ rect: [0.5, 0, 1, 4] }, -1, -0.1));
+  const file = plotOf(yard, { buildings });
+  expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+  const model = modelOf(file);
+  const full = build(model, plain, "full");
+  const cast = caster(full);
+  expect(
+    cast([23, 4.8, -0.05], [0, 1, 0])?.distance ?? Infinity,
+  ).toBeGreaterThan(0.21);
+  expect(cast([23, 4.8, 0.05], [0, 1, 0])?.piece.part).toBe("riser");
+  expect(openings(model)).toEqual([]);
+});
+
+test.each([0.6, 0.7])(
+  "a step %p m high covers only the foot of the slab edge",
+  (top) => {
+    const buildings = basin([22, 5], [{ floor: 0.8 }]);
+    Object.assign(buildings.tank, {
+      masses: {
+        ...pier({ rect: [0.5, -0.5, 1, 5] }, -1, 0.5).masses,
+        step: {
+          construction: "masonry",
+          outline: { rect: [0.5, -0.5, 1, 0.5] },
+          bottom: 0.5,
+          top,
+        },
+      },
+    });
+    const file = plotOf(yard, { buildings });
+    expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+    const model = modelOf(file);
+    const { near, mid } = buildExteriors(model, plain);
+    for (const drawing of [build(model, plain, "full"), near, mid]) {
+      const cast = caster(drawing);
+      const at = (z: number) =>
+        cast([23, 4.8, z], [0, 1, 0])?.distance ?? Infinity;
+      expect(at(top - 0.01)).toBeGreaterThan(0.21);
+      expect(at(top + 0.01)).toBeCloseTo(0.2, 5);
+    }
+  },
+);
+
+test.each([0.2, 0.4, 0.7])(
+  "the edge over a pier meets the local underside of the next deck with a distant pier at %p m",
+  (top) => {
+    const buildings = basin([22, 5], [{ floor: 0.8 }, { floor: 0.8 }]);
+    Object.assign(buildings.tank, {
+      masses: {
+        ...pier({ rect: [1, 1, 1, 2] }, -1, 0.3).masses,
+        other: {
+          construction: "masonry",
+          outline: { rect: [3, 1, 0.5, 2] },
+          bottom: -1,
+          top,
+        },
+      },
+    });
+    const file = plotOf(yard, { buildings });
+    expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+    const model = modelOf(file);
+    const { near, mid } = buildExteriors(model, plain);
+    for (const drawing of [build(model, plain, "full"), near, mid]) {
+      const cast = caster(drawing);
+      const at = (z: number) =>
+        cast([24.2, 7, z], [-1, 0, 0])?.distance ?? Infinity;
+      // Beside the joint, the second slab rests on no pier and is 0.3 m thick.
+      expect(at(0.49)).toBeCloseTo(0.2, 5);
+      expect(at(0.51)).toBeGreaterThan(0.21);
+    }
+  },
+);
+
+test("the slab edge follows a sloping wall on the pier", () => {
+  const buildings = basin([22, 5], [{ floor: 0.8 }]);
+  Object.assign(buildings.tank, pier({ rect: [0.5, -0.5, 1, 5] }, -1, 0.5), {
+    walls: {
+      step: {
+        path: [
+          [0.5, -0.2],
+          [1.5, -0.2],
+        ],
+        construction: "masonry",
+        thickness: 0.4,
+        base: 0.5,
+        top: [0.55, 0.75],
+      },
+    },
+  });
+  const file = plotOf(yard, { buildings });
+  expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+  const model = modelOf(file);
+  const { near, mid } = buildExteriors(model, plain);
+  for (const drawing of [build(model, plain, "full"), near, mid]) {
+    const cast = caster(drawing);
+    for (const u of [0.25, 0.75]) {
+      const height = 0.55 + 0.2 * u;
+      const at = (z: number) =>
+        cast([22.5 + u, 4.8, z], [0, 1, 0])?.distance ?? Infinity;
+      expect(at(height + 0.025)).toBeCloseTo(0.2, 5);
+      expect(at(height - 0.025)).toBeGreaterThan(0.21);
+    }
+  }
+  expect(openings(model)).toEqual([]);
+});
+
+test("the edge over a pier follows a recess in half the deck", () => {
+  const buildings = basin(
+    [22, 5],
+    [{ floor: 0.8, areas: { sump: area([0.5, 0, 0.5, 1], -0.1) } }],
+  );
+  Object.assign(buildings.tank, pier({ rect: [0.5, 0, 1, 4] }, -1, 0.5));
+  const file = plotOf(yard, { buildings });
+  expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+  const model = modelOf(file);
+  const { near, mid } = buildExteriors(model, plain);
+  for (const drawing of [build(model, plain, "full"), near, mid]) {
+    const cast = caster(drawing);
+    const at = (x: number, z: number) =>
+      cast([x, 4.8, z], [0, 1, 0])?.distance ?? Infinity;
+    expect(at(22.75, 0.65)).toBeCloseTo(0.2, 5);
+    expect(at(22.75, 0.75)).toBeGreaterThan(0.21);
+    expect(at(23.25, 0.75)).toBeCloseTo(0.2, 5);
+  }
+  expect(openings(model)).toEqual([]);
+});
+
 test("the edge of a slab that masonry holds clear of the ground is made once", () => {
   const buildings = basin([22, 5], [{ floor: 0.4 }]);
   Object.assign(buildings.tank, {
