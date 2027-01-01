@@ -169,7 +169,7 @@ export function fixtureFootprint(
   );
 }
 
-/** The same seat on the masonry for a fixture's placement and its footprint check. */
+/** The fixture's seat in plan. A drawing can shorten a recess to fit a faceted wall. */
 export function fixtureEdge(
   layout: Layout,
   placed: Placed[],
@@ -219,6 +219,7 @@ export function fixtureEdge(
       : openingFace(recess) - (recess.opening.depth ?? 0);
   return {
     foot,
+    recess,
     face: add(point, scale(out, face)),
     back: add(point, scale(out, back)),
     out,

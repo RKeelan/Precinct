@@ -6,7 +6,7 @@ import type { Layout, Model, Vec3 } from "../look.ts";
 import { randomOf } from "./test-coverage.ts";
 import { contextOf } from "./context.ts";
 import { inRing } from "./arrangement.ts";
-import type { Point } from "../model/vector.ts";
+import { direction, left, type Point } from "../model/vector.ts";
 import type { Lod } from "./facet.ts";
 import { holeFaces, holeFrame, holePoint, type Mouth } from "./holes.ts";
 import { exteriorLayout, layOut } from "./index.ts";
@@ -1096,6 +1096,90 @@ describe("an opening in a round room", () => {
 });
 
 describe("an opening in a gentle curve", () => {
+  test.each([
+    {
+      back: "flat",
+      bulge: 0.3,
+      thickness: 0.4,
+      outside: { width: 0.6, depth: 0.19 },
+      inside: { width: 0.6, depth: 0.19 },
+      station: 6,
+    },
+    {
+      back: "faceted",
+      bulge: 0.6,
+      thickness: 0.1,
+      outside: { width: 3.2, depth: 0.028 },
+      inside: { width: 4.6, depth: 0.09 },
+      station: 6.6,
+    },
+  ])(
+    "fixtures touch the $back backs of opposing recesses",
+    ({ bulge, thickness, outside, inside, station }) => {
+      const recess = { at: 6, height: 1.4, sill: 0.7 };
+      const file = court({
+        ...shallow,
+        bulge,
+        thickness: [thickness, 0.4, 0.4],
+        opening: { ...recess, ...outside, face: "outside" },
+      });
+      const wall = { on: "court", edge: 0 };
+      Object.assign(file.buildings.house.openings, {
+        y: { ...wall, ...recess, ...inside, face: "inside" },
+      });
+      const seat = { ...wall, base: 0.9, height: 1 };
+      Object.assign(file.buildings.house, {
+        fixtures: {
+          press: {
+            ...seat,
+            at: station,
+            face: "outside",
+            kind: "cupboard",
+            width: 0.4,
+            depth: 0.3,
+          },
+          urn: {
+            ...seat,
+            face: "inside",
+            at: 6,
+            in: "court",
+            kind: "monument",
+            diameter: 0.4,
+          },
+        },
+      });
+      expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+      for (const layout of layoutsOf(modelOf(file))) {
+        const cast = caster(layout as unknown as Model);
+        for (const [id, back] of [
+          ["press", "x"],
+          ["urn", "y"],
+        ] as const) {
+          const fixture = layout.placements.find((p) => p.feature === id);
+          if (!fixture) throw new Error(`Missing ${id}`);
+          const { origin, rotation } = fixture.frame;
+          const across = direction(rotation);
+          const inward: Vec3 = [...left(across), 0];
+          // The nearest point must touch, and no point may enter the masonry.
+          let gap = Infinity;
+          for (let i = -50; i <= 50; i++) {
+            const x = (0.2 * i) / 50;
+            const from: Vec3 = [
+              origin[0] + x * across[0],
+              origin[1] + x * across[1],
+              origin[2] + 0.5,
+            ];
+            const hit = cast(from, inward);
+            expect(hit?.piece.feature).toBe(back);
+            const rear = id === "press" ? 0.15 : Math.sqrt(0.2 ** 2 - x ** 2);
+            gap = Math.min(gap, (hit?.distance ?? Infinity) - rear);
+          }
+          expect(gap).toBeCloseTo(0, 4);
+        }
+      }
+    },
+  );
+
   test.each([0.19, 0.18])(
     "opposing recesses leave 20 mm of wall behind a %p m cut",
     (depth) => {
