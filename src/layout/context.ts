@@ -5,7 +5,7 @@
  */
 
 import { layoutOf } from "../bodies/derive.ts";
-import { cavityAt, topAt } from "../bodies/interiors.ts";
+import { cavityAt, massRanges, topAt } from "../bodies/interiors.ts";
 import { type Layout as Bodies, sliceAt, topOf } from "../bodies/layout.ts";
 import { type Placed, placeAll } from "../bodies/opening-checks.ts";
 import type { BodyPiece } from "../bodies/outlines.ts";
@@ -1291,15 +1291,7 @@ export function clearedSolidAt(
   const parts = solidAtPoint(walls, p, heightPoint, contains);
   for (const mass of plan.masses) {
     if (!contains(context, mass.outline, p)) continue;
-    let from = mass.bottom;
-    for (const [low, high] of cutsAt(context, mass, p).sort(
-      (a, b) => a[0] - b[0],
-    )) {
-      const to = Math.min(low, mass.top);
-      if (to > from) parts.push([from, to]);
-      from = Math.max(from, high);
-    }
-    if (mass.top > from) parts.push([from, mass.top]);
+    parts.push(...massRanges(mass, cutsAt(context, mass, p)));
   }
   return parts;
 }

@@ -16,8 +16,9 @@
  * the pier stands round it if it is larger than the walls there, or is left out.
  */
 
-import { type Edge, stationAt } from "../model/edges.ts";
-import { placePoint } from "../model/region.ts";
+import { type Edge, segment, stationAt } from "../model/edges.ts";
+import { distanceAlong, insideOutline, placePoint } from "../model/region.ts";
+import { meetings } from "../model/shape.ts";
 import { TOLERANCE } from "../model/tolerance.ts";
 import type { Arcade } from "../model/types.ts";
 import {
@@ -29,8 +30,11 @@ import {
   scale,
   sub,
 } from "../model/vector.ts";
-import type { Plan } from "../walls/plan.ts";
+import { boxOf, boxesMeet } from "../walls/box.ts";
+import { cutsMass, type Plan } from "../walls/plan.ts";
+import { massRanges, topAt } from "./interiors.ts";
 import type { NodeSlice } from "./junctions.ts";
+import { fillsNear, type Layout, piecesNear, topOf } from "./layout.ts";
 import { covers } from "./spots.ts";
 import type { ArcadeEnd, Body, EndSupport } from "./types.ts";
 
@@ -183,11 +187,11 @@ function halfAlong({ row, ray, group }: FreeEnd): number {
   return (turned ? size.depth : size.width) / 2;
 }
 
-/** The ranges of heights through which masonry stands at a point in plan. */
-export type MasonryAt = (p: Point) => [number, number][];
+/** The wall bodies, junction fills and masses that can support an arch. */
+export type Masonry = Pick<Layout, "pieces" | "fills" | "plan" | "interiors">;
 
-/** How far behind the side of an opening to look for the masonry there, in metres. */
-const BEHIND = 0.002;
+/** Look just inside masonry whose face coincides with the opening within the plan tolerance. */
+const BEHIND = TOLERANCE + 1e-9;
 
 /**
  * Whether masonry stands behind the whole side of an end opening that stops at a distance from the
@@ -197,14 +201,78 @@ function isBacked(
   row: Row,
   { point, ray }: Pick<FreeEnd, "point" | "ray">,
   distance: number,
-  masonryAt: MasonryAt,
+  masonry: Masonry,
 ): boolean {
   if (row.edge.shape !== "segment") return true;
   const middle = add(point, scale(ray, distance - BEHIND));
-  const across = scale(right(ray), row.thickness / 2 - TOLERANCE);
-  return [-1, -0.5, 0, 0.5, 1].every((k) =>
-    covers(masonryAt(add(middle, scale(across, k))), row.sill, row.high),
+  const across = scale(right(ray), row.thickness / 2);
+  const side = segment(sub(middle, across), add(middle, across));
+  const extent = { ...boxOf([side]), low: row.sill, high: row.high };
+  const walls = [
+    ...piecesNear(masonry, extent).map(({ piece }) => piece),
+    ...fillsNear(masonry, extent).map(
+      (i) => masonry.fills[i] as Layout["fills"][number],
+    ),
+  ];
+  const { plan, interiors } = masonry;
+  const masses = plan.masses.filter(
+    (mass) =>
+      mass.top > row.sill &&
+      mass.bottom < row.high &&
+      boxesMeet(mass.box, extent),
   );
+  const cavities = masses.some((m) => m.mode === "subtractive")
+    ? plan.spaces
+        .filter(
+          (space) =>
+            boxesMeet(space.box, extent) &&
+            masses.some((mass) => cutsMass(space, mass)),
+        )
+        .flatMap((space) =>
+          (interiors.get(space.id)?.slices ?? []).map((slice) => ({
+            ...slice,
+            space,
+          })),
+        )
+    : [];
+
+  const backedAt = (p: Point) => {
+    const ranges = walls
+      .filter(({ outline }) => insideOutline(p, outline))
+      .map((wall): [number, number] => [wall.base, topOf(wall)]);
+    for (const mass of masses) {
+      if (!insideOutline(p, mass.outline)) continue;
+      const cuts = cavities
+        .filter(
+          ({ space, outline }) =>
+            cutsMass(space, mass) && insideOutline(p, outline),
+        )
+        .map((slice): [number, number] => [
+          slice.base,
+          Math.min(topOf(slice), topAt(plan, slice.space, p)),
+        ]);
+      ranges.push(...massRanges(mass, cuts));
+    }
+    return covers(ranges, row.sill, row.high);
+  };
+
+  // A block at one height can divide a gap at another. Apply the tolerance to
+  // the whole unsupported width, even where several outlines cross it.
+  const cuts = [0, side.length];
+  for (const { outline } of [...walls, ...masses, ...cavities])
+    for (const edge of outline)
+      for (const p of meetings(side, edge))
+        cuts.push(Math.max(0, Math.min(side.length, distanceAlong(side, p))));
+  cuts.sort((a, b) => a - b);
+  let backedTo = 0;
+  for (let i = 1; i < cuts.length; i++) {
+    const from = cuts[i - 1] as number;
+    const to = cuts[i] as number;
+    if (to - from < 1e-9) continue;
+    if (backedAt(stationAt(side, (from + to) / 2).point)) backedTo = to;
+    else if (to - backedTo > TOLERANCE + 1e-9) return false;
+  }
+  return true;
 }
 
 /** Where the end openings of each arcade stop. */
@@ -212,7 +280,7 @@ export function endBounds(
   rows: readonly Row[],
   byNode: ReadonlyMap<number, NodeSlice[]>,
   bodies: Body[],
-  masonryAt: MasonryAt,
+  masonry: Masonry,
 ): Bounds[] {
   const free: { node: number | undefined; end: Omit<FreeEnd, "group"> }[] = [];
   const bounds = rows.map((row): Partial<Bounds> => {
@@ -228,7 +296,7 @@ export function endBounds(
       const { point } = station;
       if (walls.some(({ top }) => top > row.high - TOLERANCE)) {
         const projection = row.arcade.respond?.projection ?? 0;
-        const length = isBacked(row, { point, ray }, reach, masonryAt)
+        const length = isBacked(row, { point, ray }, reach, masonry)
           ? 0
           : widthOf(row.arcade) / 2;
         found[at] = { bound: reach + length + projection };

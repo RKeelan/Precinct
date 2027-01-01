@@ -14,13 +14,12 @@
 import { TOLERANCE } from "../model/tolerance.ts";
 import type { Arcade, Id } from "../model/types.ts";
 import { thicknessOf } from "../walls/extensions.ts";
-import type { Plan } from "../walls/plan.ts";
 import type { ArcadeStanding, Band, Walls } from "../walls/types.ts";
 import {
   type Bounds,
   endBounds,
   endOfArcade,
-  type MasonryAt,
+  type Masonry,
   type Row,
 } from "./arcade-ends.ts";
 import type { NodeSlice } from "./junctions.ts";
@@ -66,12 +65,12 @@ function riseOf(arcade: Arcade, span: number): number {
 
 /** The bays of every arcade, with the bays that have no span and the arcades with too tall a head. */
 export function arcadeBays(
-  plan: Plan,
+  masonry: Masonry,
   walls: Walls,
   bodies: Body[],
   slices: NodeSlice[],
-  masonryAt: MasonryAt,
 ): { arcades: ArcadeBays[]; spanless: Spanless[]; tooTall: TooTall[] } {
+  const { plan } = masonry;
   const found = new Map<
     string,
     { standing: ArcadeStanding; stretches: Set<number> }
@@ -122,7 +121,7 @@ export function arcadeBays(
       },
     ];
   });
-  const bounds = endBounds(rows, byNode, bodies, masonryAt);
+  const bounds = endBounds(rows, byNode, bodies, masonry);
   const sprung = rows.map((row, i) => {
     const { name, standing, arcade } = row;
     const { start, end } = bounds[i] as Bounds;
