@@ -626,6 +626,84 @@ test("the side under a wall in a pool follows the slope of its foot", () => {
   expect(overlaps(pair)).toEqual([[], []]);
 });
 
+test.each([
+  ["round", { head: "round" }],
+  ["pointed", { head: "pointed", rise: 1.2 }],
+  ["segmental", { head: "segmental", rise: 0.3 }],
+  ["circular", { head: "circle", height: 1.5 }],
+  [
+    "splayed",
+    { head: "round", face: "inside", back: { width: 1.9, height: 2.05 } },
+  ],
+] as const)("the earth closes a %s opening up to its crown", (_, shape) => {
+  const opening = { ...way, at: 3, ...shape };
+  const file = plotOf(yardOf([20, 1, 9, 22]), {
+    buildings: loggia(-2.1, null, "open", { openings: { way: opening } }),
+  });
+  const model = modelOf(file);
+  const pair = buildExteriors(model, plain);
+  // Look through the opening from the room, 10 mm below the crown on the room side.
+  for (const drawing of [pair.near, pair.mid]) {
+    const hit = caster(drawing)(
+      [25, 5.6, -2.1 + opening.height - 0.01],
+      [0, -1, 0],
+    );
+    expect(hit?.piece.part).toBe("riser");
+    expect(hit?.distance).toBeCloseTo(0.8, 5);
+  }
+  expect(overlaps(pair)).toEqual([[], []]);
+  expect(openings(model)).toEqual([]);
+});
+
+test("the earth meets an arch where its crown touches the wall top", () => {
+  const opening = { ...way, at: 3, head: "round" };
+  const model = modelOf(
+    plotOf(yardOf([20, 1, 9, 22]), {
+      buildings: loggia(-2.5, { ...low, top: -0.5 }, "open", {
+        openings: { way: opening },
+      }),
+    }),
+  );
+  const { near, mid } = buildExteriors(model, plain);
+  for (const drawing of [near, mid])
+    expect(
+      caster(drawing)([25, 5.6, -0.501], [0, -1, 0])?.distance,
+    ).toBeCloseTo(0.8, 5);
+});
+
+test("the earth meets a circular opening tangent to the foot of the wall", () => {
+  const opening = { ...way, at: 3, head: "circle", height: 1.5 };
+  const model = modelOf(
+    plotOf(yardOf([20, 1, 9, 22]), {
+      buildings: loggia(-2.5, { wall: low.wall, base: -2.5 }, "open", {
+        openings: { way: opening },
+      }),
+    }),
+  );
+  expect(openings(model)).toEqual([]);
+});
+
+test.each([-2.5, -2.17])(
+  "the earth follows the arches of an arcade with its floor at %s m",
+  (floor) => {
+    const model = modelOf(
+      plotOf(yardOf([20, 1, 9, 22]), {
+        buildings: loggia(floor, bays("arcade"), "open"),
+      }),
+    );
+    const pair = buildExteriors(model, plain);
+    // Start behind the dressing, just below the first crown or the ground, whichever is lower.
+    const z = Math.min(floor + 2.4, 0) - 0.01;
+    for (const drawing of [pair.near, pair.mid]) {
+      const hit = caster(drawing)([23.475, 4.81, z], [0, -1, 0]);
+      expect(hit?.piece.part).toBe("riser");
+      expect(hit?.distance).toBeCloseTo(0.01, 5);
+    }
+    expect(overlaps(pair)).toEqual([[], []]);
+    expect(openings(model)).toEqual([]);
+  },
+);
+
 test("a side has the surface of the floor above it, or below masonry that of its yard", () => {
   const { near } = buildExteriors(modelOf(moated), plain);
   /** The materials of the sides that stand along the front of the range, at a given y. */
