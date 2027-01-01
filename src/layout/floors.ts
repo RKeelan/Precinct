@@ -669,13 +669,11 @@ function makeUnderside(
     ...cutting.map((s) => s.ring),
     ...slabSupportRings(context, space, around).filter(meets),
   ];
-  // The areas that are sunk through the slab, or into the part of it that is deeper than the rest.
-  const highest = Math.max(underside, unsupportedUnderside(space));
-  const sunken = areasOf(space, lod).filter(
-    ({ floor }) => floor < highest - 1e-6,
-  );
-  if (sunken.length > 0) {
-    rings.push(...sunken.map(({ ring }) => ring));
+  // Even a shallow recess lowers the top of an exposed edge. An area
+  // nested in the recess can bring it back up to the floor.
+  const areas = areasOf(space, lod);
+  if (areas.some(({ floor }) => floor < space.floor - 1e-6)) {
+    rings.push(...areas.map(({ ring }) => ring));
     const clear = sliceAt(
       context.bodies.interiors.get(space.id),
       space.floor + 1e-4,
@@ -693,10 +691,11 @@ function makeUnderside(
     if (vault !== undefined) rings.push(outlinePoints(vault.outline, lod));
   }
   // An area that sinks into the ground through the slab has outer sides down to the ground round it.
-  const sinks = highest > 1e-6 && sunken.some(({ floor }) => floor <= 1e-6);
+  const highest = Math.max(underside, unsupportedUnderside(space));
+  const sinks = highest > 1e-6 && areas.some(({ floor }) => floor <= 1e-6);
   if (sinks) {
     for (const other of plan.spaces)
-      if (other === space || other.ofPlot || !hasFloor(other))
+      if (other !== space && (other.ofPlot || !hasFloor(other)))
         rings.push(
           ...areasOf(other, lod)
             .map(({ ring }) => ring)
@@ -843,12 +842,10 @@ function makeUnderside(
           ? bearingAt(next.sample)
           : (past?.underside ?? space.floor);
         // Beside or beneath an area sunk into the slab, the edge stops at the area's floor.
+        const cap = inSlab && !inGround ? surface : Infinity;
         const limit = beside
-          ? Math.min(
-              floorAt(context, space, next.sample),
-              inSlab && !inGround ? surface : Infinity,
-            )
-          : (past?.floor ?? Infinity);
+          ? Math.min(floorAt(context, space, next.sample), cap)
+          : (past?.floor ?? cap);
         const foot = sunk
           ? Math.max(groundBeside(pointBeside(middle, out, rings)), surface)
           : bearing;
