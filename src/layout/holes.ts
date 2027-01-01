@@ -205,6 +205,13 @@ export function holeShape(placed: Placed, lod: Lod): HoleShape {
     origin = add(face, scale(outward, rise));
     // A face that curves away from the hole lies behind the chord between the jambs.
     if (recess && rise > 0) {
+      // The back must clear the opposite face at both jambs. On an open edge the
+      // masonry behind the opening need not follow the curve.
+      if (!placed.masonry) {
+        const outer = radius + placed.thickness;
+        const jamb = Math.sqrt(Math.max(0, outer * outer - half * half));
+        depth = Math.min(depth, MOST_OF_ROOM * Math.max(0, jamb - radius));
+      }
       depth += rise;
       inset = depth;
     }

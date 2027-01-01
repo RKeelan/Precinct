@@ -516,6 +516,58 @@ describe("drawPlans in particular cases", () => {
     expect(plan?.svg).toContain("<title>Locked: Tower &amp; yard</title>");
   });
 
+  test.each([
+    [0.4, 2],
+    [0.15, 1.9],
+  ] as const)(
+    "keeps the back of a %p m recess inside a curved wall",
+    (depth, back) => {
+      const file = hallFile({
+        spaces: {
+          tower: {
+            level: "floor",
+            outline: { circle: [0, 0, 2] },
+            ceiling: { kind: "flat", top: 3 },
+            edges: { wall: { construction: "masonry", thickness: 0.5 } },
+          },
+        },
+        openings: {
+          niche: {
+            on: "tower",
+            edge: 0,
+            face: "inside",
+            at: 3,
+            width: 2,
+            height: 1.5,
+            sill: 0.7,
+            depth,
+          },
+          door: {
+            on: "tower",
+            edge: 0,
+            at: 9.425,
+            width: 0.8,
+            height: 2,
+            entrance: true,
+          },
+        },
+      });
+      expect(checkBuilding(JSON.stringify(file))).toEqual([]);
+      const svg = planOf(checkOpeningSections(file), "b", "floor");
+      const view = new View([0, 0], [12, 12]);
+      const gap = svg.split('<path class="opening"')[1] ?? "";
+      const rings = gapRings(gap, view.point([0, 0]));
+      const angle = 3 / 2;
+      const radial: Point = [Math.cos(angle), Math.sin(angle)];
+      // At the jambs the outer face is only 2.016 m from the centre along the cut.
+      for (const x of [-0.98, 0, 0.98]) {
+        const start: Point = [6 - x * radial[1], 6 + x * radial[0]];
+        const stations = boundaryStations(start, radial, rings);
+        expect(Math.max(...stations)).toBeCloseTo(back, 2);
+      }
+    },
+  );
+
   test("ends a curved wall's splayed reveal at the sliced chord depth", () => {
     const file = hallFile({
       spaces: {
